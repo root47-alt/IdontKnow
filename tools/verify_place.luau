@@ -67,6 +67,8 @@ for _, name in {
 } do
 	child(services, name, "ModuleScript")
 end
+child(services, "ReferralService", "ModuleScript")
+child(services, "EventService", "ModuleScript")
 
 local playerScripts = child(StarterPlayer, "StarterPlayerScripts")
 local client = child(playerScripts, "Client", "Folder")
@@ -75,6 +77,7 @@ local controllers = child(client, "Controllers", "Folder")
 for _, name in { "Sound", "Notify", "Hud", "Shop", "Menus", "Effects", "PlotVisuals", "Drops", "Chat" } do
 	child(controllers, name, "ModuleScript")
 end
+child(controllers, "EventBanner", "ModuleScript")
 local ui = child(client, "UI", "Folder")
 child(ui, "Components", "ModuleScript")
 child(ui, "Theme", "ModuleScript")

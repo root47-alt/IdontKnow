@@ -946,6 +946,9 @@ local function buildSettings(screen: ScreenGui)
 					GroupService:PromptJoinAsync(Config.GroupId)
 				end)
 				if ok then
+					-- Roblox can take a moment to show a new member, so the
+					-- server looks now and again a few times over half a minute.
+					Notify.Toast("Checking your group membership...", "info")
 					task.wait(1)
 					Net.Event("RecheckGroup"):FireServer()
 				end
@@ -977,8 +980,12 @@ local function buildInvite()
 			local options: ExperienceInviteOptions? = nil
 			pcall(function()
 				local custom = Instance.new("ExperienceInviteOptions")
-				custom.PromptMessage = string.format("Build slime factories together! Every friend here gives +%d%% cash.", bonus)
+				-- Kept short: Roblox hides a message too long for its window.
+				custom.PromptMessage = string.format("Every friend here gives you +%d%% cash!", bonus)
 				options = custom
+				if Config.InviteMessageId ~= 0 then
+					custom.InviteMessageId = tostring(Config.InviteMessageId)
+				end
 			end)
 			prompted = pcall(function()
 				SocialService:PromptGameInvite(player, options)

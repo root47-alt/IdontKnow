@@ -11,7 +11,7 @@
 	* Economy: every way cash comes in (income, rewards, codes, cash packs) and
 	  goes out (items, rebirths), as the currency "Cash".
 	* Custom events: rebirths (with the play time each took), daily rewards,
-	  free gifts and codes.
+	  free gifts, codes and referral rewards.
 
 	Only a published game reports anything (Roblox takes no events from Studio).
 	Roblox allows 120 + 20 x CCU (players) analytics requests a minute, so cash
@@ -292,6 +292,12 @@ end
 function Analytics.CodeRedeemed(player: Player, data: PlayerData, code: string, cash: number)
 	flow(player, data, true, "Code", code, cash)
 	event(player, "CodeRedeemed", 1, code)
+end
+
+-- A referral reward was paid (a boost, so no cash flow): `role` is who got
+-- it, "Invitee" (the new player's welcome reward) or "Inviter".
+function Analytics.Referral(player: Player, role: "Invitee" | "Inviter")
+	event(player, "Referral", 1, role)
 end
 
 function Analytics.Start()

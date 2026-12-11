@@ -723,6 +723,172 @@ test("Leaving and rejoining over and over earns less than staying", function()
 	end
 end)
 
+---------------------------------------------------------------------------
+-- Scheduled events, referrals and the leaderboard's numbers
+---------------------------------------------------------------------------
+
+test("Scheduled events: before, during and after", function()
+	local events = {
+		{ Name = "Slime Weekend", StartsAt = 1000, EndsAt = 2000, CashMultiplier = 2 },
+		{ Name = "Late Show", StartsAt = 5000, EndsAt = 5600, CashMultiplier = 3 },
+	}
+	eq(Logic.ActiveEvent(999, events), nil, "before")
+	eq(Logic.ActiveEvent(1000, events), events[1], "from the first second")
+	eq(Logic.ActiveEvent(1999, events), events[1], "to the last second")
+	eq(Logic.ActiveEvent(2000, events), nil, "after")
+	eq(Logic.ActiveEvent(5300, events), events[2])
+	eq(Logic.ActiveEvent(1500), nil, "no events are planned by default")
+	eq(#Config.Events, 0)
+
+	-- The teaser: the next event, from a day before it starts.
+	eq(Logic.UpcomingEvent(1000 - 86401, 86400, events), nil)
+	eq(Logic.UpcomingEvent(1000 - 86400, 86400, events), events[1])
+	eq(Logic.UpcomingEvent(999, 86400, events), events[1])
+	eq(Logic.UpcomingEvent(1000, 86400, events), events[2], "(once it runs, the one after it)")
+	eq(Logic.UpcomingEvent(5000, 86400, events), nil)
+
+	-- The income follows the event; rewards sized by income do not.
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	local c = ctx()
+	local base = Logic.IncomePerSecond(d, c, true)
+	truthy(base > 0)
+	for _, case in { { 999, 1 }, { 1000, 2 }, { 1999, 2 }, { 2000, 1 }, { 5000, 3 }, { 5600, 1 } } do
+		local event = Logic.ActiveEvent(case[1], events)
+		c.EventMultiplier = if event then event.CashMultiplier else 1
+		near(Logic.IncomePerSecond(d, c, true), base * case[2], nil, "income at " .. case[1])
+		near(Logic.Multiplier(d, c, true), case[2], nil, "multiplier at " .. case[1])
+		near(Logic.RewardIncome(d, c), base, nil, "reward income at " .. case[1])
+		local bank = d.Bank
+		Logic.Tick(d, c, 1, false)
+		near(d.Bank - bank, base * case[2], nil, "a tick at " .. case[1])
+	end
+	-- It stacks with the 2x boost.
+	c.EventMultiplier = 2
+	d.BoostSeconds = 60
+	near(Logic.Multiplier(d, c, true), 4)
+	near(Logic.RewardIncome(d, c), base)
+end)
+
+test("Scheduled events: broken entries are named and skipped", function()
+	eq(Logic.EventProblem({ Name = "Ok", StartsAt = 10, EndsAt = 20, CashMultiplier = 2 }), nil)
+	local backwards = { Name = "Backwards", StartsAt = 20, EndsAt = 10, CashMultiplier = 2 }
+	eq(Logic.EventProblem(backwards), "EndsAt must be after StartsAt")
+	truthy(Logic.EventProblem({ Name = "Same", StartsAt = 20, EndsAt = 20, CashMultiplier = 2 }))
+	truthy(Logic.EventProblem({ Name = "", StartsAt = 10, EndsAt = 20, CashMultiplier = 2 }))
+	truthy(Logic.EventProblem({ Name = "Text", StartsAt = "10", EndsAt = 20, CashMultiplier = 2 }))
+	truthy(Logic.EventProblem({ Name = "Half", StartsAt = 10, EndsAt = 20, CashMultiplier = 0.5 }))
+	truthy(Logic.EventProblem({ Name = "Huge", StartsAt = 10, EndsAt = 20, CashMultiplier = math.huge }))
+	truthy(Logic.EventProblem({ Name = "NaN", StartsAt = 0 / 0, EndsAt = 20, CashMultiplier = 2 }))
+	truthy(Logic.EventProblem({ Name = "None", StartsAt = 10, EndsAt = 20 }))
+	truthy(Logic.EventProblem("Slime Weekend"))
+	local events: any = { backwards, "junk", { Name = "Good", StartsAt = 0, EndsAt = 100, CashMultiplier = 2 } }
+	eq(Logic.ActiveEvent(15, events), events[3], "a broken entry never runs")
+	eq(Logic.UpcomingEvent(-5, 100, events), events[3])
+	-- Overlapping events don't stack: the bigger one wins.
+	table.insert(events, { Name = "Bigger", StartsAt = 10, EndsAt = 50, CashMultiplier = 3 })
+	eq(Logic.ActiveEvent(15, events).Name, "Bigger")
+	eq(Logic.ActiveEvent(60, events).Name, "Good")
+end)
+
+test("Referrals: who invited, the milestone and the cap", function()
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = 123 }, 55), 123)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = 0 }, 55), 0)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = 55 }, 55), 0, "a self-referral")
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = -4 }, 55), 0)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = 1.5 }, 55), 0)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = 0 / 0 }, 55), 0)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = math.huge }, 55), 0)
+	eq(Logic.ReferrerFrom({ ReferredByPlayerId = "123" }, 55), 0)
+	eq(Logic.ReferrerFrom({}, 55), 0)
+	eq(Logic.ReferrerFrom(nil, 55), 0)
+
+	local d = Logic.NewData(0)
+	eq(Logic.ReferralMilestone(d), false, "joining is not enough")
+	truthy(Logic.TryPurchase(d, "A_Dropper1"))
+	eq(Logic.ReferralMilestone(d), false, "nor is the free dropper")
+	d.Cash = 1e6
+	local paidFor = nil
+	for _, item in Logic.UnlockedItems(d) do
+		if item.Price > 0 then
+			paidFor = item
+			break
+		end
+	end
+	truthy(Logic.TryPurchase(d, paidFor.Id))
+	eq(Logic.ReferralMilestone(d), true, "the first machine paid for")
+	local reborn = Logic.NewData(0)
+	reborn.Rebirths = 1
+	eq(Logic.ReferralMilestone(reborn), true)
+
+	-- The inviter: a boost for each friend, up to the cap, ever.
+	local cfg = Config.Referral
+	local inviter = Logic.NewData(0)
+	eq(Logic.PayReferrals(inviter, 1), 1)
+	eq(inviter.BoostSeconds, cfg.InviterBoostSeconds)
+	eq(Logic.PayReferrals(inviter, 0), 0)
+	eq(Logic.PayReferrals(inviter, -3), 0)
+	eq(Logic.PayReferrals(inviter, 100), cfg.MaxRewards - 1, "the cap")
+	eq(inviter.Referral.Rewards, cfg.MaxRewards)
+	eq(inviter.BoostSeconds, cfg.MaxRewards * cfg.InviterBoostSeconds)
+	eq(Logic.PayReferrals(inviter, 1), 0, "nothing past the cap")
+	eq(inviter.BoostSeconds, cfg.MaxRewards * cfg.InviterBoostSeconds)
+end)
+
+test("Referrals are saved, and garbage in a save is repaired", function()
+	local fresh = Logic.NewData(0)
+	eq(fresh.Referral.By, 0)
+	eq(fresh.Referral.Welcomed, false)
+	eq(fresh.Referral.Credited, false)
+	eq(fresh.Referral.Rewards, 0)
+	local kept = Logic.Reconcile({ Referral = { By = 77, Welcomed = true, Credited = true, Rewards = 3 } }, 0)
+	eq(kept.Referral.By, 77)
+	eq(kept.Referral.Welcomed, true)
+	eq(kept.Referral.Credited, true)
+	eq(kept.Referral.Rewards, 3)
+	for _, junk in { "x", 5, true, {}, { By = "7", Welcomed = 1, Credited = "yes", Rewards = -2 }, { By = 0 / 0, Rewards = math.huge } } do
+		local d = Logic.Reconcile({ Referral = junk }, 0)
+		eq(d.Referral.By, 0)
+		eq(d.Referral.Welcomed, false)
+		eq(d.Referral.Credited, false)
+		eq(d.Referral.Rewards, 0)
+	end
+	eq(Logic.Reconcile({}, 0).Referral.By, 0, "(a save from before referrals)")
+end)
+
+test("Leaderboard earnings come back as the amount that went in", function()
+	-- Round amounts used to come back a hair short: "$999" for $1,000.
+	local expected = { [1000] = "$1K", [1e6] = "$1M", [1e9] = "$1B", [1e12] = "$1T", [1e15] = "$1Qa" }
+	for exponent = 0, 33 do
+		local amount = 10 ^ exponent
+		local shown = Logic.DecodeEarned(Logic.EncodeEarned(amount))
+		eq(Format.Money(shown), Format.Money(amount), "10^" .. exponent)
+		if expected[amount] then
+			eq(Format.Money(shown), expected[amount])
+		end
+		-- Also what an older server stored (rounded down).
+		local old = math.floor(math.log10(amount + 1) * 1e7)
+		eq(Format.Money(Logic.DecodeEarned(old)), Format.Money(amount), "10^" .. exponent .. " stored rounded down")
+	end
+	for _, amount in { 1, 5, 12, 999, 1234, 1500, 2500, 12_300, 250_000, 999_000, 1_230_000, 15_600_000, 7.5e8, 3.21e14 } do
+		eq(Format.Money(Logic.DecodeEarned(Logic.EncodeEarned(amount))), Format.Money(amount), tostring(amount))
+	end
+	-- Never off by more than the 6 digits it keeps, and the order is kept.
+	local last = -1
+	for i = 0, 400 do
+		local amount = 1.37 ^ (i / 2)
+		local encoded = Logic.EncodeEarned(amount)
+		truthy(encoded % 1 == 0 and encoded >= last, "an integer that never goes down")
+		last = encoded
+		near(Logic.DecodeEarned(encoded), amount, 6e-6)
+	end
+	eq(Logic.EncodeEarned(0), 0)
+	eq(Logic.DecodeEarned(0), 0)
+	eq(Logic.EncodeEarned(-5), 0)
+	eq(Logic.EncodeEarned(0 / 0), 0)
+	eq(Logic.EncodeEarned(math.huge), 0)
+end)
+
 test("Receipts are idempotent and bounded", function()
 	local d = Logic.NewData(0)
 	Logic.RecordReceipt(d, "r1")

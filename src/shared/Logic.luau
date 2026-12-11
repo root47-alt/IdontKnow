@@ -80,6 +80,17 @@ export type PlayerData = {
 	-- (it could not be reached), so they are not lost if the milestone no
 	-- longer holds later: a rebirth empties a full factory.
 	BadgesOwed: { [string]: boolean },
+	Referral: Referral,
+}
+
+-- Referral rewards (Config.Referral; see ReferralService).
+export type Referral = {
+	-- The player whose invite brought this player to the game (0 = nobody).
+	-- Only set on a player's first visit.
+	By: number,
+	Welcomed: boolean, -- this player got their welcome reward
+	Credited: boolean, -- their inviter was paid, or the reward is waiting for them
+	Rewards: number, -- rewards this player got for inviting others (capped)
 }
 
 -- Things that change the income multiplier but are not saved.
@@ -90,6 +101,9 @@ export type Context = {
 	Premium: boolean,
 	InGroup: boolean,
 	FriendsInServer: number,
+	-- The scheduled event running now (Config.Events): 1 when there is none.
+	-- The server sets it by the clock.
+	EventMultiplier: number,
 }
 
 -- How big a reward for coming back is (daily rewards, free gifts, codes):
@@ -134,6 +148,7 @@ function Logic.NewContext(): Context
 		Premium = false,
 		InGroup = false,
 		FriendsInServer = 0,
+		EventMultiplier = 1,
 	}
 end
 
@@ -161,6 +176,7 @@ function Logic.NewData(now: number): PlayerData
 		OfflineFrom = 0,
 		LastFactory = {},
 		BadgesOwed = {},
+		Referral = { By = 0, Welcomed = false, Credited = false, Rewards = 0 },
 	}
 end
 
@@ -314,6 +330,18 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 		while #data.PendingTopUps > Logic.MAX_PENDING_TOPUPS do
 			table.remove(data.PendingTopUps, 1)
 		end
+	end
+	if type(raw.Referral) == "table" then
+		local referral = data.Referral
+		local by, rewards = raw.Referral.By, raw.Referral.Rewards
+		if isFiniteNumber(by) and by > 0 then
+			referral.By = math.floor(by)
+		end
+		if isFiniteNumber(rewards) and rewards > 0 then
+			referral.Rewards = math.floor(rewards)
+		end
+		referral.Welcomed = raw.Referral.Welcomed == true
+		referral.Credited = raw.Referral.Credited == true
 	end
 	data.Version = DATA_VERSION
 	return data
@@ -471,6 +499,9 @@ function Logic.Multiplier(data: PlayerData, ctx: Context, includeBoost: boolean)
 	if includeBoost and data.BoostSeconds > 0 then
 		mult *= econ.BoostMultiplier
 	end
+	if includeBoost then
+		mult *= ctx.EventMultiplier -- a scheduled event; temporary, like the boost
+	end
 	return mult
 end
 
@@ -482,8 +513,8 @@ function Logic.IncomePerSecond(data: PlayerData, ctx: Context, includeBoost: boo
 	return (conveyors + generators) * Logic.Multiplier(data, ctx, includeBoost)
 end
 
--- Income used to size cash packs. The temporary 2x boost is left out so
--- rewards do not swing around.
+-- Income used to size rewards (cash packs, codes, daily rewards). The temporary
+-- 2x boost and scheduled events are left out so rewards do not swing around.
 function Logic.RewardIncome(data: PlayerData, ctx: Context): number
 	return Logic.IncomePerSecond(data, ctx, false)
 end
@@ -841,6 +872,127 @@ function Logic.ForgetReceipt(data: PlayerData, purchaseId: string)
 	if index then
 		table.remove(data.Receipts, index)
 	end
+end
+
+---------------------------------------------------------------------------
+-- Scheduled events (Config.Events)
+---------------------------------------------------------------------------
+
+-- What is wrong with an event entry, or nil if it can run.
+function Logic.EventProblem(event: any): string?
+	if type(event) ~= "table" then
+		return "it is not a table"
+	end
+	if type(event.Name) ~= "string" or event.Name == "" then
+		return "it needs a Name"
+	end
+	if not isFiniteNumber(event.StartsAt) or not isFiniteNumber(event.EndsAt) then
+		return "StartsAt and EndsAt must be unix times (numbers)"
+	end
+	if event.EndsAt <= event.StartsAt then
+		return "EndsAt must be after StartsAt"
+	end
+	if not isFiniteNumber(event.CashMultiplier) or event.CashMultiplier < 1 or event.CashMultiplier > 100 then
+		return "CashMultiplier must be a number from 1 to 100"
+	end
+	return nil
+end
+
+-- The event running at `now` (unix time), if any. Events that overlap do not
+-- stack: the biggest multiplier wins. Broken entries are skipped.
+function Logic.ActiveEvent(now: number, events: { Config.EventInfo }?): Config.EventInfo?
+	local best: Config.EventInfo? = nil
+	for _, event in events or Config.Events do
+		if Logic.EventProblem(event) == nil and now >= event.StartsAt and now < event.EndsAt then
+			if best == nil or event.CashMultiplier > best.CashMultiplier then
+				best = event
+			end
+		end
+	end
+	return best
+end
+
+-- The next event that starts within `within` seconds of `now`, if any.
+function Logic.UpcomingEvent(now: number, within: number, events: { Config.EventInfo }?): Config.EventInfo?
+	local best: Config.EventInfo? = nil
+	for _, event in events or Config.Events do
+		if Logic.EventProblem(event) == nil and event.StartsAt > now and event.StartsAt - now <= within then
+			if best == nil or event.StartsAt < best.StartsAt then
+				best = event
+			end
+		end
+	end
+	return best
+end
+
+---------------------------------------------------------------------------
+-- Referrals (Config.Referral)
+---------------------------------------------------------------------------
+
+-- The inviter's user id from Player:GetJoinData(), or 0 if the player was
+-- not invited (or "invited" themselves).
+function Logic.ReferrerFrom(joinData: any, ownUserId: number): number
+	local id = if type(joinData) == "table" then joinData.ReferredByPlayerId else nil
+	if not isFiniteNumber(id) or id <= 0 or id % 1 ~= 0 or id == ownUserId then
+		return 0
+	end
+	return id
+end
+
+-- An invited player's milestone: they have paid for a machine (or have
+-- rebirthed, which takes many). Joining alone earns nobody a reward.
+function Logic.ReferralMilestone(data: PlayerData): boolean
+	if data.Rebirths > 0 then
+		return true
+	end
+	for id in data.Owned do
+		local item = Catalog.Get(id)
+		if item and item.Price > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+-- Pays the inviter for up to `count` invited friends, inside the cap.
+-- Returns how many were paid.
+function Logic.PayReferrals(data: PlayerData, count: number): number
+	local cfg = Config.Referral
+	local paid = math.clamp(math.floor(count), 0, math.max(0, cfg.MaxRewards - data.Referral.Rewards))
+	data.Referral.Rewards += paid
+	data.BoostSeconds += paid * cfg.InviterBoostSeconds
+	return paid
+end
+
+---------------------------------------------------------------------------
+-- Leaderboards
+---------------------------------------------------------------------------
+
+-- Total earnings are kept in the leaderboard store as a log-scale integer
+-- (OrderedDataStores only take integers, and tycoon numbers get absurd).
+local EARNED_LOG_SCALE = 1e7
+
+function Logic.EncodeEarned(totalEarned: number): number
+	if not isFiniteNumber(totalEarned) then
+		return 0
+	end
+	return math.floor(math.log10(math.max(0, totalEarned) + 1) * EARNED_LOG_SCALE + 0.5)
+end
+
+-- The log scale keeps about 7 digits, so the amount is rounded to 6: $1,000
+-- comes back as $1,000, not $999.99 (which the board would show as "$999").
+function Logic.DecodeEarned(value: number): number
+	local amount = 10 ^ (value / EARNED_LOG_SCALE) - 1
+	if not isFiniteNumber(amount) or amount <= 0 then
+		return 0
+	end
+	local exponent = math.floor(math.log10(amount))
+	if exponent >= 5 then
+		local unit = 10 ^ (exponent - 5)
+		return math.floor(amount / unit + 0.5) * unit
+	end
+	local unit = 10 ^ (5 - exponent)
+	return math.floor(amount * unit + 0.5) / unit
 end
 
 return Logic

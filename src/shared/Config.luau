@@ -79,6 +79,14 @@ export type GiftReward = {
 	BoostSeconds: number?, -- seconds of 2x cash
 }
 
+-- A scheduled event: more cash for everyone between two times.
+export type EventInfo = {
+	Name: string,
+	StartsAt: number, -- unix time (seconds), for example from unixtimestamp.com
+	EndsAt: number, -- unix time; must be after StartsAt
+	CashMultiplier: number, -- 2 = double cash while the event runs
+}
+
 local Config = {}
 
 Config.GameName = "Slime Factory Tycoon"
@@ -92,6 +100,37 @@ Config.LeaderboardRebirthStore = "SlimeFactory_TopRebirths_v1"
 -- Your Roblox group ID. Members get a cash bonus (and a button to join appears in
 -- the game). 0 turns the group bonus off.
 Config.GroupId = 0
+
+-- Optional: your own text for the invite notification friends receive.
+-- Create it on the Creator Dashboard (your game → Engagement → Notifications
+-- → Create a Notification String; the text must include {experienceName}),
+-- then copy its Asset ID here. 0 = Roblox's standard invite text.
+Config.InviteMessageId = 0
+
+-- Referral rewards. A NEW player who joins from another player's invite or
+-- share link gets a welcome boost once they buy their first machine, and the
+-- player who invited them gets a boost too (now if they are in the server,
+-- otherwise the next time they join).
+-- If you turn on Roblox's Referral Rewards banner (LAUNCH_CHECKLIST.md,
+-- step 4), its text must say exactly what these numbers do.
+Config.Referral = {
+	Enabled = true,
+	InviteeBoostSeconds = 10 * 60, -- the new player's 2x cash welcome boost
+	InviterBoostSeconds = 10 * 60, -- the inviter's 2x cash boost for each friend...
+	MaxRewards = 5, -- ...for up to this many friends, ever
+}
+-- Rewards waiting for inviters who were not in the server (a small store of
+-- its own, never a player's save). Like DataStoreName: don't change it after launch.
+Config.ReferralStore = "SlimeFactory_Referrals_v1"
+
+-- Scheduled events: extra cash for everyone between two times. Servers
+-- switch by the clock, with no restart: publish the game with the event in
+-- this list any time before it starts. Players see a countdown banner while
+-- it runs and a teaser the day before. Times are unix times (seconds).
+-- Example, a 2x cash weekend:
+--     { Name = "Slime Weekend", StartsAt = 1799431200, EndsAt = 1799690400, CashMultiplier = 2 },
+-- See LAUNCH_CHECKLIST.md, step 6.
+Config.Events = {} :: { EventInfo }
 
 Config.GamePasses = {
 	DoubleCash = {
@@ -332,6 +371,10 @@ Config.Offers = {
 }
 
 -- Codes live on the server only: ServerScriptService → Server → Codes.
+
+-- How often the server looks again for friendships made during a session
+-- (seconds), so two players who become friends in the game get the bonus.
+Config.FriendRecheckSeconds = 60
 
 Config.Leaderboard = {
 	RefreshSeconds = 120,

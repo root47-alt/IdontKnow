@@ -11,6 +11,7 @@ local order = {
 	"Sound",
 	"Notify",
 	"Hud",
+	"EventBanner",
 	"Shop",
 	"Menus",
 	"PlotVisuals",

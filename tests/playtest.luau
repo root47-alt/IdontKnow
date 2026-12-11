@@ -90,6 +90,7 @@ type StartOptions = {
 	Viewport: any?,
 	Touch: boolean?, -- a phone or tablet (touch screen, no keyboard)
 	DisplaySize: any?, -- what GuiService.ViewportDisplaySize reports
+	Patch: ((source: string) -> string)?, -- changes Config's source before the server starts
 }
 
 local function start(options: StartOptions?): any
@@ -118,6 +119,9 @@ local function start(options: StartOptions?): any
 	end
 	if opts.GroupId then
 		source = string.gsub(source, "Config.GroupId = 0", "Config.GroupId = " .. opts.GroupId)
+	end
+	if opts.Patch then
+		source = opts.Patch(source)
 	end
 	config.Source = source
 	Runtime.StartServer()
@@ -5541,6 +5545,497 @@ local function cashAddsUp(players: { any }): (boolean, string)
 	end
 	return ok, table.concat(lines, "; ")
 end
+
+scenario("social", function()
+	-- Friends made and a group joined while playing, and the leaderboards.
+	start({ GroupId = 777, FrameTime = 0.1 })
+	local game = Runtime.Game()
+	local remotes = game.ReplicatedStorage.Remotes
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local function near(a: any, b: number): boolean
+		return type(a) == "number" and math.abs(a - b) < 1e-6
+	end
+	Runtime.Friends[9001] = {}
+	Runtime.Friends[9002] = {}
+	local a = Runtime.AddPlayer({ Name = "A", UserId = 9001, Client = true })
+	local b = Runtime.AddPlayer({ Name = "B", UserId = 9002 })
+	a.DisplayName = "Alice the Great"
+	Runtime.Advance(5)
+	expect(a:GetAttribute("FriendsInServer") == 0 and b:GetAttribute("FriendsInServer") == 0, "two strangers get no friend bonus")
+
+	-- They become friends while playing: the next look (every minute) finds out.
+	local readsAtJoin = #Runtime.FriendListCalls
+	Runtime.Advance(60)
+	expect(
+		#Runtime.FriendListCalls == readsAtJoin + 1,
+		"while two players aren't friends, one friend list a minute is read again (" .. #Runtime.FriendListCalls - readsAtJoin .. ")"
+	)
+	Runtime.Friends[9001][9002] = true
+	Runtime.Friends[9002][9001] = true
+	Runtime.Advance(61)
+	expect(
+		a:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 1,
+		"players who become friends during the session get the friend bonus within a minute"
+	)
+	expect(near(a:GetAttribute("BonusPercent"), 0.1) and near(b:GetAttribute("BonusPercent"), 0.1), "+10% for each of them")
+	expect(notified(a, "Your friend B is here") == 1 and notified(b, "Your friend Alice the Great is here") == 1, "and both are told, once")
+	local reads = #Runtime.FriendListCalls
+	Runtime.Advance(130)
+	expect(#Runtime.FriendListCalls == reads, "once everyone here is friends, no more friend lists are read")
+	expect(notified(a, "Your friend B is here") == 1 and a:GetAttribute("FriendsInServer") == 1, "the bonus is given once")
+
+	-- A third player, a friend of nobody, then of B (only B's list says so,
+	-- and IsFriendsWithAsync answers false, as reported on live servers).
+	Runtime.IsFriendsWithBroken = true
+	Runtime.Friends[9003] = {}
+	local c = Runtime.AddPlayer({ Name = "C", UserId = 9003 })
+	Runtime.Advance(5)
+	expect(c:GetAttribute("FriendsInServer") == 0, "a stranger joins: no bonus")
+	Runtime.Friends[9002][9003] = true
+	Runtime.Advance(61)
+	expect(
+		c:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 2 and a:GetAttribute("FriendsInServer") == 1,
+		"a friendship only one side's list shows yet counts for both"
+	)
+	Runtime.RemovePlayer(c)
+	Runtime.Advance(3)
+	expect(b:GetAttribute("FriendsInServer") == 1, "the bonus ends when the new friend leaves")
+	local c2 = Runtime.AddPlayer({ Name = "C", UserId = 9003 })
+	Runtime.Advance(5)
+	expect(c2:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 2, "and comes back when they rejoin")
+	Runtime.RemovePlayer(c2)
+	Runtime.Advance(3)
+
+	-- The group: A declines the prompt at first. The server still looks a
+	-- few times (Roblox can be slow to show a new member).
+	expect(a:GetAttribute("GroupMember") == false, "not in the group yet")
+	Runtime.Click(menuButton(a, "Settings"))
+	Runtime.Advance(0.5)
+	local joinButton = findText(panel(a, "Settings"), "Join our group", "TextButton")
+	expect(joinButton ~= nil, "Settings has a Join our group button")
+	local calls = #Runtime.GroupsCalls
+	local clicked = Runtime.Now()
+	Runtime.Click(joinButton)
+	Runtime.Advance(0.5)
+	expect(toastShown(a, "Checking your group membership"), "after the join prompt the player is told the game is checking")
+	Runtime.Advance(4.5)
+	-- A joins the group 5 s after the prompt closed and clicks again: that
+	-- click used to be dropped (and the next one too, for 10 s).
+	Runtime.Groups[9001] = { [777] = 1 }
+	Runtime.Click(joinButton)
+	Runtime.Advance(8)
+	expect(
+		a:GetAttribute("GroupMember") == true and near(a:GetAttribute("BonusPercent"), 0.2),
+		"a player who joins the group a few seconds after a first try gets the bonus without rejoining"
+	)
+	expect(notified(a, "Thanks for joining the group") == 1, "and is thanked, once")
+	local times = {}
+	for i = calls + 1, #Runtime.GroupsCalls do
+		table.insert(times, string.format("%.0f", Runtime.GroupsCalls[i] - clicked))
+	end
+	expect(table.concat(times, ",") == "1,4,11", "the server looked again at 3 and 10 seconds: " .. table.concat(times, ","))
+	Runtime.Advance(40)
+	expect(#Runtime.GroupsCalls == calls + 3, "and stops looking once the player is a member")
+
+	-- B's check fails at first (Roblox trouble): the later looks still find it.
+	Runtime.Groups[9002] = { [777] = 1 }
+	Runtime.GroupsError = "HTTP 500 (Internal Server Error)"
+	Runtime.Await(function()
+		remotes.RecheckGroup.OnServerEvent:Fire(b)
+	end, 5)
+	Runtime.Advance(5)
+	expect(b:GetAttribute("GroupMember") == false, "(the group check fails)")
+	Runtime.GroupsError = nil
+	Runtime.Advance(7)
+	expect(b:GetAttribute("GroupMember") == true, "a failed group check is tried again by itself")
+
+	-- A cheat firing the remote over and over makes few requests to Roblox.
+	local c3 = Runtime.AddPlayer({ Name = "C", UserId = 9003 })
+	Runtime.Advance(3)
+	calls = #Runtime.GroupsCalls
+	for _ = 1, 100 do
+		Runtime.Spawn(function()
+			remotes.RecheckGroup.OnServerEvent:Fire(c3)
+		end)
+		Runtime.Advance(0.1)
+	end
+	expect(#Runtime.GroupsCalls - calls <= 4, "100 re-check requests in 10 s make at most 4 group lookups (" .. #Runtime.GroupsCalls - calls .. ")")
+	expect(c3:GetAttribute("GroupMember") == false, "(and a player who isn't a member gets nothing)")
+	Runtime.RemovePlayer(c3)
+
+	-- Leaderboards: round amounts show as they are, and everyone by their
+	-- display name, whether they are in this server or not.
+	DataService.Get(a).TotalEarned = 1000
+	DataService.Get(b).TotalEarned = 1_000_000
+	local earned = Runtime.DataStores.Ordered["SlimeFactory_TopEarned_v1/global"]
+	earned["4242"] = math.floor(math.log10(1e9 + 1) * 1e7) -- (as an older server stored $1B)
+	Runtime.DisplayNames[4242] = "Gloopy"
+	local userInfoCalls = #Runtime.UserInfoCalls
+	local refreshes = 0
+	local board = game.Workspace.Map.Leaderboards.EarnedBoard
+	local function rowsText(): string
+		local rows = {}
+		for rank = 1, 10 do
+			local row = board:FindFirstChild("Row" .. rank, true)
+			if row then
+				local texts = {}
+				for _, label in row:GetChildren() do
+					if label:IsA("TextLabel") then
+						table.insert(texts, label)
+					end
+				end
+				table.sort(texts, function(x, y)
+					return x.Position.X.Scale < y.Position.X.Scale
+				end)
+				table.insert(rows, texts[2].Text .. " " .. texts[3].Text)
+			end
+		end
+		return table.concat(rows, " | ")
+	end
+	-- (Scores go to the store every 3 minutes and the boards refresh every 2.)
+	local found = Runtime.AdvanceUntil(function()
+		return string.find(rowsText(), "Alice", 1, true) ~= nil
+	end, 400, 1)
+	expect(found, "the top earners board fills in")
+	expect(
+		rowsText() == "Gloopy $1B | B $1M | Alice the Great $1K",
+		"the board shows $1K, $1M and $1B (not $999...) and display names for everyone: " .. rowsText()
+	)
+	for i = userInfoCalls + 1, #Runtime.UserInfoCalls do
+		refreshes += 1
+		local ids = Runtime.UserInfoCalls[i]
+		expect(#ids == 1 and ids[1] == 4242, "names are asked for in one request, only for players who aren't here (" .. #ids .. " ids)")
+	end
+	expect(refreshes >= 1, "(the board asked Roblox for names)")
+
+	-- Roblox can't give names for a while: the names already shown stay,
+	-- and a new entry falls back to the username.
+	Runtime.UserInfoError = "HTTP 429 (Too Many Requests)"
+	earned["4343"] = math.floor(math.log10(2.5e12 + 1) * 1e7 + 0.5)
+	Runtime.Advance(125)
+	expect(
+		rowsText() == "Player4343 $2.5T | Gloopy $1B | B $1M | Alice the Great $1K",
+		"when names can't be fetched, known names stay and new ones fall back to the username: " .. rowsText()
+	)
+	Runtime.UserInfoError = nil
+	Runtime.Advance(125)
+	expect(string.find(rowsText(), "Display4343 $2.5T", 1, true) ~= nil, "and the display name shows once Roblox answers again")
+
+	noUnexpectedWarnings("social")
+	report("social")
+end)
+
+scenario("referral", function()
+	-- Referral rewards: a new player who joins from an invite gets a welcome
+	-- boost at their first paid machine, and the inviter a boost too.
+	start({ FrameTime = 0.1 })
+	local game = Runtime.Game()
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local QUEUE = "SlimeFactory_Referrals_v1/global"
+	local BOOST = 600
+	local function data(player: any): any
+		return DataService.Get(player)
+	end
+	local function queued(userId: number): any
+		local store = Runtime.DataStores.Stores[QUEUE]
+		return store and store["Inviter_" .. userId]
+	end
+	local function about(value: number, target: number): boolean
+		return value <= target and value > target - 60 -- (a boost runs down as they play)
+	end
+	local function join(name: string, userId: number, referredBy: number?): any
+		if referredBy then
+			Runtime.JoinData[userId] = { ReferredByPlayerId = referredBy }
+		end
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
+		Runtime.Advance(3)
+		return player
+	end
+	-- The first machine a player pays for (after the free dropper).
+	local function firstPaidMachine(player: any)
+		touchButton(player, "A_Dropper1")
+		playUntil(player, function()
+			return data(player).Stats.ItemsBought >= 2
+		end, 60)
+		Runtime.Advance(3)
+	end
+	local function leave(player: any)
+		Runtime.RemovePlayer(player)
+		Runtime.Advance(3)
+	end
+
+	local inviter = join("Ivy", 8001)
+	local friend = join("Ned", 8002, 8001)
+	expect(data(friend).Referral.By == 8001, "the game sees who invited a new player")
+	expect(notified(friend, "A friend invited you") == 1, "the invited player is told about the welcome gift")
+	touchButton(friend, "A_Dropper1")
+	Runtime.Advance(5)
+	expect(
+		data(friend).BoostSeconds == 0 and data(inviter).BoostSeconds == 0 and not data(friend).Referral.Welcomed,
+		"joining and building the free dropper pays nobody yet"
+	)
+	firstPaidMachine(friend)
+	expect(
+		about(data(friend).BoostSeconds, BOOST) and data(friend).Referral.Welcomed and notified(friend, "Welcome gift") == 1,
+		"at their first paid machine the invited player gets 10 minutes of 2x cash"
+	)
+	expect(
+		about(data(inviter).BoostSeconds, BOOST) and data(inviter).Referral.Rewards == 1 and data(friend).Referral.Credited,
+		"and the inviter, in the same server, gets 10 minutes of 2x cash at once"
+	)
+	expect(notified(inviter, "Ned joined from your invite") == 1, "the inviter is told who joined")
+	expect((inviter:GetAttribute("BoostSeconds") or 0) > 0 and (friend:GetAttribute("BoostSeconds") or 0) > 0, "both see the boost running")
+	expect(queued(8001) == nil, "nothing is queued for an inviter who is here")
+	playUntil(friend, function()
+		return data(friend).Stats.ItemsBought >= 4
+	end, 60)
+	Runtime.Advance(5)
+	expect(data(inviter).Referral.Rewards == 1 and notified(friend, "Welcome gift") == 1, "more machines pay nothing more")
+
+	-- Paid once only: the save remembers, also after rejoining by another invite.
+	leave(friend)
+	local saved = savedData(8002).Data.Referral
+	expect(saved.By == 8001 and saved.Welcomed == true and saved.Credited == true, "the invited player's save records that it was paid")
+	friend = join("Ned", 8002, 8001)
+	Runtime.Advance(5)
+	expect(
+		data(inviter).Referral.Rewards == 1 and notified(friend, "Welcome gift") == 0 and notified(friend, "A friend invited you") == 0,
+		"rejoining from the invite again pays nothing"
+	)
+	leave(friend)
+
+	-- A self-referral, and a player who has played before, count for nothing.
+	local selfish = join("Sly", 8003, 8003)
+	firstPaidMachine(selfish)
+	expect(data(selfish).Referral.By == 0 and data(selfish).BoostSeconds == 0, "inviting yourself gives nothing")
+	leave(selfish)
+	local regular = join("Reg", 8004)
+	expect(data(regular).Referral.By == 0, "a player who wasn't invited has no inviter (ReferredByPlayerId 0)")
+	leave(regular)
+	regular = join("Reg", 8004, 8001)
+	firstPaidMachine(regular)
+	expect(
+		data(regular).Referral.By == 0 and data(regular).BoostSeconds == 0 and data(inviter).Referral.Rewards == 1,
+		"a player who has played before doesn't count as invited"
+	)
+	leave(regular)
+
+	-- The cap: five rewarded friends, ever.
+	for i = 2, 6 do
+		local p = join("F" .. i, 8010 + i, 8001)
+		firstPaidMachine(p)
+		expect(about(data(p).BoostSeconds, BOOST), "invited friend " .. i .. " gets the welcome boost")
+		if i <= 5 then
+			expect(data(inviter).Referral.Rewards == i, "the inviter is rewarded for friend " .. i)
+		end
+		leave(p)
+	end
+	expect(
+		data(inviter).Referral.Rewards == 5 and notified(inviter, "joined from your invite") == 5,
+		"the inviter's rewards stop at 5 friends (" .. data(inviter).Referral.Rewards .. ")"
+	)
+	local boostLeft = data(inviter).BoostSeconds
+	expect(
+		boostLeft <= 5 * BOOST and boostLeft > 5 * BOOST - Runtime.Now(),
+		string.format("five boosts in all (%.0f s left after %.0f s)", boostLeft, Runtime.Now())
+	)
+
+	-- An inviter who isn't in the server: the reward waits in its own small
+	-- store (their save is never touched) and is paid when they next join.
+	local requests = Runtime.DataStores.Requests
+	local f1 = join("G1", 8021, 8500)
+	firstPaidMachine(f1)
+	expect(about(data(f1).BoostSeconds, BOOST) and data(f1).Referral.Credited, "the invited player is paid as usual")
+	expect(queued(8500) == 1 and savedData(8500) == nil, "the offline inviter's reward is queued, outside their save")
+	leave(f1)
+	local f2 = join("G2", 8022, 8500)
+	firstPaidMachine(f2)
+	leave(f2)
+	expect(queued(8500) == 2, "a second friend adds to the queue")
+	print(string.format("  two friends of an offline inviter: %d DataStore requests in all", Runtime.DataStores.Requests - requests))
+	local away = join("Zed", 8500)
+	Runtime.Advance(3)
+	expect(
+		about(data(away).BoostSeconds, 2 * BOOST) and data(away).BoostSeconds > BOOST and data(away).Referral.Rewards == 2,
+		"the inviter gets both boosts on their next join"
+	)
+	expect(notified(away, "Friends you invited started playing") == 1, "and is told why")
+	expect(queued(8500) == 0, "the queue is emptied")
+	leave(away)
+	expect(savedData(8500).Data.Referral.Rewards == 2, "their save records the two rewards")
+	away = join("Zed", 8500)
+	Runtime.Advance(3)
+	expect(data(away).Referral.Rewards == 2 and notified(away, "you invited") == 0, "rejoining pays nothing more")
+	leave(away)
+
+	-- The cap also holds for rewards that waited: 2 paid + 9 queued = 5.
+	Runtime.DataStores.Stores[QUEUE]["Inviter_8500"] = 9
+	away = join("Zed", 8500)
+	Runtime.Advance(3)
+	expect(data(away).Referral.Rewards == 5 and queued(8500) == 0, "queued rewards are capped too (" .. data(away).Referral.Rewards .. ")")
+
+	-- The store refuses the reward for a while: it is tried again, and the
+	-- invited player is only marked as settled once it is in.
+	local f3 = join("G3", 8023, 8600)
+	touchButton(f3, "A_Dropper1")
+	Runtime.Advance(20)
+	collect(f3)
+	local queue = Runtime.DataStores.Stores[QUEUE]
+	Runtime.DataStores.FailNext = 1000
+	expect(buyCheapest(f3) ~= nil, "(the invited player buys a machine while DataStores are failing)")
+	Runtime.Advance(15)
+	Runtime.DataStores.FailNext = 0
+	expect(
+		data(f3).Referral.Welcomed and not data(f3).Referral.Credited and queue["Inviter_8600"] == nil,
+		"(the invited player gets the welcome boost; the store refuses the inviter's reward)"
+	)
+	Runtime.Advance(70)
+	expect(data(f3).Referral.Credited and queue["Inviter_8600"] == 1, "a reward the store refused is tried again a minute later")
+
+	local invitees, inviters = 0, 0
+	for _, e in Runtime.AnalyticsLog do
+		if e.Method == "LogCustomEvent" and e.Args[1] == "Referral" then
+			if e.Fields.CustomField01 == "Invitee" then
+				invitees += 1
+			else
+				inviters += 1
+			end
+		end
+	end
+	expect(invitees == 9 and inviters == 10, string.format("referral rewards are reported to analytics (%d invitee, %d inviter)", invitees, inviters))
+	expect(Runtime.Shutdown(30), "(the server shuts down)")
+	noUnexpectedWarnings("referral", { "Save for" }) -- (an autosave during the DataStore failures above)
+	report("referral")
+end)
+
+scenario("events", function()
+	-- A scheduled 2x cash event starts and ends while a server is running.
+	local startsAt, endsAt = Runtime.Epoch + 120, Runtime.Epoch + 240
+	start({
+		FrameTime = 0.1,
+		Patch = function(source: string): string
+			local events = string.format(
+				'Config.Events = {\n\t{ Name = "Slime Weekend", StartsAt = %d, EndsAt = %d, CashMultiplier = 2 },\n'
+					.. '\t{ Name = "Backwards", StartsAt = %d, EndsAt = %d, CashMultiplier = 3 },\n} :: { EventInfo }',
+				startsAt,
+				endsAt,
+				endsAt,
+				startsAt
+			)
+			local patched, count = string.gsub(source, "Config%.Events = {} :: { EventInfo }", function()
+				return events
+			end)
+			assert(count == 1, "Config.Events not found")
+			patched, count = string.gsub(patched, "Config%.InviteMessageId = 0", "Config.InviteMessageId = 555")
+			assert(count == 1, "Config.InviteMessageId not found")
+			return patched
+		end,
+	})
+	local game = Runtime.Game()
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	expect(warningsWith("Config.Events entry 2 (Backwards) is skipped: EndsAt must be after StartsAt") == 1, "an event that ends before it starts is reported at startup")
+
+	local a = Runtime.AddPlayer({ Name = "A", UserId = 8801, Client = true })
+	Runtime.Advance(4)
+	local banner = gui(a).HUD:FindFirstChild("EventBanner")
+	expect(notified(a, "Coming soon: Slime Weekend: x2 cash for everyone") == 1, "the day before, a joining player is told an event is coming")
+	expect(
+		banner ~= nil and banner.Visible and string.find(banner.Title.Text, "Slime Weekend: x2 cash", 1, true) and string.find(banner.Timer.Text, "^Starts in 1m 5%ds$"),
+		"the HUD shows a teaser with a countdown: " .. (banner and banner.Timer.Text or "no banner")
+	)
+	expect(banner.Title.AutoLocalize == true and banner.Timer.AutoLocalize == false, "the banner's title can be translated; its countdown is left alone")
+	local hud = gui(a).HUD
+	local s = hud.Top.AutoScale.Scale
+	local rebirthBottom = hud.Top.Position.Y.Offset + (hud.Top.RebirthProgress.Position.Y.Offset + hud.Top.RebirthProgress.Size.Y.Offset) * s
+	expect(banner.Position.Y.Offset >= rebirthBottom, "the banner sits under the rebirth bar, in a frame of its own")
+	local announcements = gui(a).Notifications.Announcements
+	expect(
+		announcements.Position.Y.Offset >= banner.Position.Y.Offset + banner.Size.Y.Offset * banner.AutoScale.Scale,
+		"announcements move down to make room for it"
+	)
+
+	-- A small factory, built before the event and left alone through it.
+	touchButton(a, "A_Dropper1")
+	playUntil(a, function()
+		return DataService.Get(a).Stats.ItemsBought >= 4
+	end, 80)
+	Runtime.Advance(105 - Runtime.Now())
+	local data = DataService.Get(a)
+	local function earnedIn(seconds: number): number
+		local before = data.TotalEarned
+		Runtime.Advance(seconds)
+		return data.TotalEarned - before
+	end
+	local income = a:GetAttribute("Income")
+	expect(a:GetAttribute("Multiplier") == 1 and income > 0, "before the event: the usual income")
+	local before = earnedIn(10)
+
+	-- The start: no restart, the server goes by the clock.
+	Runtime.Advance(122 - Runtime.Now())
+	expect(a:GetAttribute("Multiplier") == 2 and math.abs(a:GetAttribute("Income") - 2 * income) < 1e-6, "when the event starts, income doubles within a second or two")
+	expect(#remotesTo(a, "Announce") == 1 and string.find(remotesTo(a, "Announce")[1].Args[1], "Slime Weekend: x2 cash for everyone starts now", 1, true), "everyone is told it has started")
+	Runtime.Advance(1)
+	expect(
+		banner.Visible and string.find(banner.Timer.Text, "^Ends in 1m 5%ds$"),
+		"the banner counts down to the end: " .. banner.Timer.Text
+	)
+	local during = earnedIn(10)
+	expect(math.abs(during / before - 2) < 0.25, string.format("the factory earns twice as much during the event (%.1f against %.1f)", during, before))
+
+	-- Rewards sized by income don't swing with the event.
+	local remotes = game.ReplicatedStorage.Remotes
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
+	local expected = Logic.IncomeReward(income, 3, 100)
+	local cashBefore = data.Cash
+	Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(a)
+	end, 5)
+	expect(data.Cash - cashBefore == expected, "a daily reward during the event is sized by the usual income")
+
+	-- A player who joins during the event is told, and earns double too.
+	Runtime.RemoteLog = {}
+	local b = Runtime.AddPlayer({ Name = "B", UserId = 8802 })
+	Runtime.Advance(4)
+	expect(notified(b, "🎉 Slime Weekend: x2 cash for everyone!") == 1, "a player who joins during the event is told about it")
+	expect(b:GetAttribute("Multiplier") == 2, "and gets the event's multiplier")
+
+	-- The invite prompt: a short message, and the notification text from Config.
+	Runtime.Click(menuButton(a, "Invite"))
+	Runtime.Advance(0.5)
+	local invite = Runtime.Prompts[#Runtime.Prompts]
+	expect(
+		invite and invite.Kind == "Invite" and invite.MessageId == "555" and #invite.Message <= 40,
+		"the invite prompt has a short message and uses Config.InviteMessageId: " .. tostring(invite and invite.Message)
+	)
+
+	-- The end.
+	Runtime.Advance(242 - Runtime.Now())
+	expect(a:GetAttribute("Multiplier") == 1 and b:GetAttribute("Multiplier") == 1, "when the event ends, income goes back within a second or two")
+	expect(math.abs(a:GetAttribute("Income") - income) < 1e-6, "(to what it was)")
+	local announced = remotesTo(a, "Announce")
+	expect(#announced == 1 and string.find(announced[1].Args[1], "Slime Weekend is over", 1, true), "everyone is told it is over")
+	Runtime.Advance(1)
+	expect(not banner.Visible, "the banner goes away")
+	expect(
+		announcements.Position.Y.Offset < banner.Position.Y.Offset + banner.Size.Y.Offset * banner.AutoScale.Scale,
+		"and announcements move back up"
+	)
+	local after = earnedIn(10)
+	expect(math.abs(after / before - 1) < 0.15, string.format("the factory earns what it did before (%.1f against %.1f)", after, before))
+
+	-- Every dollar earned before, during and after is reported.
+	collect(a)
+	Runtime.RemovePlayer(a) -- (the stand-in's clients share one world: see the brief)
+	Runtime.Advance(3)
+	touchButton(b, "A_Dropper1")
+	Runtime.Advance(5)
+	collect(b)
+	expect(Runtime.Shutdown(30), "(the server shuts down)")
+	local ok, lines = cashAddsUp({ a, b })
+	expect(ok, "across the event's start and end, the cash flows reported add up to the cash saved: " .. lines)
+	noUnexpectedWarnings("events", { "Config.Events entry 2" })
+	report("events")
+end)
 
 scenario("launch", function()
 	-- Just after the launch rush's report, an update is published: the

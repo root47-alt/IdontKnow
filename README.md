@@ -123,6 +123,15 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   server, so nobody can find codes before you announce them.
 - **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
   Members get +10% cash and a "Join our group" button appears in Settings.
+- **Events**: list a 2x cash weekend (or any multiplier, any dates) in
+  `Config.Events` and publish. Every server starts and ends it by the clock,
+  and players see a countdown banner, with a teaser the day before
+  (LAUNCH_CHECKLIST.md, step 6).
+- **Referral rewards**: `Config.Referral` sets what a new player and the
+  friend who invited them get (see "How a session plays"). `Enabled = false`
+  turns it off.
+- **Invite text**: `Config.InviteMessageId` is an optional text of your own
+  for the invite notification friends receive (LAUNCH_CHECKLIST.md, step 4).
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
   `Config.Gifts`, `Config.Offline`, `Config.Ads` and `Config.Offers`. Machine prices are in `Shared → Catalog`.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
@@ -145,7 +154,14 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   of it, and day 7 of the daily streak a whole rebirth. The shares are in
   `Config.Daily`, `Config.Gifts` and `Config.Offline`.
 - An **Invite** button opens Roblox's own invite prompt, so players bring
-  friends (and both get the friend bonus).
+  friends (and both get the friend bonus, also when they become Roblox
+  friends while playing: the game looks again every minute).
+- **Referral rewards**: a *new* player who joins from an invite or a share
+  link gets 10 minutes of 2x cash when they buy their first machine, and
+  the player who invited them gets 10 minutes of 2x cash too: at once if
+  they are in the same server, otherwise the next time they join. An
+  inviter is rewarded for up to 5 friends. Each new player counts once,
+  and inviting yourself or a player who has played before gives nothing.
 - Five optional **badges** (free to create) mark milestones: first visit, a
   full factory, first rebirth, $1M earned and 5 rebirths. Roblox shows them
   on the game page and tells the player when they earn one.
@@ -155,7 +171,7 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 Once the game is published it reports to Roblox's analytics (Creator
 Dashboard → your game → Analytics): a funnel of a new player's first steps up
 to their first rebirth, where cash comes from and where it goes, and events
-for rebirths, daily rewards, free gifts and codes. LAUNCH_CHECKLIST.md
+for rebirths, daily rewards, free gifts, codes and referral rewards. LAUNCH_CHECKLIST.md
 (step 5) says what to look at. Nothing is reported from Studio.
 
 ## What has been tested, and what still needs you

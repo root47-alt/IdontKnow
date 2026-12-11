@@ -73,6 +73,19 @@ Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answe
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
 Runtime.GroupCheckSeconds = 0.05 -- how long Roblox takes to answer about a player's groups
 Runtime.ProductInfo = {} :: { [number]: { [string]: any } }
+Runtime.FriendListCalls = {} :: { number } -- the user id of every GetFriendsAsync call
+-- GroupService:GetGroupsAsync: an error it throws instead of answering, and
+-- the virtual time of every call.
+Runtime.GroupsError = nil :: string?
+Runtime.GroupsCalls = {} :: { number }
+-- What Player:GetJoinData() answers for a user id, e.g. { ReferredByPlayerId = 123 }
+-- for a player who joined from that player's invite or share link.
+Runtime.JoinData = {} :: { [number]: { [string]: any } }
+-- UserService:GetUserInfosByUserIdsAsync: display names by user id (others
+-- are "Display<id>"), an error it throws instead, and every call's ids.
+Runtime.DisplayNames = {} :: { [number]: string }
+Runtime.UserInfoError = nil :: string?
+Runtime.UserInfoCalls = {} :: { { number } }
 
 local game: any = nil
 local now = 0
@@ -1416,6 +1429,47 @@ roblox.implementMethod("Players", "GetNameFromUserIdAsync", function(_players, u
 	return "Player" .. tostring(userId)
 end)
 
+roblox.implementMethod("UserService", "GetUserInfosByUserIdsAsync", function(_service, userIds)
+	requireKind("server", "GetUserInfosByUserIdsAsync")
+	if type(userIds) ~= "table" then
+		error("GetUserInfosByUserIdsAsync expects an array of user ids", 2)
+	end
+	table.insert(Runtime.UserInfoCalls, table.clone(userIds))
+	taskLib.wait(0.1)
+	if Runtime.UserInfoError then
+		error(Runtime.UserInfoError, 2)
+	end
+	local infos = {}
+	for _, userId in userIds do
+		if type(userId) ~= "number" then
+			error("GetUserInfosByUserIdsAsync expects an array of user ids", 2)
+		end
+		table.insert(infos, {
+			Id = userId,
+			Username = "Player" .. tostring(userId),
+			DisplayName = Runtime.DisplayNames[userId] or ("Display" .. tostring(userId)),
+			HasVerifiedBadge = false,
+		})
+	end
+	return infos
+end)
+
+-- As Roblox answers for a player who joined the usual way: no referrer (0).
+roblox.implementMethod("Player", "GetJoinData", function(player)
+	local data = {
+		SourceGameId = nil,
+		SourcePlaceId = nil,
+		ReferredByPlayerId = 0,
+		Members = {},
+		TeleportData = nil,
+		LaunchData = "",
+	}
+	for key, value in Runtime.JoinData[player.UserId] or {} do
+		data[key] = value
+	end
+	return data
+end)
+
 roblox.implementMethod("Players", "GetUserThumbnailAsync", function(_players, userId)
 	return "rbxthumb://type=AvatarHeadShot&id=" .. tostring(userId) .. "&w=150&h=150", true
 end)
@@ -1492,6 +1546,7 @@ roblox.implementMethod("Player", "IsFriendsWithAsync", function(player, userId)
 end)
 -- FriendPages with 2 friends per page, so the paging code runs.
 roblox.implementMethod("Players", "GetFriendsAsync", function(_players, userId)
+	table.insert(Runtime.FriendListCalls, userId)
 	taskLib.wait(0.1)
 	local ids = {}
 	for id in Runtime.Friends[userId] or {} do
@@ -1902,7 +1957,11 @@ roblox.implementMethod("MarketplaceService", "PromptPremiumPurchase", function(_
 end)
 
 roblox.implementMethod("GroupService", "GetGroupsAsync", function(_service, userId)
+	table.insert(Runtime.GroupsCalls, now)
 	taskLib.wait(Runtime.GroupCheckSeconds)
+	if Runtime.GroupsError then
+		error(Runtime.GroupsError, 2)
+	end
 	local list = {}
 	for groupId, rank in Runtime.Groups[userId] or {} do
 		table.insert(list, { Id = groupId, Name = "Group " .. groupId, Rank = rank, Role = "Member", IsPrimary = false })
@@ -2098,7 +2157,18 @@ roblox.implementMethod("SocialService", "PromptGameInvite", function(_service, p
 	if options ~= nil and not (typeof(options) == "Instance" and options:IsA("ExperienceInviteOptions")) then
 		error("PromptGameInvite expects ExperienceInviteOptions", 2)
 	end
-	table.insert(Runtime.Prompts, { Kind = "Invite", Player = player, Id = 0, Message = options and options.PromptMessage })
+	-- (Lune only gives a property it has no default for once it has been set.)
+	local hasId, messageId = false, nil
+	if options then
+		hasId, messageId = safeGet(options, "InviteMessageId")
+	end
+	table.insert(Runtime.Prompts, {
+		Kind = "Invite",
+		Player = player,
+		Id = 0,
+		Message = options and options.PromptMessage,
+		MessageId = if hasId then messageId else nil,
+	})
 end)
 
 ---------------------------------------------------------------------------

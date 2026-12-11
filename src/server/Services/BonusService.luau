@@ -22,10 +22,17 @@ local BonusService = {}
 
 local friends: { [Player]: { [number]: boolean } } = {}
 local friendLists: { [Player]: { [number]: boolean } } = {} -- each player's Roblox friends
-local lastGroupCheck: { [Player]: number } = {}
-local checkedPairs: { [string]: boolean } = {}
+-- Pairs known to be friends ("low:high" user ids). A pair that is not is
+-- looked at again every Config.FriendRecheckSeconds: players make friends
+-- while they play (that is what the bonus is for).
+local linked: { [string]: boolean } = {}
+-- Group checks under way: a newer one for the same player replaces the old.
+local groupChecks: { [Player]: { Started: number } } = {}
 
 local MAX_FRIEND_PAGES = 10
+-- When to look again after a group check is asked for (seconds): Roblox can
+-- take a while to show a new member, and a check can fail.
+local GROUP_RECHECKS = { 3, 10, 30 }
 
 local function pairKey(a: Player, b: Player): string
 	local low, high = math.min(a.UserId, b.UserId), math.max(a.UserId, b.UserId)
@@ -55,9 +62,11 @@ local function updateFriendBonus(player: Player)
 	TycoonService.Refresh(player)
 end
 
--- The player's friend list, read once on join. It backs up IsFriendsWithAsync,
--- which has been reported to answer false for real friends on live servers.
-local function loadFriendList(player: Player)
+-- Reads the player's friend list (on join, and again while they share the
+-- server with someone who is not their friend yet). It also backs up
+-- IsFriendsWithAsync, which has been reported to answer false for real
+-- friends on live servers. Returns whether the list was read.
+local function loadFriendList(player: Player): boolean
 	local list: { [number]: boolean } = {}
 	local ok = pcall(function()
 		local pages = Players:GetFriendsAsync(player.UserId)
@@ -71,53 +80,80 @@ local function loadFriendList(player: Player)
 			pages:AdvanceToNextPageAsync()
 		end
 	end)
-	if ok and player.Parent == Players then
+	if ok and player.Parent == Players and friends[player] then
 		friendLists[player] = list
+		return true
 	end
+	return false
 end
 
-local function link(a: Player, b: Player)
+local function listsSayFriends(a: Player, b: Player): boolean
+	local listA, listB = friendLists[a], friendLists[b]
+	return (listA ~= nil and listA[b.UserId] == true) or (listB ~= nil and listB[a.UserId] == true)
+end
+
+-- Gives both players the friend bonus if they are friends. `ask`: also ask
+-- Roblox directly (once, when a player joins) if the lists don't say so.
+local function link(a: Player, b: Player, ask: boolean)
 	local key = pairKey(a, b)
-	if checkedPairs[key] then
+	if linked[key] then
 		return
 	end
-	local listA, listB = friendLists[a], friendLists[b]
-	local areFriends = (listA ~= nil and listA[b.UserId] == true) or (listB ~= nil and listB[a.UserId] == true)
-	if not areFriends then
+	local areFriends = listsSayFriends(a, b)
+	if not areFriends and ask then
 		local ok, result = pcall(function()
 			return a:IsFriendsWithAsync(b.UserId)
 		end)
 		areFriends = ok and result == true
 	end
-	if checkedPairs[key] or a.Parent ~= Players or b.Parent ~= Players then
-		return -- answered meanwhile by the other player's check, or someone left
+	local setA, setB = friends[a], friends[b]
+	if not areFriends or linked[key] or a.Parent ~= Players or b.Parent ~= Players or not setA or not setB then
+		return -- not friends (yet), answered meanwhile by another check, or someone left
 	end
-	if not areFriends and listA == nil and listB == nil then
-		return -- no friend list to go on yet: the next list that loads checks again
+	linked[key] = true
+	setA[b.UserId] = true
+	setB[a.UserId] = true
+	updateFriendBonus(a)
+	updateFriendBonus(b)
+	TycoonService.Notify(a, "👋 Your friend " .. b.DisplayName .. " is here! Friend bonus up!", "success", false)
+	TycoonService.Notify(b, "👋 Your friend " .. a.DisplayName .. " is here! Friend bonus up!", "success", false)
+end
+
+-- Looks for friendships made since the last look. Only one side of a pair
+-- needs a fresh friend list, so a player's list is read only if they share
+-- the server with a later player who is not their friend yet: no reads at
+-- all once everyone here is friends, or for a player alone in the server.
+local function recheckFriends()
+	local players = Players:GetPlayers()
+	table.sort(players, function(a: Player, b: Player)
+		return a.UserId < b.UserId
+	end)
+	for i, player in players do
+		for j = i + 1, #players do
+			local other = players[j]
+			if friends[player] and friends[other] and not linked[pairKey(player, other)] then
+				-- (If the list can't be read, the next round tries again.)
+				loadFriendList(player)
+				break
+			end
+		end
 	end
-	checkedPairs[key] = true
-	if areFriends then
-		local setA = friends[a]
-		local setB = friends[b]
-		if setA then
-			setA[b.UserId] = true
+	for i, player in players do
+		for j = i + 1, #players do
+			local other = players[j]
+			if player.Parent == Players and other.Parent == Players then
+				link(player, other, false)
+			end
 		end
-		if setB then
-			setB[a.UserId] = true
-		end
-		updateFriendBonus(a)
-		updateFriendBonus(b)
-		TycoonService.Notify(a, "👋 Your friend " .. b.DisplayName .. " is here! Friend bonus up!", "success", false)
-		TycoonService.Notify(b, "👋 Your friend " .. a.DisplayName .. " is here! Friend bonus up!", "success", false)
 	end
 end
 
-local function checkGroup(player: Player, fresh: boolean)
-	if Config.GroupId <= 0 then
-		return
-	end
+-- Asks Roblox whether the player is in the group. Returns false if Roblox
+-- could not say.
+local function checkGroup(player: Player, fresh: boolean): boolean
 	local ok, inGroup = pcall(function()
 		if fresh then
+			-- (IsInGroupAsync remembers its first answer for the whole visit.)
 			for _, group in GroupService:GetGroupsAsync(player.UserId) do
 				if group.Id == Config.GroupId then
 					return true
@@ -137,6 +173,38 @@ local function checkGroup(player: Player, fresh: boolean)
 			TycoonService.Notify(player, "Thanks for joining the group! +10% cash forever!", "reward")
 		end
 	end
+	return ok
+end
+
+-- Checks the player's group membership now, then again a few times until
+-- Roblox says they are a member: a new member can take a moment to show, and
+-- a check can fail. `fresh`: the player may have just joined the group.
+local function checkGroupSoon(player: Player, fresh: boolean)
+	if Config.GroupId <= 0 then
+		return
+	end
+	local check = { Started = os.clock() }
+	groupChecks[player] = check
+	local waited = 0
+	local answered = checkGroup(player, fresh)
+	for _, at in GROUP_RECHECKS do
+		if groupChecks[player] ~= check or player.Parent ~= Players then
+			return -- replaced by a newer check, or the player left
+		end
+		-- On join one answer is enough; after the join prompt, keep looking.
+		if TycoonService.GetContext(player).InGroup or (answered and not fresh) then
+			break
+		end
+		task.wait(at - waited)
+		waited = at
+		if groupChecks[player] ~= check or player.Parent ~= Players then
+			return -- replaced by a newer check, or the player left
+		end
+		answered = checkGroup(player, true) or answered
+	end
+	if groupChecks[player] == check then
+		groupChecks[player] = nil
+	end
 end
 
 local function updatePremium(player: Player)
@@ -152,12 +220,12 @@ local function onPlayerAdded(player: Player)
 	player:GetPropertyChangedSignal("MembershipType"):Connect(function()
 		updatePremium(player)
 	end)
-	task.spawn(checkGroup, player, false)
+	task.spawn(checkGroupSoon, player, false)
 	task.spawn(function()
 		loadFriendList(player)
 		for _, other in Players:GetPlayers() do
 			if other ~= player and player.Parent == Players then
-				task.spawn(link, player, other)
+				task.spawn(link, player, other, true)
 			end
 		end
 	end)
@@ -171,11 +239,11 @@ function BonusService.Start()
 	Players.PlayerRemoving:Connect(function(player)
 		friends[player] = nil
 		friendLists[player] = nil
-		lastGroupCheck[player] = nil
-		for key in checkedPairs do
+		groupChecks[player] = nil
+		for key in linked do
 			local a, b = string.match(key, "^(%d+):(%d+)$")
 			if a == tostring(player.UserId) or b == tostring(player.UserId) then
-				checkedPairs[key] = nil
+				linked[key] = nil
 			end
 		end
 		for other, set in friends do
@@ -186,13 +254,27 @@ function BonusService.Start()
 		end
 	end)
 
+	-- Friends made during the session get the bonus too.
+	task.spawn(function()
+		while true do
+			task.wait(Config.FriendRecheckSeconds)
+			local ok, err = pcall(recheckFriends)
+			if not ok then
+				warn("[BonusService] Friend re-check failed: " .. tostring(err))
+			end
+		end
+	end)
+
+	-- The client asks after the "join our group" prompt closes. Nothing it
+	-- sends is trusted: the server asks Roblox itself, now and a few more
+	-- times. Asking again while those checks have only just begun changes
+	-- nothing (they are already looking); later, the checks start over.
 	Net.Event("RecheckGroup").OnServerEvent:Connect(function(player: Player)
-		local last = lastGroupCheck[player]
-		if last and os.clock() - last < 10 then
+		local check = groupChecks[player]
+		if check and os.clock() - check.Started < 10 then
 			return
 		end
-		lastGroupCheck[player] = os.clock()
-		checkGroup(player, true)
+		checkGroupSoon(player, true)
 	end)
 end
 

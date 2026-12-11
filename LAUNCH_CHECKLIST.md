@@ -154,6 +154,31 @@ the first goal is good numbers from a small, steady stream of players.
       Dashboard → Analytics → **Share Links**.
 - [ ] Share the game with friends and ask them to play **together** (the friend
       bonus rewards this, and the in-game **Invite** button makes it one tap).
+- [ ] Optional, free: turn on Roblox's **Referral Rewards banner**. The game
+      already pays referral rewards; the banner tells players about them at
+      the top of the invite window. Creator Dashboard → your game →
+      **Engagement → Referral Rewards** → *Add Reward Details* (the game
+      must have been live for a day). Roblox requires the banner to describe
+      exactly what the game does, so use this, and change it if you change
+      `Config.Referral`:
+  - Reward name: **10 minutes of 2x cash**
+  - Description: *Invite a new player. When they buy their first machine,
+    you both get 10 minutes of 2x cash. You get yours at once if you are
+    in the same server, or the next time you join.*
+  - Reward limit: **5** (an inviter is rewarded for up to 5 friends).
+  - Pick start and end dates, then **Save** and **Publish**.
+
+  What the game does, so you can answer players: only a player's *first
+  ever* visit counts, from any invite or share link. Nobody is paid for a
+  join alone: the new player has to buy a machine first. Each new player
+  counts once, and inviting yourself gives nothing.
+- [ ] Optional, free: your own **invite notification text**. Creator
+      Dashboard → your game → **Engagement → Notifications** → *Create a
+      Notification String*. The text must include `{experienceName}` and can
+      include `{displayName}` (the sender), for example
+      *{displayName} wants you in their slime factory in {experienceName}!*
+      Then ⋯ → *Copy Asset ID*, paste it into Config → `InviteMessageId`
+      and publish again. Left at 0, friends get Roblox's standard invite text.
 - [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
       going from empty to full, a rebirth celebration, a "how fast can I
       rebirth" challenge. Put your Share Link in every video's description
@@ -185,7 +210,8 @@ game is published and people play; the charts can take a day to fill in.
   gifts, codes, cash packs and the Starter Pack, video ads) and where it goes (each machine,
   rebirths).
 - **Explore** (custom events): rebirths (with the minutes played to reach each
-  level), daily reward streak days, free gifts opened and codes redeemed.
+  level), daily reward streak days, free gifts opened, codes redeemed and
+  referral rewards paid (to the invited player and to the inviter).
 
 If people leave in the first few minutes, make early machines cheaper
 (`Shared → Catalog`). If they stop before the first rebirth, lower
@@ -197,11 +223,56 @@ Small regular updates do better than rare big ones. Ideas that fit the game:
 
 - A fourth conveyor line unlocked at rebirth 4 or 5.
 - Slime pets that follow you and add a small cash bonus (a natural new shop item).
-- Weekend events: 2x cash for everyone, or a limited-time slime colour.
+- A limited-time slime colour.
 - A "Super Rebirth" for players with many rebirths.
 - More codes at player milestones (100 favorites, 1,000 visits…).
 
 Change `Config.Version` with each update and mention the update in the game title or description.
+
+### Run a weekend event (10 minutes, free)
+
+A 2x cash weekend is built in. It needs no new code and no server restart at
+the start or the end: every server goes by the clock.
+
+- [ ] Work out the start and end as **unix times**. In Studio: *View →
+      Command Bar*, then type this with your own date (year, month, day,
+      hour, minute, second, by your computer's clock) and press Enter. The
+      number appears in the Output window:
+
+      `print(DateTime.fromLocalTime(2027, 1, 8, 18, 0, 0).UnixTimestamp)`
+
+- [ ] In Config, add the event to `Config.Events`:
+
+      ```lua
+      Config.Events = {
+          { Name = "Slime Weekend", StartsAt = 1799431200, EndsAt = 1799690400, CashMultiplier = 2 },
+      } :: { EventInfo }
+      ```
+
+      `EndsAt` must be after `StartsAt`. An entry with a mistake is skipped
+      and named in the Output window (*"Config.Events entry 1 … is skipped"*).
+- [ ] **Publish at least a day before the start.** Servers only know the
+      events of the version they started with, and servers that are already
+      running keep the old version until they empty out. Publishing early
+      also shows everyone the teaser. To be sure every server has it, use
+      *Restart Servers for Updates* on the Creator Dashboard after publishing.
+- [ ] What players see: from 24 hours before, a banner under the cash
+      counter counts down to the start, and joining players get a "coming
+      soon" message. During the event everyone's factory earns 2x (on top
+      of passes and boosts), the banner counts down to the end, and the
+      whole server is told when it starts and ends. Rewards sized by income
+      (cash packs, daily rewards, gifts, codes, offline earnings) stay their
+      usual size, so nothing is worth less after the weekend.
+- [ ] Announce it with a free **Roblox Event**: Creator Dashboard → your
+      game → **Engagement → Events & Updates** → *Create Event or Update*.
+      Pick a category, give it a title (*Slime Weekend: 2x cash!*), a
+      subtitle and a description, set the **same start and end times** as in
+      Config, choose your place, set it to **Public** and click *Create*.
+      The event shows on your game's page, and players who click *Notify
+      Me* get a Roblox notification when it starts. You can have up to 10
+      ongoing or upcoming events.
+- [ ] After the weekend you can leave the old entry in the list (it does
+      nothing once it is over) or remove it with your next update.
 
 ## Honest expectations
 

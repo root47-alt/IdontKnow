@@ -56,6 +56,9 @@ local BOOST_ROW = 38 -- how far the boost timer pushes it down
 local rebirthHeight = 62
 -- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
 local topContentHeight = REBIRTH_Y + rebirthHeight
+-- Room kept right under the top HUD for a banner in a frame of its own (the
+-- event banner), in unscaled pixels: notices then start below it.
+local bannerHeight = 0
 
 local function num(name: string): number
 	local v = player:GetAttribute(name)
@@ -179,7 +182,20 @@ end
 
 -- Screen Y (pixels below the top bar) where the top HUD ends, so other UI can sit under it.
 function Hud.TopBottom(): number
+	return TOP_Y + (topContentHeight + bannerHeight) * Components.CurrentScale()
+end
+
+-- Screen Y where a banner under the top HUD goes (see Hud.SetBannerHeight).
+function Hud.BannerTop(): number
 	return TOP_Y + topContentHeight * Components.CurrentScale()
+end
+
+-- Keeps `height` unscaled pixels free under the top HUD for a banner (0 = none).
+function Hud.SetBannerHeight(height: number)
+	if bannerHeight ~= height then
+		bannerHeight = height
+		layoutChanged:Fire()
+	end
 end
 
 -- Where the menu is when it sits top right (phones and small tablets), for UI

@@ -4,13 +4,14 @@
 	==================
 	Global "Top Earners" and "Most Rebirths" boards in the hub, backed by
 	OrderedDataStores. Earnings are stored as a log-scale integer so even
-	absurd tycoon numbers fit.
+	absurd tycoon numbers fit (Logic.EncodeEarned).
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserService = game:GetService("UserService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -23,8 +24,6 @@ local DataService = require(Services:WaitForChild("DataService"))
 
 local LeaderboardService = {}
 
-local LOG_SCALE = 1e7
-
 type Board = {
 	Store: OrderedDataStore?,
 	List: Frame?,
@@ -33,14 +32,15 @@ type Board = {
 	Decode: (number) -> string,
 }
 
+-- The last name shown for each player, for when Roblox can't be asked.
 local nameCache: { [number]: string } = {}
 
 local function encodeEarned(data: Logic.PlayerData): number
-	return math.floor(math.log10(math.max(0, data.TotalEarned) + 1) * LOG_SCALE)
+	return Logic.EncodeEarned(data.TotalEarned)
 end
 
 local function decodeEarned(value: number): string
-	return Format.Money(10 ^ (value / LOG_SCALE) - 1)
+	return Format.Money(Logic.DecodeEarned(value))
 end
 
 local function encodeRebirths(data: Logic.PlayerData): number
@@ -51,24 +51,55 @@ local function decodeRebirths(value: number): string
 	return Format.Commas(value)
 end
 
-local function getName(userId: number): string
-	local cached = nameCache[userId]
-	if cached then
-		return cached
+-- The display names of the players on a board, as everywhere else in the
+-- game: from the players in this server, and one request to Roblox for all
+-- the others. If Roblox can't answer, the last name shown stays, or the
+-- username is looked up instead.
+local function getNames(userIds: { number }): { [number]: string }
+	local names: { [number]: string } = {}
+	local missing: { number } = {}
+	for _, userId in userIds do
+		local player = Players:GetPlayerByUserId(userId)
+		if player then
+			names[userId] = player.DisplayName
+			nameCache[userId] = player.DisplayName
+		elseif not names[userId] and not table.find(missing, userId) then
+			table.insert(missing, userId)
+		end
 	end
-	local player = Players:GetPlayerByUserId(userId)
-	if player then
-		nameCache[userId] = player.DisplayName
-		return player.DisplayName
+	if #missing > 0 then
+		local ok, infos = pcall(function()
+			return UserService:GetUserInfosByUserIdsAsync(missing)
+		end)
+		if ok and type(infos) == "table" then
+			for _, info in infos :: { any } do
+				if type(info) == "table" and type(info.Id) == "number" then
+					local name = if type(info.DisplayName) == "string" and info.DisplayName ~= "" then info.DisplayName else info.Username
+					if type(name) == "string" and name ~= "" then
+						names[info.Id] = name
+						nameCache[info.Id] = name
+					end
+				end
+			end
+		end
 	end
-	local ok, name = pcall(function()
-		return Players:GetNameFromUserIdAsync(userId)
-	end)
-	if ok and type(name) == "string" then
-		nameCache[userId] = name
-		return name
+	for _, userId in missing do
+		if not names[userId] then
+			local cached = nameCache[userId]
+			if not cached then
+				local ok, name = pcall(function()
+					return Players:GetNameFromUserIdAsync(userId)
+				end)
+				if ok and type(name) == "string" then
+					cached = name
+					nameCache[userId] = name
+				end
+			end
+			-- ("Player" is not remembered, so the real name shows on a later refresh.)
+			names[userId] = cached or "Player"
+		end
 	end
-	return "Player" -- not cached, so the real name shows up on a later refresh
+	return names
 end
 
 local function findBoard(name: string): (Frame?, TextLabel?)
@@ -151,12 +182,20 @@ local function refreshBoard(board: Board)
 
 	-- Look up every name first (this can take a moment), then swap the rows in
 	-- one go so the board never sits half empty.
+	local userIds: { number } = {}
+	for _, entry in entries do
+		local userId = tonumber(entry.key)
+		if userId then
+			table.insert(userIds, userId)
+		end
+	end
+	local names = getNames(userIds)
 	local rows = {}
 	for _, entry in entries do
 		local userId = tonumber(entry.key)
 		local value = tonumber(entry.value) or 0
 		if userId then
-			table.insert(rows, { Name = getName(userId), Value = board.Decode(value) })
+			table.insert(rows, { Name = names[userId], Value = board.Decode(value) })
 		end
 	end
 	for _, child in list:GetChildren() do

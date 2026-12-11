@@ -11,6 +11,8 @@ local order = {
 	"MarketService",
 	"RewardsService",
 	"BonusService",
+	"ReferralService",
+	"EventService",
 	"LeaderboardService",
 	"AchievementService",
 	"AdRewardService",
