@@ -149,8 +149,10 @@ doesn't run on the machine I work on. Every build:
   iPhone SE up to a large iPhone, also with a 2x boost running; tablets with
   and without a keyboard; a computer's game window resized while messages are
   on screen). Every playtest also checks the analytics the game reports
-  against Roblox's rules and limits, and four of them check that every dollar
-  a player gets or spends is reported.
+  against Roblox's rules and limits, and six of them check that every dollar
+  a player gets or spends is reported: also cash paid as a player leaves
+  (whatever order Roblox runs its leave handlers in, and with its deferred
+  events), offline earnings, and everyone at a busy server's shutdown.
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

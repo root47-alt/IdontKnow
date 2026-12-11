@@ -60,6 +60,7 @@ local loading: { [Player]: boolean } = {}
 local busyKeys: { [string]: number } = {}
 local loadedCallbacks: { (Player, PlayerData, boolean) -> () } = {}
 local releasingCallbacks: { (Player, PlayerData) -> () } = {}
+local afterReleasingCallbacks: { (Player, PlayerData) -> () } = {}
 
 local jobId = if IS_STUDIO or game.JobId == "" then "studio-" .. HttpService:GenerateGUID(false) else game.JobId
 
@@ -253,6 +254,12 @@ local function releaseAsync(profile: Profile)
 			warn("[DataService] Releasing callback error:", err)
 		end
 	end
+	for _, callback in afterReleasingCallbacks do
+		local ok, err = pcall(callback, profile.Player, profile.Data)
+		if not ok then
+			warn("[DataService] AfterReleasing callback error:", err)
+		end
+	end
 	for _, delay in RELEASE_DELAYS do
 		if delay > 0 then
 			task.wait(delay)
@@ -395,6 +402,12 @@ end
 
 function DataService.OnReleasing(callback: (Player, PlayerData) -> ())
 	table.insert(releasingCallbacks, callback)
+end
+
+-- Runs after the OnReleasing callbacks, with the player's data as the
+-- leave-save will write it.
+function DataService.AfterReleasing(callback: (Player, PlayerData) -> ())
+	table.insert(afterReleasingCallbacks, callback)
 end
 
 function DataService.Start()

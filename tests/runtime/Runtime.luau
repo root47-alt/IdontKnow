@@ -33,8 +33,14 @@ Runtime.Warnings = {} :: { string }
 Runtime.Output = {} :: { string }
 Runtime.Echo = false -- print script output as it happens
 -- Roblox runs an event's handlers in no set order (often newest first). Set
--- this to fire them newest first instead of in the order they were connected.
+-- this to fire them newest first instead of in the order they were connected,
+-- or RotateHandlers to fire the first-connected one last.
 Runtime.ReverseHandlers = false
+Runtime.RotateHandlers = false
+-- With deferred events (Workspace.SignalBehavior = Deferred, which Default
+-- is to become), PlayerRemoving handlers run once the player is already out
+-- of Players. Set this to take players out before PlayerRemoving fires.
+Runtime.DeferredLeave = false
 Runtime.FrameTime = 1 / 30
 Runtime.Latency = 0.05 -- seconds a remote takes to arrive
 Runtime.IsStudio = false
@@ -327,6 +333,9 @@ function Signal:FireFiltered(filter: ((Context?) -> boolean)?, ...)
 			local j = #connections - i + 1
 			connections[i], connections[j] = connections[j], connections[i]
 		end
+	end
+	if Runtime.RotateHandlers and #connections > 1 then
+		table.insert(connections, table.remove(connections, 1))
 	end
 	for _, conn in connections do
 		if conn.Connected and (filter == nil or filter(conn.Ctx)) and not (conn.Ctx and conn.Ctx.Dead) then
@@ -1365,19 +1374,37 @@ roblox.implementMethod("Players", "GetUserThumbnailAsync", function(_players, us
 	return "rbxthumb://type=AvatarHeadShot&id=" .. tostring(userId) .. "&w=150&h=150", true
 end)
 
+-- Players whose PlayerRemoving handlers are running.
+local leavingPlayers: { [any]: boolean } = {}
+-- How many players were in the game from when (for the analytics limit).
+local playerCounts: { { Time: number, Count: number } } = { { Time = 0, Count = 0 } }
+
+local function notePlayerCount()
+	table.insert(playerCounts, { Time = now, Count = #game:GetService("Players"):GetPlayers() })
+end
+
 local function removePlayer(player: any, reason: string?)
-	if player.Parent == nil then
+	if player.Parent == nil or leavingPlayers[player] then
 		return
 	end
 	local players = game:GetService("Players")
+	leavingPlayers[player] = true
+	if Runtime.DeferredLeave then
+		player.Parent = nil
+		notePlayerCount()
+	end
 	getEvent(players, "PlayerRemoving"):Fire(player)
+	leavingPlayers[player] = nil
 	local character = player.Character
 	if character then
 		getEvent(player, "CharacterRemoving"):Fire(character)
 		character:Destroy()
 		player.Character = nil
 	end
-	player.Parent = nil
+	if player.Parent ~= nil then
+		player.Parent = nil
+		notePlayerCount()
+	end
 	local client = Runtime.Clients[player]
 	if client then
 		client.Dead = true
@@ -1517,6 +1544,7 @@ function Runtime.AddPlayer(options: PlayerOptions?): any
 	local backpack = RInstance.new("Backpack")
 	backpack.Parent = player
 	player.Parent = players
+	notePlayerCount()
 
 	if opts.Client then
 		Runtime.StartClient(player)
@@ -1874,12 +1902,24 @@ end)
 ---------------------------------------------------------------------------
 
 -- Every analytics event the game reported, in order. (Roblox drops events
--- sent from Studio; they are kept here with Studio = true.)
+-- sent from Studio; they are kept here with Studio = true.) Phase: whether
+-- the player was in the game, leaving (their PlayerRemoving handlers were
+-- running) or gone. Roblox takes events while a player leaves, even once
+-- they're out of Players, but doesn't say it does after.
 Runtime.AnalyticsLog = {} :: {
-	{ Time: number, Method: string, UserId: number, Args: { any }, Fields: { [string]: string }?, Studio: boolean }
+	{
+		Time: number,
+		Method: string,
+		UserId: number,
+		Args: { any },
+		Fields: { [string]: string }?,
+		Studio: boolean,
+		Phase: "Here" | "Leaving" | "Gone",
+	}
 }
--- Events past Roblox's limit of 120 + 20 x players a minute for a server,
--- which it drops.
+-- Events past Roblox's limit of 120 + 20 x CCU a minute for a server, which
+-- it drops. (CCU is taken as the most players in the game at any time in
+-- that minute.)
 Runtime.AnalyticsOverLimit = 0
 local analyticsTimes: { number } = {} -- when each event of the last minute came
 
@@ -1918,9 +1958,20 @@ local function analyticsEvent(method: string, player: any, fields: any, args: { 
 	end
 	table.insert(recent, now)
 	analyticsTimes = recent
-	if #recent > 120 + 20 * #game:GetService("Players"):GetPlayers() then
+	local ccu = 0
+	for i = #playerCounts, 1, -1 do
+		ccu = math.max(ccu, playerCounts[i].Count)
+		if playerCounts[i].Time <= now - 60 then
+			break -- (the count as that minute began)
+		end
+	end
+	if #recent > 120 + 20 * ccu then
 		Runtime.AnalyticsOverLimit += 1
 	end
+	local phase: "Here" | "Leaving" | "Gone" = if player.Parent == game:GetService("Players")
+		then "Here"
+		elseif leavingPlayers[player] then "Leaving"
+		else "Gone"
 	table.insert(Runtime.AnalyticsLog, {
 		Time = now,
 		Method = method,
@@ -1928,6 +1979,7 @@ local function analyticsEvent(method: string, player: any, fields: any, args: { 
 		Args = args,
 		Fields = if fields then table.clone(fields) else nil,
 		Studio = Runtime.IsStudio,
+		Phase = phase,
 	})
 end
 
@@ -2634,11 +2686,18 @@ function Runtime.StartClient(player: any): Context
 	return ctx
 end
 
--- Shuts the server down like Roblox does: everyone leaves, then BindToClose runs.
-function Runtime.Shutdown(maxSeconds: number?): boolean
+-- Shuts the server down like Roblox does: everyone leaves, then BindToClose
+-- runs. With closeFirst, BindToClose starts while everyone is still in the
+-- game (Roblox doesn't say which comes first).
+function Runtime.Shutdown(maxSeconds: number?, closeFirst: boolean?): boolean
 	local players = game:GetService("Players")
-	for _, player in players:GetPlayers() do
-		Runtime.RemovePlayer(player)
+	local function everyoneLeaves()
+		for _, player in players:GetPlayers() do
+			Runtime.RemovePlayer(player)
+		end
+	end
+	if not closeFirst then
+		everyoneLeaves()
 	end
 	local pending = #closeCallbacks
 	for _, fn in closeCallbacks do
@@ -2646,6 +2705,9 @@ function Runtime.Shutdown(maxSeconds: number?): boolean
 			fn()
 			pending -= 1
 		end, serverContext))
+	end
+	if closeFirst then
+		everyoneLeaves()
 	end
 	return Runtime.AdvanceUntil(function()
 		return pending <= 0

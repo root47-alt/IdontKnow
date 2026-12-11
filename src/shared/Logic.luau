@@ -42,6 +42,9 @@ export type PlayerData = {
 	Receipts: { string },
 	Settings: Settings,
 	Stats: Stats,
+	-- The onboarding funnel steps reported to Roblox's analytics, one bit
+	-- each (see Analytics), so each is reported once, whatever the visit.
+	Funnel: number,
 }
 
 -- Things that change the income multiplier but are not saved.
@@ -103,6 +106,7 @@ function Logic.NewData(now: number): PlayerData
 		Receipts = {},
 		Settings = { Music = true, Sounds = true, Guide = true },
 		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
+		Funnel = 0,
 	}
 end
 
@@ -131,8 +135,10 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("LastDailyClaim", 0)
 	num("BoostSeconds", 0)
 	num("AdReadyAt", 0)
+	num("Funnel", 0)
 	data.Rebirths = math.floor(data.Rebirths)
 	data.DailyStreak = math.floor(data.DailyStreak)
+	data.Funnel = math.floor(data.Funnel)
 
 	if type(raw.Owned) == "table" then
 		for id, owned in raw.Owned do

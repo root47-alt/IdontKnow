@@ -13,9 +13,14 @@
 	* Custom events: rebirths (with the play time each took), daily rewards,
 	  free gifts and codes.
 
-	Only a published game reports anything: in Studio these calls do nothing.
-	Roblox takes at most 120 + 20 x players events a minute from a server, so
-	cash flows are added up and sent once a minute, and when the player leaves.
+	Only a published game reports anything (Roblox takes no events from Studio).
+	Roblox allows 120 + 20 x CCU (players) analytics requests a minute, so cash
+	flows are added up and sent once a minute, and when the player leaves: a
+	few events a minute for each player.
+
+	When a player leaves, everything they have waiting goes at once: Roblox
+	takes events while PlayerRemoving runs, even once the player is out of
+	Players (as with deferred events, Workspace.SignalBehavior = Deferred).
 ]]
 
 local AnalyticsService = game:GetService("AnalyticsService")
@@ -41,8 +46,11 @@ local Analytics = {}
 local CURRENCY = "Cash"
 local FLUSH_SECONDS = 60
 local FIELD = Enum.AnalyticsCustomFieldKeys.CustomField01.Name
+local MAX_WAITING = 50 -- funnel steps and events a player can have waiting
 
 -- The onboarding funnel, in order, named as the dashboard shows the steps.
+-- (After changing them in a published game, set the dashboard's date range
+-- to after the update to see the new funnel.)
 local STEPS = {
 	"Joined",
 	"Built a dropper", -- the free one the guide arrow points to first
@@ -62,24 +70,41 @@ type Flow = {
 	Sku: string, -- what exactly: an item, a product, a code
 	Amount: number,
 	Balance: number, -- the player's cash after the latest of it
+	Order: number, -- when the latest of it came (see `changes`)
 }
-local flows: { [Player]: { [string]: Flow } } = {}
--- Funnel steps reported this session. Roblox only counts a player's first,
--- but every one counts toward the limit.
-local stepsSent: { [Player]: { [number]: boolean } } = {}
+-- What a player has still to report.
+type Pending = {
+	Flows: { [string]: Flow },
+	-- Funnel steps and events waiting for the limit, oldest first.
+	Calls: { () -> () },
+}
+local pending: { [Player]: Pending } = {}
+local changes = 0 -- cash flow changes so far, to put flows in order
 
--- Roblox's limit is 120 + 20 x players events a minute. A bucket of tokens
--- keeps inside it over any minute: it refills at 3/4 of the limit and holds
--- at most 1/4 of it.
+local function pendingFor(player: Player): Pending
+	local p = pending[player]
+	if not p then
+		p = { Flows = {}, Calls = {} }
+		pending[player] = p
+	end
+	return p
+end
+
+-- Roblox's limit is 120 + 20 x CCU requests a minute (its docs don't say
+-- whether for each server or the whole game: play makes far fewer either
+-- way). A bucket of tokens keeps this server's play inside 3/4 of 120 + 20 x
+-- its players over any minute (it refills at half that and holds a quarter),
+-- which leaves room for the last events of players who leave: those go at
+-- once.
 local tokens = 30
 local refilledAt = os.clock()
 
--- Takes a token for one event. `force`: when the player is leaving, their
--- last cash flows go anyway (the bucket then refills before the next ones).
+-- Takes a token for one event. `force`: the player is leaving, so it goes
+-- anyway (and the bucket refills before the next ones).
 local function take(force: boolean?): boolean
 	local limit = 120 + 20 * #Players:GetPlayers()
 	local now = os.clock()
-	tokens = math.min(limit / 4, tokens + (now - refilledAt) * limit * 0.75 / 60)
+	tokens = math.min(limit / 4, tokens + (now - refilledAt) * limit / 2 / 60)
 	refilledAt = now
 	if tokens < 1 and not force then
 		return false
@@ -90,80 +115,99 @@ end
 
 local warnedAt = -math.huge
 
-local function send(call: () -> ())
-	local ok, err = pcall(call)
+-- Roblox checks an event's arguments as it takes it, so an event it refuses
+-- would be refused again: it isn't sent twice.
+local function send(fn: () -> ())
+	local ok, err = pcall(fn)
 	if not ok and os.clock() - warnedAt >= 60 then
 		warnedAt = os.clock()
 		warn("[Analytics] " .. tostring(err))
 	end
 end
 
-local function step(player: Player, index: number)
-	local sent = stepsSent[player]
-	if sent and sent[index] then
+-- A funnel step or event goes at once if the limit allows, otherwise (or if
+-- others are already waiting) with the next flush.
+local function sendSoon(player: Player, fn: () -> ())
+	local p = pendingFor(player)
+	if #p.Calls == 0 and take() then
+		send(fn)
+	elseif #p.Calls < MAX_WAITING then
+		table.insert(p.Calls, fn)
+	end
+end
+
+-- Reports a funnel step for a player who started the funnel as a new player
+-- (step 1), once: Roblox only counts the first, but every one counts toward
+-- the limit. (data.Funnel keeps which were reported, from visit to visit.)
+local function step(player: Player, data: PlayerData, index: number)
+	local bit = bit32.lshift(1, index - 1)
+	if bit32.btest(data.Funnel, bit) or (index ~= JOINED and not bit32.btest(data.Funnel, 1)) then
 		return
 	end
-	-- Over the limit, the step is reported the next time the player does it.
-	if player.Parent ~= Players or not take() then
-		return
-	end
-	if not sent then
-		sent = {}
-		stepsSent[player] = sent
-	end
-	sent[index] = true
-	send(function()
+	data.Funnel = bit32.bor(data.Funnel, bit)
+	sendSoon(player, function()
 		AnalyticsService:LogOnboardingFunnelStepEvent(player, index, STEPS[index])
 	end)
 end
 
 local function event(player: Player, name: string, value: number, field: string)
-	if player.Parent ~= Players or not take() then
-		return
-	end
-	send(function()
+	sendSoon(player, function()
 		AnalyticsService:LogCustomEvent(player, name, value, { [FIELD] = field })
 	end)
 end
 
 local function flow(player: Player, data: PlayerData, source: boolean, transaction: Transaction, sku: string, amount: number)
-	if not (amount > 0 and amount < math.huge) or player.Parent ~= Players then
+	if not (amount > 0 and amount < math.huge) then
 		return
 	end
-	local list = flows[player]
-	if not list then
-		list = {}
-		flows[player] = list
-	end
+	local flows = pendingFor(player).Flows
 	local key = (if source then "+" else "-") .. transaction .. "/" .. sku
-	local entry = list[key]
+	local entry = flows[key]
 	if not entry then
-		entry = { Source = source, Transaction = transaction, Sku = sku, Amount = 0, Balance = 0 }
-		list[key] = entry
+		entry = { Source = source, Transaction = transaction, Sku = sku, Amount = 0, Balance = 0, Order = 0 }
+		flows[key] = entry
 	end
+	changes += 1
 	entry.Amount += amount
 	entry.Balance = data.Cash
+	entry.Order = changes
 end
 
--- Reports the player's cash flows (whole dollars: the cents wait for more).
+-- Sends what the player has waiting, as the limit allows: funnel steps and
+-- events first, then cash flows in whole dollars (the cents wait for more).
+-- Flows go in the order they last changed, so the last balance Roblox gets
+-- is the player's latest. `force`: the player is leaving, so all of it goes.
 local function flush(player: Player, force: boolean?)
-	local list = flows[player]
-	if not list then
+	local p = pending[player]
+	if not p then
 		return
 	end
-	for _, entry in list do
-		local amount = math.floor(entry.Amount)
-		if amount >= 1 then
-			if not take(force) then
-				return -- the rest goes with the next flush
-			end
-			entry.Amount -= amount
-			local flowType = if entry.Source then Enum.AnalyticsEconomyFlowType.Source else Enum.AnalyticsEconomyFlowType.Sink
-			local balance = math.max(0, math.floor(entry.Balance))
-			send(function()
-				AnalyticsService:LogEconomyEvent(player, flowType, CURRENCY, amount, balance, entry.Transaction, entry.Sku)
-			end)
+	while #p.Calls > 0 do
+		if not take(force) then
+			return -- the rest goes with the next flush
 		end
+		send(table.remove(p.Calls, 1) :: () -> ())
+	end
+	local ready: { Flow } = {}
+	for _, entry in p.Flows do
+		if entry.Amount >= 1 then
+			table.insert(ready, entry)
+		end
+	end
+	table.sort(ready, function(a: Flow, b: Flow)
+		return a.Order < b.Order
+	end)
+	for _, entry in ready do
+		if not take(force) then
+			return
+		end
+		local amount = math.floor(entry.Amount)
+		entry.Amount -= amount
+		local flowType = if entry.Source then Enum.AnalyticsEconomyFlowType.Source else Enum.AnalyticsEconomyFlowType.Sink
+		local balance = math.max(0, math.floor(entry.Balance))
+		send(function()
+			AnalyticsService:LogEconomyEvent(player, flowType, CURRENCY, amount, balance, entry.Transaction, entry.Sku)
+		end)
 	end
 end
 
@@ -183,11 +227,12 @@ function Analytics.Earned(player: Player, data: PlayerData, transaction: Transac
 	flow(player, data, true, transaction, sku, amount)
 end
 
--- The player collected their factory's cash (`auto`: the Auto Collect pass).
+-- The player collected their factory's cash (`auto`: the Auto Collect pass
+-- did it for them).
 function Analytics.Collected(player: Player, data: PlayerData, amount: number, auto: boolean)
 	flow(player, data, true, "Gameplay", if auto then "AutoCollect" else "Collect", amount)
-	if not auto and data.Rebirths == 0 then
-		step(player, COLLECTED)
+	if data.Rebirths == 0 then
+		step(player, data, COLLECTED)
 	end
 end
 
@@ -202,23 +247,23 @@ function Analytics.ItemBought(player: Player, data: PlayerData, itemId: string)
 		return
 	end
 	if item.Kind == "Dropper" then
-		step(player, DROPPER)
+		step(player, data, DROPPER)
 	end
 	if item.Price > 0 then
-		step(player, PURCHASE)
+		step(player, data, PURCHASE)
 	end
 	if item.Kind == "Upgrader" then
-		step(player, UPGRADER)
+		step(player, data, UPGRADER)
 	end
 	if item.Kind == "Line" and item.Price > 0 then
-		step(player, CONVEYOR)
+		step(player, data, CONVEYOR)
 	end
 end
 
 -- The player's numbers changed (see TycoonService.Refresh).
 function Analytics.Updated(player: Player, data: PlayerData)
 	if data.Rebirths == 0 and data.Cash >= Logic.RebirthPrice(0) then
-		step(player, CAN_REBIRTH)
+		step(player, data, CAN_REBIRTH)
 	end
 end
 
@@ -226,7 +271,7 @@ end
 function Analytics.Rebirthed(player: Player, data: PlayerData, wallet: number)
 	flow(player, data, false, "Rebirth", "Rebirth", wallet)
 	if data.Rebirths == 1 then
-		step(player, REBIRTHED)
+		step(player, data, REBIRTHED)
 	end
 	-- The play time it took, in minutes: the dashboard averages it by level.
 	event(player, "Rebirth", math.floor(data.Stats.PlayTime / 60 + 0.5), label("Rebirth", data.Rebirths, 20))
@@ -251,33 +296,33 @@ function Analytics.Start()
 	DataService.OnLoaded(function(player: Player, data: PlayerData)
 		-- A new player: their first visit, with no rebirths yet.
 		if data.Stats.Joins == 1 and data.Rebirths == 0 then
-			step(player, JOINED)
+			step(player, data, JOINED)
 		end
 	end)
+	-- A leaving player's waiting events go at once, and again once the cash
+	-- paid as they leave is in: DataService runs its AfterReleasing callbacks
+	-- after the OnReleasing ones, whichever order Roblox runs the
+	-- PlayerRemoving handlers in (and for everyone still here when the server
+	-- shuts down).
 	Players.PlayerRemoving:Connect(function(player)
-		-- After the other PlayerRemoving handlers, which can still pay out.
-		task.defer(function()
-			flush(player, true)
-			flows[player] = nil
-			stepsSent[player] = nil
-		end)
+		flush(player, true)
 	end)
-	game:BindToClose(function()
-		for player in flows do
-			flush(player, true)
-		end
+	DataService.AfterReleasing(function(player)
+		flush(player, true)
 	end)
 	task.spawn(function()
 		while true do
 			task.wait(FLUSH_SECONDS)
-			for player in flows do
-				local ok, err = pcall(flush, player, false)
+			for player, _ in pending do
+				-- (Anything for a player who has left came after they left:
+				-- it goes now, and then they're forgotten.)
+				local here = player.Parent == Players
+				local ok, err = pcall(flush, player, not here)
 				if not ok then
 					warn("[Analytics] " .. tostring(err))
 				end
-				if player.Parent ~= Players then
-					flows[player] = nil
-					stepsSent[player] = nil
+				if not here then
+					pending[player] = nil
 				end
 			end
 		end

@@ -330,7 +330,11 @@ local function report(name: string)
 			counts[kind] += 1
 		end
 	end
+	local afterLeaving = 0
 	for _, e in Runtime.AnalyticsLog do
+		if e.Phase == "Gone" then
+			afterLeaving += 1
+		end
 		if e.Method == "LogEconomyEvent" then
 			note("Currency", e.Args[2])
 			note("Transaction", e.Args[5])
@@ -341,6 +345,8 @@ local function report(name: string)
 		end
 	end
 	expect(Runtime.AnalyticsOverLimit == 0, name .. ": analytics keeps under 120 + 20 x players events a minute")
+	-- (Roblox takes events while a player leaves, but doesn't say it does after.)
+	expect(afterLeaving == 0, name .. ": analytics sends nothing after a player has left (" .. afterLeaving .. " events)")
 	expect(
 		counts.Currency <= 5 and counts.Transaction <= 20 and counts.Sku <= 100 and counts.Event <= 100 and counts.Field <= 8000,
 		string.format(
@@ -674,6 +680,29 @@ scenario("basic", function()
 	expect(#remotesTo(again, "OfflineEarnings") >= 1, "offline earnings are paid after an hour away")
 	expect(findText(gui(again), "while you were away") ~= nil or findText(gui(again), "offline") ~= nil
 		or findText(gui(again), "Welcome back") ~= nil, "the player sees an offline earnings message")
+	-- She collects them: analytics reports them once, as she collects them
+	-- (not as they go into her factory's bank).
+	local offlinePaid = remotesTo(again, "OfflineEarnings")[1]
+	local offlineCash = if offlinePaid then offlinePaid.Args[1] else 0
+	collect(again)
+
+	-- A player who started the funnel on an earlier visit carries on from the
+	-- step they got to; one who played before it was reported isn't counted
+	-- as a new player.
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	stores[SAVE_STORE]["Player_3101"] = { Data = { Cash = 100, Owned = { A_Dropper1 = true }, Funnel = 7, Stats = { Joins = 1 } } }
+	stores[SAVE_STORE]["Player_3102"] = { Data = { Cash = 100, Owned = { A_Dropper1 = true }, Stats = { Joins = 3 } } }
+	local carla = Runtime.AddPlayer({ Name = "Carla", UserId = 3101 })
+	local vera = Runtime.AddPlayer({ Name = "Vera", UserId = 3102 })
+	Runtime.Advance(5)
+	touchButton(carla, "A_Dropper2")
+	touchButton(vera, "A_Dropper2")
+	expect(hasItem(carla, "A_Dropper2") and hasItem(vera, "A_Dropper2"), "(Carla and Vera buy a dropper)")
+	expect(
+		funnelOf(carla) == "4 Bought an item" and funnelOf(vera) == "",
+		string.format("the funnel goes on from visit to visit, for new players only (%q, %q)", funnelOf(carla), funnelOf(vera))
+	)
 
 	-- Server shutdown saves everyone.
 	local bobId = bob.UserId
@@ -681,6 +710,21 @@ scenario("basic", function()
 	expect(savedData(bobId) and savedData(bobId).Lock == nil, "shutdown saves and unlocks every player")
 	expect(savedData(aliceId).Data.Stats.Joins == 2, "join counter is saved")
 	expect(funnelOf(again) == aliceFunnel, "coming back isn't reported as a new player")
+	local allFlows, allIn, allOut = cashFlowsOf(again)
+	local collectedAgain = (allFlows["+Gameplay/Collect"] or 0) - (flows["+Gameplay/Collect"] or 0)
+	local finalCash = savedData(aliceId).Data.Cash
+	-- (Cents under a dollar are left out at the end of each visit.)
+	expect(
+		offlineCash >= 1 and collectedAgain >= offlineCash and math.abs(allIn - allOut - finalCash) < 2,
+		string.format(
+			"offline earnings are reported once, when collected (%d paid, %d collected; over both visits %d in - %d out, %d saved)",
+			offlineCash,
+			collectedAgain,
+			allIn,
+			allOut,
+			finalCash
+		)
+	)
 	expect(#Runtime.BadgeCalls == 0, "badges left at id 0 never call Roblox")
 	noUnexpectedWarnings("basic")
 	report("basic")
@@ -773,6 +817,12 @@ scenario("progression", function()
 		end
 	end
 	expect(balancesOk and collects > 0, "the cash left after each is reported: none after a rebirth, some after collecting")
+	local economy = analyticsFor(alice, "LogEconomyEvent")
+	local lastBalance = if #economy > 0 then economy[#economy].Args[4] else -1
+	expect(
+		math.abs(lastBalance - left) < 1,
+		string.format("the last cash left reported is what she left with (%d, %d)", lastBalance, left)
+	)
 	local rebirths = customEventsOf(alice, "Rebirth")
 	local minutesOk = #rebirths == 3
 	for i, text in rebirths do
@@ -1051,7 +1101,9 @@ scenario("monetization", function()
 		return remotes.RequestRebirth.OnServerInvoke(kate)
 	end, 5)
 	expect(reborn == true and (kate:GetAttribute("Income") or 0) < kateIncome, "(Kate rebirths while her pack waits)")
-	Runtime.Advance(5.5)
+	-- (and builds her free dropper again: not a new player's first steps)
+	touchButton(kate, "A_Dropper1")
+	Runtime.Advance(4.8)
 	expect(not erinPack.Done and #remotesTo(erin, "OfflineEarnings") == 0, "(Erin's purchase and offline earnings are waiting)")
 	local erinLeft = Runtime.Now()
 	Runtime.RemovePlayer(erin)
@@ -1103,6 +1155,7 @@ scenario("monetization", function()
 		#kateOffline == 1 and kateSeconds >= 3600 and kateAmount == math.floor(kateIncome * kateSeconds * Config.Offline.FreeRate),
 		string.format("and offline earnings are worth the factory that ran while she was away (%d)", kateAmount)
 	)
+	local kateBuilt = hasItem(kate, "A_Dropper1")
 	Runtime.RemovePlayer(kate)
 
 	Runtime.Advance(11 * 60, 0.5)
@@ -1112,8 +1165,9 @@ scenario("monetization", function()
 		kateFlows["-Rebirth/Rebirth"] == Logic.RebirthPrice(2)
 			and kateFlows["+IAP/CashSmall"] == kateWorth
 			and table.concat(customEventsOf(kate, "Rebirth"), ", ") == "Rebirth 3 = 0"
+			and kateBuilt
 			and funnelOf(kate) == "",
-		"analytics: a rebirth reports the cash it took, a cash pack what it paid, and an old player isn't a new one"
+		"analytics: a rebirth reports the cash it took, a cash pack what it paid, and a player with rebirths building a dropper isn't a new player"
 	)
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(70)
@@ -1418,6 +1472,11 @@ scenario("monetization", function()
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(2)
 	local aliceFlows, aliceIn, aliceOut = cashFlowsOf(alice)
+	local aliceFunnel = funnelOf(alice)
+	expect(
+		string.sub(aliceFunnel, 1, 45) == "1 Joined, 2 Built a dropper, 3 Collected cash",
+		"a new player whose cash Auto Collect collects still reaches that funnel step: " .. aliceFunnel
+	)
 	expect(
 		math.abs(aliceIn - aliceOut - aliceCash) < 1
 			and (aliceFlows["+Gameplay/AutoCollect"] or 0) > 0
@@ -1882,6 +1941,79 @@ scenario("pass_prompts", function()
 	)
 	Runtime.RemovePlayer(abe)
 	Runtime.PassOutageUntil = 0
+
+	-- Ivy has owned Auto Collect for ages. Back after 12 hours, her offline
+	-- earnings go into her factory's bank and Auto Collect puts them in her
+	-- cash: analytics reports them once, as Auto Collect.
+	Runtime.OwnedPasses[2131] = { [TEST_IDS.AutoCollect] = true }
+	local ivy = join("Ivy", 2131)
+	local ivyOffline = remotesTo(ivy, "OfflineEarnings")[1].Args[1]
+	Runtime.Advance(10)
+	local ivySwept = ivy:GetAttribute("Pass_AutoCollect") == true and bankOf(ivy) == 0
+	Runtime.RemovePlayer(ivy)
+	Runtime.Advance(2)
+	local ivySave = savedData(2131)
+	local ivyCash = ivySave and ivySave.Data.Cash or 0
+	local ivyFlows, ivyIn, ivyOut = cashFlowsOf(ivy)
+	expect(ivySwept and ivyOffline >= 1, "(Auto Collect empties Ivy's bank)")
+	expect(
+		(ivyFlows["+Gameplay/AutoCollect"] or 0) >= ivyOffline and math.abs(ivyIn - ivyOut - ivyCash) < 1,
+		string.format(
+			"offline earnings Auto Collect collects are reported once (%d paid; %d in - %d out, %d saved)",
+			ivyOffline,
+			ivyIn,
+			ivyOut,
+			ivyCash
+		)
+	)
+
+	-- Zed has owned 2x Cash for ages. He claims his daily reward while Roblox
+	-- can't check passes (paid at 1x; the rest waits for 2x Cash), and Roblox
+	-- answers while his 2x Cash prompt is open. He leaves without closing it,
+	-- so the rest is paid into his leave-save: analytics reports every dollar
+	-- he got, whichever order Roblox runs the PlayerRemoving handlers in, and
+	-- when it runs them once he's out of Players (deferred events).
+	for i, order in { "connected", "reversed", "rotated", "deferred" } do
+		local userId = 2131 + i
+		Runtime.PassOutageUntil = math.huge
+		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true }
+		local zed = join("Zed" .. i, userId)
+		local zedBefore = cash(zed)
+		local zedClaimed = Runtime.Await(function()
+			return remotes.ClaimDaily.OnServerInvoke(zed)
+		end, 5)
+		local zedPaid = cash(zed) - zedBefore
+		Runtime.Advance(nextCheck(userId) - 4 - Runtime.Now())
+		Runtime.PassOutageUntil = 0
+		local zedPrompted = clickBuy(zed, "DoubleCash")
+		Runtime.Advance(6)
+		local zedHeld = zed:GetAttribute("Pass_DoubleCash") == true and notified(zed, "for your daily reward") == 0
+		Runtime.ReverseHandlers = order == "reversed"
+		Runtime.RotateHandlers = order == "rotated"
+		Runtime.DeferredLeave = order == "deferred"
+		Runtime.RemovePlayer(zed)
+		Runtime.ReverseHandlers = false
+		Runtime.RotateHandlers = false
+		Runtime.DeferredLeave = false
+		Runtime.Advance(5)
+		local zedSave = savedData(userId)
+		local zedSaved = zedSave and zedSave.Data.Cash or 0
+		local _, zedIn, zedOut = cashFlowsOf(zed)
+		expect(
+			zedClaimed and zedPaid > 0 and zedPrompted and zedHeld,
+			"(Roblox answers about Zed's 2x Cash while its prompt is open: " .. order .. ")"
+		)
+		expect(
+			zedSaved >= zedBefore + 2 * zedPaid - 1 and math.abs(zedIn - zedOut - zedSaved) < 1,
+			string.format(
+				"cash paid as a player leaves is reported (handlers %s: %d in - %d out, %d saved)",
+				order,
+				zedIn,
+				zedOut,
+				zedSaved
+			)
+		)
+	end
 
 	-- Bo buys 2x Cash just after joining, while Roblox is slow to answer about
 	-- it, and claims his daily reward. Roblox's first answer comes while the
@@ -3029,6 +3161,28 @@ scenario("datastores", function()
 	Runtime.Advance(100, 0.5) -- autosave runs
 	expect(#Runtime.Kicks == 1 and Runtime.Kicks[1].Player == alice, "losing the session lock kicks the player")
 	expect(store["Player_" .. alice.UserId].Lock.JobId == "thief", "the other server's save is not overwritten")
+
+	-- Carol has just claimed her daily reward when another server takes her
+	-- save over too. She's kicked, and the reward's cash still reaches
+	-- analytics as she leaves (she did get it, though this server no longer
+	-- writes her save).
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local carolClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(carol)
+	end, 5)
+	store["Player_3001"].Lock = { JobId = "thief", Time = Runtime.Epoch + Runtime.Now() }
+	Runtime.Await(function()
+		return DataService.SaveNow(carol)
+	end, 10)
+	Runtime.Advance(1)
+	local carolDaily = 0
+	for _, e in analyticsFor(carol, "LogEconomyEvent") do
+		if e.Args[6] == "DailyReward" and e.Phase ~= "Gone" then
+			carolDaily += e.Args[3]
+		end
+	end
+	expect(carolClaimed and #Runtime.Kicks == 2 and Runtime.Kicks[2].Player == carol, "(Carol's save is taken over too)")
+	expect(carolDaily > 0, "cash a player got just before their save was taken over is reported as they leave")
 	noUnexpectedWarnings("datastores", {
 		"Load attempt",
 		"was taken over by another server",
@@ -3151,6 +3305,71 @@ scenario("crowd", function()
 		firstMinute > 0 and firstMinute < 80 and count == 80 and total == 80 * 81 / 2,
 		string.format("analytics spreads a burst over the next minutes inside Roblox's limit (%d, then all %d)", firstMinute, count)
 	)
+
+	-- Cash flows go in the order they last changed, so the last cash left
+	-- Roblox gets is the player's latest: six kinds, the first one again last.
+	local balances = { 900, 800, 700, 600, 500, 400, 300 }
+	Runtime.Await(function()
+		for i, balance in balances do
+			Analytics.Earned(p1, { Cash = balance }, "Gameplay", "Order" .. (if i == #balances then 1 else i), 1)
+		end
+	end, 5)
+	Runtime.Advance(60)
+	local sent = {}
+	for _, e in analyticsFor(p1, "LogEconomyEvent") do
+		if string.match(tostring(e.Args[6]), "^Order%d$") then
+			table.insert(sent, e.Args[6] .. " " .. e.Args[4])
+		end
+	end
+	expect(
+		table.concat(sent, ", ") == "Order2 800, Order3 700, Order4 600, Order5 500, Order6 400, Order1 300",
+		"cash flows are reported in the order they last changed: " .. table.concat(sent, ", ")
+	)
+
+	-- Funnel steps and events wait for the limit instead of being dropped:
+	-- 100 events at once (more than the bucket holds), then a funnel step.
+	Runtime.Await(function()
+		for i = 1, 100 do
+			Analytics.FreeGift(p1, p1Data, i, 0)
+		end
+		Analytics.Collected(p1, p1Data, 0, false)
+	end, 5)
+	local atOnce = #customEventsOf(p1, "FreeGift")
+	Runtime.Advance(120)
+	local gifts = customEventsOf(p1, "FreeGift")
+	local inOrder = #gifts == 100
+	for i, text in gifts do
+		inOrder = inOrder and text == "Gift " .. i .. " = 1"
+	end
+	local p1Funnel = funnelOf(p1)
+	expect(
+		atOnce < 100 and inOrder and string.find(p1Funnel, "3 Collected cash", 1, true) ~= nil,
+		string.format("events past the limit wait and go in order (%d at once, then all %d; %s)", atOnce, #gifts, p1Funnel)
+	)
+
+	-- Everyone else is busy when the server shuts down (BindToClose starting
+	-- before they're out of the game): what they did since the last report
+	-- goes as their save is written.
+	local busy = {}
+	for _, p in players do
+		if p ~= p1 and p.Parent then
+			collect(p)
+			touchButton(p, "A_Dropper2")
+			touchButton(p, "A_Upgrader1")
+			table.insert(busy, p)
+		end
+	end
+	expect(Runtime.Shutdown(30, true), "(the server shuts down)")
+	local reported = #busy == 6
+	local lines = {}
+	for _, p in busy do
+		local save = savedData(p.UserId)
+		local _, earned, spent = cashFlowsOf(p)
+		local left = if save then save.Data.Cash else -1
+		reported = reported and spent > 0 and math.abs(earned - spent - left) < 1
+		table.insert(lines, string.format("%d - %d = %d", earned, spent, left))
+	end
+	expect(reported, "at a shutdown, everyone's cash flows are reported as they leave: " .. table.concat(lines, "; "))
 	noUnexpectedWarnings("crowd")
 	report("crowd")
 end)

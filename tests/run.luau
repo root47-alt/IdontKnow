@@ -214,6 +214,7 @@ test("NewData defaults", function()
 	truthy(d.Owned.A_Line, "starts with conveyor A")
 	eq(d.FirstJoin, 1000)
 	eq(d.Settings.Music, true)
+	eq(d.Funnel, 0)
 end)
 
 test("Reconcile repairs corrupt saves", function()
@@ -227,6 +228,7 @@ test("Reconcile repairs corrupt saves", function()
 		Stats = { Joins = 3, PlayTime = -1 },
 		Receipts = { "a", 5, "b" },
 		RedeemedCodes = { SLIME = true, BAD = 1 },
+		Funnel = 6.5,
 	}, 5)
 	eq(d.Cash, 0)
 	eq(d.Bank, 0)
@@ -243,6 +245,8 @@ test("Reconcile repairs corrupt saves", function()
 	eq(#d.Receipts, 2)
 	truthy(d.RedeemedCodes.SLIME)
 	eq(d.RedeemedCodes.BAD, nil)
+	eq(d.Funnel, 6)
+	eq(Logic.Reconcile({ Funnel = -3 }, 1).Funnel, 0)
 	eq(Logic.Reconcile(nil, 1).Cash, 0)
 	eq(Logic.Reconcile("garbage", 1).Rebirths, 0)
 end)
@@ -253,11 +257,13 @@ test("Reconcile keeps good values", function()
 	original.Rebirths = 3
 	original.Owned.A_Dropper1 = true
 	original.DailyStreak = 4
+	original.Funnel = 0x7F
 	local d = Logic.Reconcile(original, 20)
 	eq(d.Cash, 1234.5)
 	eq(d.Rebirths, 3)
 	truthy(d.Owned.A_Dropper1)
 	eq(d.DailyStreak, 4)
+	eq(d.Funnel, 0x7F)
 end)
 
 ---------------------------------------------------------------------------
