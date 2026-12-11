@@ -404,8 +404,9 @@ end
 -- Confirms a pass purchase with Roblox before granting it, so a faked purchase
 -- event cannot hand out perks. If Roblox cannot be reached the purchase event
 -- is trusted, so paying players are never left waiting. Only if it can't be
--- reached at all: once it has said "not owned", a failed request (which a
--- busy server can cause) doesn't turn a faked report into a free pass.
+-- reached at all: when it says "not owned" to any of the requests, one that
+-- fails (which a busy server can cause) doesn't turn a faked report into a
+-- free pass.
 local function confirmPass(player: Player, passId: number): boolean
 	local reached = false
 	for attempt = 1, 3 do

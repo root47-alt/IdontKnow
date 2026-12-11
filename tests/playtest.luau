@@ -1949,6 +1949,50 @@ scenario("pass_prompts", function()
 	)
 	Runtime.RemovePlayer(lux)
 
+	-- Pip joins while Roblox can answer, so it has said he owns no passes when
+	-- he fakes a 2x Cash purchase report. He claims his daily reward while it
+	-- is being confirmed; it isn't, and he is told. When he then really buys
+	-- 2x Cash, that reward (from before the purchase) isn't topped up.
+	store["Player_2126"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local pip = Runtime.AddPlayer({ Name = "Pip", UserId = 2126 })
+	Runtime.AdvanceUntil(function()
+		return pip:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(5)
+	local pipAnswered = callsSince(2126, 0)
+	finished(pip, "DoubleCash", true)
+	Runtime.Advance(1)
+	local pipBefore = cash(pip)
+	local pipClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(pip)
+	end, 5)
+	local pipPaid = cash(pip) - pipBefore
+	local pipEarly = notified(pip, NOT_CONFIRMED) == 0
+	Runtime.AdvanceUntil(function()
+		return notified(pip, NOT_CONFIRMED) > 0
+	end, 60)
+	Runtime.Advance(5)
+	Runtime.OwnedPasses[2126] = { [TEST_IDS.DoubleCash] = true }
+	finished(pip, "DoubleCash", true)
+	Runtime.Advance(15)
+	expect(
+		pipAnswered == 5 and pipClaimed and pipPaid > 0 and pipEarly,
+		"(Roblox has answered about Pip's passes; he claims his daily reward while his faked report is being confirmed)"
+	)
+	expect(
+		pip:GetAttribute("Pass_DoubleCash") == true
+			and notified(pip, "Thank you! 2x Cash is now active!") == 1
+			and notified(pip, NOT_CONFIRMED) == 1
+			and notified(pip, "for your daily reward") == 0
+			and cash(pip) - pipBefore == pipPaid,
+		string.format(
+			"a real purchase after a faked report doesn't top up rewards paid while that report was being confirmed, passes known or not (paid %d, now %d)",
+			pipPaid,
+			cash(pip) - pipBefore
+		)
+	)
+	Runtime.RemovePlayer(pip)
+
 	-- Mo fakes a 2x Cash purchase report the moment he joins. Roblox shows no
 	-- purchase, which settles 2x Cash for this session: the daily reward he
 	-- claims next doesn't wait on it, so buying the pass on the game's web
@@ -1973,9 +2017,11 @@ scenario("pass_prompts", function()
 	)
 	Runtime.RemovePlayer(mo)
 
-	-- Nell fakes a 2x Cash purchase report just as one of Roblox's answers
-	-- fails: the first look at it fails, the next two say "not owned". Roblox
-	-- could be reached, so the report isn't trusted.
+	-- Nell fakes a 2x Cash purchase report just as Roblox has trouble: of the
+	-- three requests asking it about the purchase, the first fails and the
+	-- other two say "not owned". Roblox could be reached, so the report isn't
+	-- trusted. She fakes it again, and this time the first two requests say
+	-- "not owned" and the third fails: not trusted either.
 	store["Player_2125"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
 	local nell = Runtime.AddPlayer({ Name = "Nell", UserId = 2125 })
 	Runtime.AdvanceUntil(function()
@@ -1983,14 +2029,27 @@ scenario("pass_prompts", function()
 	end, 30)
 	Runtime.Advance(2)
 	local nellFaked = Runtime.Now()
-	Runtime.PassOutageUntil = nellFaked + 1
+	Runtime.PassOutageUntil = nellFaked + 1 -- the first request (answered after 0.1 s) fails
 	finished(nell, "DoubleCash", true)
 	Runtime.Advance(15)
 	Runtime.PassOutageUntil = 0
-	expect(callsSince(2125, nellFaked) == 3, string.format("(Roblox is asked about Nell's purchase 3 times: %d)", callsSince(2125, nellFaked)))
+	local nellFirst = callsSince(2125, nellFaked)
+	expect(nellFirst == 3, string.format("(Roblox is asked about Nell's purchase 3 times: %d)", nellFirst))
 	expect(
 		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 1 and notified(nell, "Thank you!") == 0,
-		"a faked report isn't trusted because one of Roblox's answers failed, once it has said the pass isn't owned"
+		"a faked report isn't trusted because Roblox's first answer failed, when the others say the pass isn't owned"
+	)
+	local nellAgain = Runtime.Now()
+	finished(nell, "DoubleCash", true)
+	Runtime.Advance(5) -- after the second request (asked at about +2 s) is answered
+	Runtime.PassOutageUntil = nellAgain + 8 -- so the third (asked at about +6 s) fails
+	Runtime.Advance(10)
+	Runtime.PassOutageUntil = 0
+	local nellSecond = callsSince(2125, nellAgain)
+	expect(nellSecond == 3, string.format("(Roblox is asked about Nell's second report 3 times: %d)", nellSecond))
+	expect(
+		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 2 and notified(nell, "Thank you!") == 0,
+		"nor because its last answer failed, after it said the pass isn't owned"
 	)
 	Runtime.RemovePlayer(nell)
 
@@ -2002,6 +2061,7 @@ scenario("pass_prompts", function()
 		"Could not confirm pass DoubleCash for Gil",
 		"Could not confirm pass NightShift for Kip",
 		"Could not confirm pass NightShift for Lux",
+		"Could not confirm pass DoubleCash for Pip",
 		"Could not confirm pass DoubleCash for Mo",
 		"Could not confirm pass DoubleCash for Nell",
 	})
