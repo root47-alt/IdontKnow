@@ -128,11 +128,11 @@ doesn't run on the machine I work on. Every build:
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 10 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 11 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
-  check is down, for seconds or for many minutes, and with a mistyped pass
-  ID), badges (including a mistyped or disabled one), video ads (watched,
+  check is down, for seconds or for many minutes, with a pass bought while it
+  is down, and with a mistyped pass ID), badges (including a mistyped or disabled one), video ads (watched,
   closed early, unavailable, or the player leaving mid-video), a full server
   with a 9th player waiting for a plot, and phone and tablet screens (with
   and without a keyboard).

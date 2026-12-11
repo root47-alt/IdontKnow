@@ -20,6 +20,7 @@ Net.Events = {
 	"Announce", -- server -> all: (text: string)
 	"ChangeSetting", -- client -> server: (key: string, value: boolean)
 	"RecheckGroup", -- client -> server: ()
+	"PromptingPass", -- client -> server: (passKey: string), just before the shop prompts a pass purchase
 }
 
 Net.Functions = {

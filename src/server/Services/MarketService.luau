@@ -24,6 +24,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
 local Logic = require(Shared:WaitForChild("Logic"))
+local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
 local AdRewardService = require(Services:WaitForChild("AdRewardService"))
@@ -71,6 +72,11 @@ local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has been thanked for, so a repeated purchase event is
 -- thanked and announced only once.
 local thanked: { [Player]: { [string]: boolean } } = {}
+-- Passes each player has a purchase prompt open for (the shop says so just
+-- before it opens one), and "owned" answers about them that wait for the
+-- purchase event to say whether that prompt bought the pass.
+local prompting: { [Player]: { [string]: boolean } } = {}
+local held: { [Player]: { [string]: boolean } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
 local warnedPasses: { [string]: boolean } = {}
 
@@ -198,6 +204,21 @@ local function settleTopUps(player: Player, answers: { [string]: boolean })
 	end
 end
 
+-- Settles the rewards waiting on Roblox's answer about a pass. While the
+-- player has a purchase prompt open for it, "owned" may mean that very
+-- purchase, which must not count for rewards paid before it: the answer waits
+-- for the purchase event (see MarketService.Start).
+local function settleAnswer(player: Player, key: string, owns: boolean)
+	local open = prompting[player]
+	if owns and open and open[key] then
+		local waiting = held[player] or {}
+		held[player] = waiting
+		waiting[key] = true
+		return
+	end
+	settleTopUps(player, { [key] = owns })
+end
+
 -- Records Roblox's answer about a pass. Returns false if the pass was settled
 -- already (bought in game meanwhile).
 local function passAnswered(player: Player, key: string, owns: boolean, late: boolean): boolean
@@ -243,7 +264,7 @@ local function checkPasses(player: Player)
 					-- Rewards waiting on this pass are settled straight away, so a
 					-- player who leaves soon after still has them in their save.
 					if passAnswered(player, key, owns, roundOver) then
-						settleTopUps(player, { [key] = owns })
+						settleAnswer(player, key, owns)
 					end
 				elseif doesNotExist then
 					missing[key] = passId
@@ -314,7 +335,7 @@ local function checkPasses(player: Player)
 				end)
 				asking[key] = nil
 				if ok and player.Parent == Players and passAnswered(player, key, owns == true, true) then
-					settleTopUps(player, { [key] = owns == true })
+					settleAnswer(player, key, owns == true)
 				end
 			end)
 		end
@@ -536,19 +557,43 @@ function MarketService.Start()
 
 	MarketplaceService.ProcessReceipt = processReceipt
 
-	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
-		if not purchased then
+	-- The shop says so just before it prompts a pass purchase.
+	Net.Event("PromptingPass").OnServerEvent:Connect(function(player: Player, key: unknown)
+		if type(key) ~= "string" or (Config.GamePasses :: any)[key] == nil then
 			return
 		end
+		local open = prompting[player] or {}
+		prompting[player] = open
+		open[key] = true
+	end)
+
+	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
 		local key = passKeyById[passId]
 		if not key then
+			return
+		end
+		local open = prompting[player]
+		if open then
+			open[key] = nil
+		end
+		local waiting = held[player]
+		local wasHeld = waiting ~= nil and waiting[key] == true
+		if waiting then
+			waiting[key] = nil
+		end
+		if not purchased then
+			if wasHeld then
+				-- Roblox said they own it, and this prompt didn't buy it: they
+				-- owned it before, so rewards paid earlier are topped up for it.
+				settleTopUps(player, { [key] = true })
+			end
 			return
 		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
 		-- before asking Roblox, so a background pass check that sees the new
 		-- pass first can't count it for those rewards either.
 		local unknown = unknownPasses[player]
-		if unknown and unknown[key] then
+		if wasHeld or (unknown and unknown[key]) then
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
@@ -593,6 +638,8 @@ function MarketService.Start()
 		thanked[player] = nil
 		toldOnTheWay[player] = nil
 		unannounced[player] = nil
+		prompting[player] = nil
+		held[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
 		-- simply offers the receipt again next time.
 		for purchaseId, userId in unsavedReceipts do

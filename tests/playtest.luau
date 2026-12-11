@@ -405,10 +405,19 @@ scenario("basic", function()
 	expect(firstGift and firstGift.Text == "OPEN!", "the first gift is open after a few minutes of play")
 	local lastGift = giftButton(#Config.Gifts)
 	expect(lastGift and string.find(lastGift.Text, "^%d+:%d%d$"), "a later gift counts down: " .. tostring(lastGift and lastGift.Text))
+	-- Worth half a minute of what the factory makes (the 2x boost left out).
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local services = Runtime.Game().ServerScriptService.Server.Services
+	local aliceData = Runtime.Require(services.DataService).Get(alice)
+	local aliceContext = Runtime.Require(services.TycoonService).GetContext(alice)
+	local giftValue = Logic.IncomeReward(Logic.RewardIncome(aliceData, aliceContext), Config.Gifts[1].IncomeMinutes, Config.Gifts[1].Minimum)
 	before = cash(alice)
 	Runtime.Click(firstGift)
 	Runtime.Advance(1)
-	expect(cash(alice) >= before + Config.Gifts[1].Minimum, "opening a gift pays out")
+	expect(
+		giftValue > Config.Gifts[1].Minimum and cash(alice) == before + giftValue,
+		string.format("opening a gift pays half a minute of income (%d, expected %d)", cash(alice) - before, giftValue)
+	)
 	expect(firstGift.Text == "✓" and toastShown(alice, "Free gift"), "an opened gift is ticked off")
 	local claimGift = Runtime.Game().ReplicatedStorage.Remotes.ClaimGift
 	local okAgain, againMessage = claimGift.OnServerInvoke(alice, 1)
@@ -1025,6 +1034,21 @@ scenario("monetization", function()
 		gusClaimed == true and gusDaily > 0 and cash(gus) == gusDaily and notified(gus, "for your daily reward") == 0,
 		"a reward paid before the pass was bought is not topped up for it"
 	)
+	-- Roblox can deliver the same purchase event again.
+	for _ = 1, 2 do
+		Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(gus, TEST_IDS.DoubleCash, true)
+		Runtime.Advance(1)
+	end
+	local gusAnnounced = 0
+	for _, entry in remotesTo(gus, "Announce") do
+		if string.find(tostring(entry.Args[1]), "Gus bought 2x Cash", 1, true) then
+			gusAnnounced += 1
+		end
+	end
+	expect(
+		notified(gus, "Thank you! 2x Cash is now active!") == 1 and gusAnnounced == 1,
+		string.format("a repeated purchase event is thanked for and announced once (%d announcements)", gusAnnounced)
+	)
 	Runtime.RemovePlayer(gus)
 
 	-- Roblox answers about every pass but one, which it hangs on for ten
@@ -1117,6 +1141,64 @@ scenario("monetization", function()
 	Runtime.PassHangUntil = {}
 	Runtime.PassOutageUntil = 0
 
+	-- Nora joins while Roblox is slow on every pass check (it batches them),
+	-- and the answers come after the 30 seconds the first round waits, before
+	-- any later check. The VIP and Turbo Droppers she owns still turn on, and
+	-- the daily reward she claimed meanwhile is topped up for both, as one.
+	local noraJoined = Runtime.Now()
+	for _, key in { "DoubleCash", "AutoCollect", "TurboDroppers", "VIP", "NightShift" } do
+		Runtime.PassHangUntil[TEST_IDS[key]] = noraJoined + 45
+	end
+	Runtime.OwnedPasses[2016] = { [TEST_IDS.VIP] = true, [TEST_IDS.TurboDroppers] = true }
+	store["Player_2016"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local nora = Runtime.AddPlayer({ Name = "Nora", UserId = 2016 })
+	Runtime.AdvanceUntil(function()
+		return nora:GetAttribute("DataLoaded") == true
+	end, 10)
+	local noraClaimed = claimDaily(nora)
+	local noraDaily = cash(nora)
+	Runtime.Advance(noraJoined + 50 - Runtime.Now())
+	expect(
+		nora:GetAttribute("Pass_VIP") == true and nora:GetAttribute("Pass_TurboDroppers") == true and notified(nora, "pass is on") == 2,
+		"(Roblox's slow answers turn Nora's passes on)"
+	)
+	local noraFull = math.floor((nora:GetAttribute("Income") or 0) * dailyMinutes * 60)
+	expect(
+		noraClaimed == true
+			and noraFull > noraDaily
+			and cash(nora) == noraFull
+			and notified(nora, "+" .. Format.Money(noraFull - noraDaily) .. " for your daily reward") == 1
+			and notified(nora, "for your daily reward") == 1,
+		string.format("a reward is topped up when a slow first pass check answers late (%d, expected %d)", cash(nora), noraFull)
+	)
+	Runtime.RemovePlayer(nora)
+	Runtime.PassHangUntil = {}
+
+	-- Pia opens a free gift while Roblox can't confirm the 2x Cash she owns:
+	-- the gift is topped up once it can.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2017] = { [TEST_IDS.DoubleCash] = true }
+	store["Player_2017"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local pia = Runtime.AddPlayer({ Name = "Pia", UserId = 2017 })
+	Runtime.Advance(Config.Gifts[1].Minutes * 60 + 5)
+	local piaOpened, piaMessage = Runtime.Await(function()
+		return remotes.ClaimGift.OnServerInvoke(pia, 1)
+	end, 5)
+	local piaGift = cash(pia)
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return pia:GetAttribute("Pass_DoubleCash") == true
+	end, 120)
+	Runtime.Advance(1)
+	local piaFull = Logic.IncomeReward(pia:GetAttribute("Income") or 0, Config.Gifts[1].IncomeMinutes, Config.Gifts[1].Minimum)
+	expect(piaOpened == true and piaGift > Config.Gifts[1].Minimum, "(Pia's gift paid out: " .. tostring(piaMessage) .. ")")
+	expect(
+		pia:GetAttribute("Pass_DoubleCash") == true and piaFull > piaGift and cash(pia) == piaFull and notified(pia, "for your free gift") == 1,
+		string.format("a free gift is topped up for a pass Roblox confirms later (%d, expected %d)", cash(pia), piaFull)
+	)
+	Runtime.RemovePlayer(pia)
+	Runtime.PassOutageUntil = 0
+
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
 	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.VIP, true)
@@ -1182,6 +1264,138 @@ scenario("monetization", function()
 	report("monetization")
 end)
 
+-- Passes bought while Roblox is slow to say which passes the player owns. The
+-- Robux go when the player presses Buy, but Roblox's purchase event only comes
+-- when they close the "purchase succeeded" message, so a pass check can see
+-- the new pass first. It must not count for rewards paid before the purchase.
+scenario("pass_prompts", function()
+	start({ TestIds = true })
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	local market = Runtime.Game():GetService("MarketplaceService")
+	local function lastCheck(userId: number): number
+		local last = 0
+		for _, call in Runtime.PassCalls do
+			if call.UserId == userId then
+				last = call.Time
+			end
+		end
+		return last
+	end
+	-- When the background check will next ask Roblox about the player's passes
+	-- (it repeats on a timer while some are unknown).
+	local function nextCheck(userId: number): number
+		local seen = lastCheck(userId)
+		Runtime.AdvanceUntil(function()
+			return lastCheck(userId) > seen + 5
+		end, 120)
+		local first = lastCheck(userId)
+		Runtime.AdvanceUntil(function()
+			return lastCheck(userId) > first + 5
+		end, 120)
+		local second = lastCheck(userId)
+		return second + (second - first)
+	end
+	-- A player back after 12 hours away, once their offline earnings are paid.
+	local function join(name: string, userId: number): any
+		local now = Runtime.Epoch + math.floor(Runtime.Now())
+		store["Player_" .. userId] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = now - 12 * 3600 } }
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId, Client = true })
+		Runtime.AdvanceUntil(function()
+			return #remotesTo(player, "OfflineEarnings") > 0
+		end, 60)
+		return player
+	end
+	-- Clicks the pass's price in the shop. True if that prompted the purchase.
+	local function clickBuy(player: any, passKey: string): boolean
+		Runtime.Click(menuButton(player, "Shop"))
+		Runtime.Advance(0.5)
+		local shop = panel(player, "Shop")
+		local card = shop and shop:FindFirstChild(passKey, true)
+		local price = card and findText(card, "R%$", "TextButton")
+		if price then
+			Runtime.Click(price)
+		end
+		Runtime.Advance(0.5)
+		local prompt = Runtime.Prompts[#Runtime.Prompts]
+		return price ~= nil and prompt ~= nil and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS[passKey]
+	end
+	local function finished(player: any, passKey: string, purchased: boolean)
+		Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(player, TEST_IDS[passKey], purchased)
+	end
+
+	-- Vera joins while Roblox can't check passes, so her offline earnings are
+	-- paid at the free rate. Roblox comes back as she buys Night Shift, and
+	-- the background check sees it while she is still reading the message.
+	Runtime.PassOutageUntil = math.huge
+	local vera = join("Vera", 2101)
+	Runtime.Advance(nextCheck(2101) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local veraPrompted = clickBuy(vera, "NightShift")
+	Runtime.OwnedPasses[2101] = { [TEST_IDS.NightShift] = true } -- she pressed Buy
+	Runtime.Advance(6)
+	local veraOn = vera:GetAttribute("Pass_NightShift") == true
+	finished(vera, "NightShift", true)
+	Runtime.Advance(10)
+	expect(veraPrompted and veraOn, "(the background check sees Vera's new pass before the purchase event)")
+	expect(notified(vera, "for your offline earnings") == 0, "offline earnings from before a pass was bought are not topped up for it")
+	expect(
+		vera:GetAttribute("Pass_NightShift") == true and notified(vera, "Thank you! Night Shift is now active!") == 1,
+		"the pass is on, and she is thanked once"
+	)
+	Runtime.RemovePlayer(vera)
+	Runtime.PassOutageUntil = 0
+
+	-- Otto joins while Roblox hangs on his Night Shift check. It answers after
+	-- the 30 seconds the first round waits, just after he has bought the pass.
+	local ottoJoined = Runtime.Now()
+	Runtime.PassHangUntil[TEST_IDS.NightShift] = ottoJoined + 45
+	local otto = join("Otto", 2102)
+	Runtime.Advance(ottoJoined + 40 - Runtime.Now())
+	local ottoPrompted = clickBuy(otto, "NightShift")
+	Runtime.OwnedPasses[2102] = { [TEST_IDS.NightShift] = true }
+	Runtime.Advance(ottoJoined + 48 - Runtime.Now())
+	local ottoOn = otto:GetAttribute("Pass_NightShift") == true
+	finished(otto, "NightShift", true)
+	Runtime.Advance(10)
+	expect(ottoPrompted and ottoOn, "(the slow first check sees Otto's new pass before the purchase event)")
+	expect(
+		notified(otto, "for your offline earnings") == 0 and notified(otto, "Thank you! Night Shift is now active!") == 1,
+		"the same when a slow first check sees the purchase"
+	)
+	Runtime.RemovePlayer(otto)
+	Runtime.PassHangUntil = {}
+
+	-- Walt has owned Night Shift for ages, but Roblox couldn't say so when he
+	-- joined. He clicks Buy, and Roblox tells him he owns it already: his
+	-- offline earnings are topped up for it then.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2103] = { [TEST_IDS.NightShift] = true }
+	local walt = join("Walt", 2103)
+	local waltOffline = remotesTo(walt, "OfflineEarnings")[1].Args[1]
+	Runtime.Advance(nextCheck(2103) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local waltPrompted = clickBuy(walt, "NightShift")
+	Runtime.Advance(6)
+	local waltOn = walt:GetAttribute("Pass_NightShift") == true
+	local waltWaited = notified(walt, "for your offline earnings") == 0
+	local bank = plotOf(walt):GetAttribute("Bank") or 0
+	finished(walt, "NightShift", false)
+	Runtime.Advance(2)
+	expect(waltPrompted and waltOn and waltWaited, "(Roblox answers about Walt's pass while his prompt is open)")
+	expect(
+		notified(walt, "for your offline earnings") == 1 and (plotOf(walt):GetAttribute("Bank") or 0) > bank + waltOffline,
+		"a pass owned before still tops up rewards once the prompt closes without a purchase"
+	)
+	expect(notified(walt, "Thank you!") == 0, "(and he isn't thanked for a purchase)")
+	Runtime.RemovePlayer(walt)
+	Runtime.PassOutageUntil = 0
+
+	noUnexpectedWarnings("pass_prompts", { "Could not check pass" })
+	report("pass_prompts")
+end)
+
 scenario("badges", function()
 	start({ TestIds = true })
 	-- The game opens its stores when the first player joins, so make this one now.
@@ -1238,6 +1452,13 @@ scenario("badges", function()
 	expect(warningsWith("Could not award badge Welcome (id 301)") == 1, "a badge that can't be awarded is reported once")
 	expect(ben.Parent ~= nil, "(Ben is still playing)")
 	expect(awardCalls(3002, TEST_IDS.Welcome) == 0, "(the broken badge fails before the award)")
+	local benAsked = 0
+	for _, call in Runtime.BadgeCalls do
+		if call.UserId == 3002 and call.BadgeId == TEST_IDS.Welcome then
+			benAsked += 1
+		end
+	end
+	expect(benAsked >= 1 and benAsked <= 3, "and Roblox is asked about it at most 3 times, not every few seconds (" .. benAsked .. ")")
 
 	-- A badge Roblox does not award (a disabled one): reported once, tried only a few times.
 	Runtime.BadgesNotAwarded[TEST_IDS.FirstRebirth] = true

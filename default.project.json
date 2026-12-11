@@ -32,6 +32,9 @@
         "RecheckGroup": {
           "$className": "RemoteEvent"
         },
+        "PromptingPass": {
+          "$className": "RemoteEvent"
+        },
         "RequestRebirth": {
           "$className": "RemoteFunction"
         },

@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
+local Net = require(Shared:WaitForChild("Net"))
 
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Components = require(UI:WaitForChild("Components"))
@@ -108,6 +109,9 @@ local function buy(card: Card)
 			Notify.Toast("You already own " .. card.Info.Name .. "!", "info")
 			return
 		end
+		-- Lets the server tell this purchase apart from a pass owned before
+		-- (while Roblox is slow to say which passes the player owns).
+		Net.Event("PromptingPass"):FireServer(card.Key)
 		MarketplaceService:PromptGamePassPurchase(player, id)
 	else
 		MarketplaceService:PromptProductPurchase(player, id)
