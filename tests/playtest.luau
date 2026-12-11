@@ -6773,6 +6773,168 @@ scenario("save_lockwait", function()
 	report("save_lockwait")
 end)
 
+scenario("save_lost_load", function()
+	-- A load whose write lands although its request fails has taken the lock.
+	-- If the load is then given up, the lock must be given back.
+	start()
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_4401"] = { Data = { Cash = 500, Owned = { A_Dropper1 = true } } }
+	Runtime.DataStores.CommitThenFailNext = 1
+	local lou = Runtime.AddPlayer({ Name = "Lou", UserId = 4401 })
+	Runtime.Advance(1) -- the write landed; the next try is 2 s away
+	expect(store["Player_4401"].Lock ~= nil, "(the load's write landed, though its request failed)")
+	Runtime.RemovePlayer(lou)
+	Runtime.Advance(5)
+	expect(
+		store["Player_4401"].Lock == nil and store["Player_4401"].Data.Cash == 500,
+		"a player who leaves after such a load leaves no lock behind, and the save is unchanged"
+	)
+
+	-- Giving up never touches a lock that is not this load's own.
+	store["Player_4403"] = { Data = { Cash = 300 } }
+	Runtime.DataStores.FailNext = 1
+	local ned = Runtime.AddPlayer({ Name = "Ned", UserId = 4403 })
+	Runtime.Advance(1)
+	store["Player_4403"].Lock = { JobId = "other", Session = "theirs", Time = Runtime.Epoch + Runtime.Now() }
+	Runtime.RemovePlayer(ned)
+	Runtime.Advance(5)
+	expect(store["Player_4403"].Lock ~= nil and store["Player_4403"].Lock.JobId == "other", "another server's lock is left alone")
+
+	-- The tries run out (the player is kicked) after one of them landed.
+	store["Player_4404"] = { Data = { Cash = 400 } }
+	Runtime.DataStores.CommitThenFailNext = 1
+	local kay = Runtime.AddPlayer({ Name = "Kay", UserId = 4404 })
+	Runtime.Advance(1)
+	Runtime.DataStores.FailNext = 1e9
+	Runtime.AdvanceUntil(function()
+		return #Runtime.Kicks > 0
+	end, 60, 0.5)
+	expect(#Runtime.Kicks == 1 and Runtime.Kicks[1].Player == kay and store["Player_4404"].Lock ~= nil, "(the load failed and left its lock)")
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(12)
+	expect(store["Player_4404"].Lock == nil, "a load that ran out of tries gives its lock back when the store answers")
+
+	-- The server shuts down between the tries.
+	store["Player_4402"] = { Data = { Cash = 700, Owned = { A_Dropper1 = true } } }
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.DataStores.Latency = 3
+	Runtime.AddPlayer({ Name = "Sam", UserId = 4402 })
+	Runtime.Advance(3.5)
+	expect(store["Player_4402"].Lock ~= nil, "(Sam's load wrote its lock too)")
+	local ok = Runtime.Shutdown(30)
+	expect(ok and store["Player_4402"].Lock == nil, "BindToClose waits until that lock is given back")
+	noUnexpectedWarnings("save_lost_load", { "Load attempt" })
+	report("save_lost_load")
+end)
+
+scenario("save_rejoin_leave", function()
+	-- The player rejoins during an outage and leaves again while the rejoin's
+	-- save try is still waiting for an answer. No session starts, so the old
+	-- leave-save must keep going and land once the store is back.
+	start()
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	Runtime.AddPlayer({ Name = "Bob", UserId = 2902 }) -- keeps the server alive
+	local alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2901 })
+	Runtime.Advance(5)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(100, 0.5) -- an autosave
+	Runtime.DataStores.FailNext = 1e9
+	for _ = 1, 4 do
+		Runtime.Advance(10, 0.5)
+		collect(alice)
+		buyCheapest(alice)
+	end
+	local items = DataService.Get(alice).Stats.ItemsBought
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(40, 0.5)
+	Runtime.DataStores.Latency = 4
+	local again = Runtime.AddPlayer({ Name = "Alice", UserId = 2901 })
+	Runtime.Advance(1) -- the rejoin's save try is in flight
+	Runtime.RemovePlayer(again)
+	Runtime.Advance(10)
+	expect(again:GetAttribute("DataLoaded") ~= true, "(no session started for the short visit)")
+	Runtime.DataStores.Latency = 0.15
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(70, 0.5)
+	local saved = savedData(2901)
+	expect(
+		saved.Lock == nil and saved.Data.Stats.ItemsBought == items and items > 1,
+		string.format("the leave-save still lands with every item (%d of %d)", saved.Data.Stats.ItemsBought, items)
+	)
+	expect(#Runtime.Kicks == 0, "nobody was kicked")
+	noUnexpectedWarnings("save_rejoin_leave", { "Save for", "Could not save", "Leaderboard" })
+	report("save_rejoin_leave")
+end)
+
+scenario("save_carried_hop", function()
+	-- A leave-save lands with a lost answer, the player is carried over during
+	-- the outage, plays, and leaves. The store shows no lock for that session,
+	-- so it must get its save in quickly once the store answers: before
+	-- another server's load, which retries every few seconds.
+	start()
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	Runtime.AddPlayer({ Name = "Bob", UserId = 2702 }) -- keeps the server alive
+	local alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2701 })
+	Runtime.Advance(5)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(100, 0.5) -- an autosave
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	Runtime.DataStores.FailNext = 1e9
+	alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2701 })
+	Runtime.AdvanceUntil(function()
+		return alice:GetAttribute("DataLoaded") == true
+	end, 30)
+	expect(DataService.IsCarriedOver(alice), "(the player is carried over, with no lock in the store)")
+	for _ = 1, 3 do
+		Runtime.Advance(10, 0.5)
+		collect(alice)
+		buyCheapest(alice)
+	end
+	-- Still playing when the store comes back: the lock is retaken within
+	-- seconds, not at the next autosave.
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(7)
+	local saved = savedData(2701)
+	expect(saved.Lock ~= nil and not DataService.IsCarriedOver(alice), "a carried-over session takes its lock back within seconds of the store answering")
+	local requests = Runtime.DataStores.Requests
+	Runtime.Advance(20)
+	expect(Runtime.DataStores.Requests == requests, "and then stops the extra saves")
+
+	-- Again, but this time the player leaves during the outage.
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	Runtime.DataStores.FailNext = 1e9
+	alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2701 })
+	Runtime.AdvanceUntil(function()
+		return alice:GetAttribute("DataLoaded") == true
+	end, 30)
+	for _ = 1, 2 do
+		Runtime.Advance(10, 0.5)
+		collect(alice)
+		buyCheapest(alice)
+	end
+	local items = DataService.Get(alice).Stats.ItemsBought
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(12, 0.5)
+	expect(store["Player_2701"].Lock == nil and store["Player_2701"].Data.Stats.ItemsBought < items, "(the store shows an older, unlocked save)")
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(4)
+	saved = savedData(2701)
+	expect(
+		saved.Lock == nil and saved.Data.Stats.ItemsBought == items,
+		"a carried-over session's leave-save lands within 4 s of the store answering"
+	)
+	expect(#Runtime.Kicks == 0, "nobody was kicked")
+	noUnexpectedWarnings("save_carried_hop", { "Save for", "Load attempt", "Could not save", "Leaderboard" })
+	report("save_carried_hop")
+end)
+
 scenario("nostore", function()
 	-- A live server where DataStoreService itself is down: nobody may play on a
 	-- blank save that won't be kept (it would look like their progress was wiped).

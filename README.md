@@ -316,4 +316,7 @@ If Roblox's DataStores are down when a player leaves, the server keeps their
 save and tries again every 30 seconds until it works, for as long as the
 server runs. A player who comes back to the same server during the outage
 carries on from it, and a Robux purchase in such a session is only confirmed
-to Roblox once it has really been saved.
+to Roblox once it has really been saved. What can still be lost: play during
+an outage if the server itself dies before the outage ends, and, in a rare
+case, play on a server the player rejoined during the outage and then left
+for another server before any save got through.

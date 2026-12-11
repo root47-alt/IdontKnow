@@ -12,8 +12,16 @@
 	report a failed write that did land, so a session whose release "failed"
 	may find the lock already gone: the marker tells it the save is still its
 	own (any load by anyone else removes the marker).
+
 	Every play session gets its own Session id, so even a player who rejoins
 	the same server cannot have an old and a new copy fighting each other.
+
+	One gap remains: the marker is not a lock. If a leave-save lands with a
+	lost answer, the player rejoins this server during an outage (and is
+	carried over), then moves to another server before any save lands, that
+	server opens the save as soon as the store answers, and what was played
+	here in between is lost. The carried-over session saves every few seconds
+	to keep that window short.
 
 	On a live server a save that cannot be loaded means the player is asked to
 	rejoin (playing on a blank save would look like a wipe). A save written by
@@ -73,6 +81,17 @@ local RELEASE_DELAYS = { 0, 3, 6, 10, 15, 25 }
 -- After the quick attempts the save is kept in memory and tried again this
 -- often until it works (DataStore outages can last many minutes).
 local SLOW_RETRY_SECONDS = 30
+-- A session carried over from a stuck leave-save may have no lock in the
+-- store (see the header), so nothing makes another server wait for it. It
+-- tries to take its lock back this often, and its own leave-save is tried
+-- this often for the first minute, to get in before another server's load.
+local CARRIED_SAVE_SECONDS = 5
+local CARRIED_RELEASE_DELAYS = { 0 }
+for _ = 1, 20 do
+	table.insert(CARRIED_RELEASE_DELAYS, 3)
+end
+-- Tries to give back a lock that a failed load may have written after all.
+local LOAD_UNDO_DELAYS = { 0, 3, 6 }
 -- How long a joining player waits for a save that is still open on another
 -- server before taking it over. Only lock checks that got an answer count, so
 -- once an outage both servers share is over, the old server gets at least two
@@ -98,6 +117,9 @@ local leaving: { [string]: Profile } = {}
 -- True once the server is shutting down: saves that finish loading from then
 -- on are given straight back.
 local closing = false
+-- Requests still running that give back locks of loads that were given up.
+-- BindToClose waits for them.
+local loadUndos = 0
 local loadedCallbacks: { (Player, PlayerData, boolean) -> () } = {}
 local releasingCallbacks: { (Player, PlayerData) -> () } = {}
 local afterReleasingCallbacks: { (Player, PlayerData) -> () } = {}
@@ -152,6 +174,39 @@ local function noStore(): (PlayerData?, boolean, number, boolean)
 	return nil, false, 0, false
 end
 
+-- A load that is given up after a failed request may have written its lock
+-- all the same (Roblox can report a failed write that landed). Nobody would
+-- ever give that lock back, and the player's next server would wait for it.
+-- So ask the store, without holding the caller up: if the lock is this
+-- load's, release it. Anything else in the store is left alone.
+local function undoLoad(key: string, session: string)
+	loadUndos += 1
+	task.spawn(function()
+		for _, delay in LOAD_UNDO_DELAYS do
+			if delay > 0 then
+				task.wait(delay)
+			end
+			local ds = getStore()
+			if not ds then
+				break
+			end
+			local ok = pcall(function()
+				ds:UpdateAsync(key, function(saved: any)
+					local lock = if type(saved) == "table" then saved.Lock else nil
+					if type(lock) ~= "table" or lock.Session ~= session then
+						return nil
+					end
+					return { Data = saved.Data, ReleasedBy = session }
+				end)
+			end)
+			if ok then
+				break
+			end
+		end
+		loadUndos -= 1
+	end)
+end
+
 -- Returns: data (or nil), persistent?, the LastSeen time stored in the save,
 -- and (without data) true when the save belongs to a newer version of the game.
 local function loadAsync(player: Player, key: string, session: string): (PlayerData?, boolean, number, boolean)
@@ -163,6 +218,14 @@ local function loadAsync(player: Player, key: string, session: string): (PlayerD
 	local lockTries = 0
 	local lockWaited = 0
 	local toldWaiting = false
+	-- Every try uses the same session id, so a lock written by a try whose
+	-- answer was lost can be recognised and given back.
+	local function giveUp(): (PlayerData?, boolean, number, boolean)
+		if failures > 0 then
+			undoLoad(key, session)
+		end
+		return nil, false, 0, false
+	end
 	while true do
 		local ds = getStore()
 		if not ds then
@@ -222,7 +285,7 @@ local function loadAsync(player: Player, key: string, session: string): (PlayerD
 			end
 		end
 		if closing or player.Parent ~= Players then
-			return nil, false, 0, false
+			return giveUp()
 		end
 		if lockedElsewhere and not toldWaiting then
 			toldWaiting = true
@@ -238,14 +301,15 @@ local function loadAsync(player: Player, key: string, session: string): (PlayerD
 		end
 		task.wait(delay)
 		if closing or player.Parent ~= Players then
-			return nil, false, 0, false
+			return giveUp()
 		end
 	end
 	if IS_STUDIO then
 		warn("[DataService] Could not load " .. player.Name .. "'s save in Studio, playing without saving.")
+		undoLoad(key, session)
 		return Logic.Reconcile(nil, os.time()), false, 0, false
 	end
-	return nil, false, 0, false
+	return giveUp()
 end
 
 -- Writes the save. With release = true the session lock is given up too.
@@ -341,7 +405,7 @@ local function releaseAsync(profile: Profile)
 		end
 	end
 	profile.Final = true
-	for _, delay in RELEASE_DELAYS do
+	for _, delay in if profile.CarriedOver then CARRIED_RELEASE_DELAYS else RELEASE_DELAYS do
 		if delay > 0 then
 			task.wait(delay)
 		end
@@ -465,6 +529,18 @@ local function onPlayerAdded(player: Player)
 	data.Stats.Joins += 1
 	if data.FirstJoin <= 0 then
 		data.FirstJoin = os.time()
+	end
+	if carriedOver then
+		-- Don't wait for the autosave: the sooner a save lands, the sooner the
+		-- store shows this session's lock again.
+		task.spawn(function()
+			while profile.CarriedOver and not profile.Released and not profile.Releasing do
+				task.wait(CARRIED_SAVE_SECONDS)
+				if profile.CarriedOver and not profile.Released and not profile.Releasing then
+					saveAsync(profile, false)
+				end
+			end
+		end)
 	end
 	player:SetAttribute("DataLoaded", true)
 	player:SetAttribute("SavingEnabled", persistent)
@@ -604,7 +680,7 @@ function DataService.Start()
 		-- server would have to wait for it.
 		local deadline = os.clock() + CLOSE_SECONDS
 		while os.clock() < deadline do
-			local done = next(loading) == nil
+			local done = next(loading) == nil and loadUndos == 0
 			for _, profile in profiles do
 				if not profile.Released and profile.Persistent then
 					done = false
