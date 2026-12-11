@@ -33,6 +33,12 @@ export type ProductInfo = {
 	BoostSeconds: number?,
 }
 
+export type BadgeInfo = {
+	Id: number,
+	Name: string,
+	Description: string,
+}
+
 export type CodeReward = {
 	IncomeMinutes: number?,
 	Minimum: number?,
@@ -151,6 +157,38 @@ Config.Products = {
 		Order = 4,
 		BoostSeconds = 30 * 60,
 	} :: ProductInfo,
+}
+
+-- Badges (optional). Create them on the Creator Dashboard (each game can
+-- create 5 badges a day for free), using these names and descriptions and the
+-- pictures in store/badges, then paste their IDs here. A badge left at 0 is
+-- simply not awarded.
+Config.Badges = {
+	Welcome = {
+		Id = 0,
+		Name = "Welcome to the Factory",
+		Description = "You joined Slime Factory Tycoon. Welcome to the slime business!",
+	} :: BadgeInfo,
+	FullFactory = {
+		Id = 0,
+		Name = "Full Factory",
+		Description = "You owned every machine your factory had to offer.",
+	} :: BadgeInfo,
+	FirstRebirth = {
+		Id = 0,
+		Name = "Born Again in Slime",
+		Description = "You rebirthed for the first time. Everything is faster now!",
+	} :: BadgeInfo,
+	Millionaire = {
+		Id = 0,
+		Name = "Slime Millionaire",
+		Description = "Your factories have earned $1,000,000 in total.",
+	} :: BadgeInfo,
+	Rebirth5 = {
+		Id = 0,
+		Name = "Slime Veteran",
+		Description = "You reached Rebirth 5. A true master of slime!",
+	} :: BadgeInfo,
 }
 
 Config.Economy = {

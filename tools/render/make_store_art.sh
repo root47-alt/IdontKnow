@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders the store icon and thumbnails from the game's own 3D models.
+# Renders the store icon, thumbnails and badge pictures from the game's own 3D models.
 # Needs: lune, Blender 4.2+ (set BLENDER=/path/to/blender if it is not on PATH),
 # Python 3 with Pillow. Fetches the free Lilita One font (SIL OFL) on first run.
 #     tools/render/make_store_art.sh        (SAMPLES=32 for a quick draft)
@@ -36,4 +36,5 @@ done
 render icon 1024x1024
 
 python3 tools/render/overlay.py --fonts "$FONTS" --renders build/renders --out store
-echo "Done: store/icon.png and store/thumbnail_*.png"
+python3 tools/render/badges.py --fonts "$FONTS" --renders build/renders --out store/badges
+echo "Done: store/icon.png, store/thumbnail_*.png and store/badges/*.png"

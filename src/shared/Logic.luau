@@ -234,6 +234,22 @@ function Logic.OwnsEverything(data: PlayerData): boolean
 	return true
 end
 
+-- Whether the player has reached the milestone for a badge (Config.Badges).
+function Logic.BadgeEarned(key: string, data: PlayerData): boolean
+	if key == "Welcome" then
+		return true
+	elseif key == "FullFactory" then
+		return Logic.OwnsEverything(data)
+	elseif key == "FirstRebirth" then
+		return data.Rebirths >= 1
+	elseif key == "Millionaire" then
+		return data.TotalEarned >= 1_000_000
+	elseif key == "Rebirth5" then
+		return data.Rebirths >= 5
+	end
+	return false
+end
+
 ---------------------------------------------------------------------------
 -- Income
 ---------------------------------------------------------------------------

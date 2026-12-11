@@ -61,6 +61,11 @@ local TEST_IDS = {
 	CashMedium = 202,
 	CashLarge = 203,
 	Boost30 = 204,
+	Welcome = 301,
+	FullFactory = 302,
+	FirstRebirth = 303,
+	Millionaire = 304,
+	Rebirth5 = 305,
 }
 
 type StartOptions = {
@@ -479,6 +484,7 @@ scenario("basic", function()
 	expect(Runtime.Shutdown(30), "BindToClose finishes in time")
 	expect(savedData(bobId) and savedData(bobId).Lock == nil, "shutdown saves and unlocks every player")
 	expect(savedData(aliceId).Data.Stats.Joins == 2, "join counter is saved")
+	expect(#Runtime.BadgeCalls == 0, "badges left at id 0 never call Roblox")
 	noUnexpectedWarnings("basic")
 	report("basic")
 end)
@@ -976,6 +982,84 @@ scenario("monetization", function()
 		"Game pass TurboDroppers (id 103) could not be checked while the others could",
 	})
 	report("monetization")
+end)
+
+scenario("badges", function()
+	start({ TestIds = true })
+	-- The game opens its stores when the first player joins, so make this one now.
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	-- A returning player who has rebirthed once and already owns the Welcome badge.
+	Runtime.Badges[3001] = { [TEST_IDS.Welcome] = true }
+	store["Player_3001"] = { Data = { Cash = 0, Rebirths = 1, TotalEarned = 900_000, Owned = { A_Dropper1 = true } } }
+	local function callsFor(userId: number): number
+		local count = 0
+		for _, call in Runtime.BadgeCalls do
+			if call.UserId == userId then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function awardCalls(userId: number, badgeId: number): number
+		local count = 0
+		for _, call in Runtime.BadgeCalls do
+			if call.Method == "AwardBadgeAsync" and call.UserId == userId and call.BadgeId == badgeId then
+				count += 1
+			end
+		end
+		return count
+	end
+	local awardsBefore = Runtime.BadgeAwards
+	local amy = Runtime.AddPlayer({ Name = "Amy", UserId = 3001 })
+	Runtime.Advance(3)
+	local owned = Runtime.Badges[3001] or {}
+	expect(owned[TEST_IDS.FirstRebirth] == true, "a badge for a milestone reached before is awarded on join")
+	expect(Runtime.BadgeAwards == awardsBefore + 1, "only that badge is awarded")
+	expect(awardCalls(3001, TEST_IDS.Welcome) == 0, "a badge the player already owns is not awarded again")
+	expect(owned[TEST_IDS.Millionaire] ~= true and owned[TEST_IDS.Rebirth5] ~= true, "milestones not reached yet give no badge")
+	-- Crossing a milestone while playing.
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local data = DataService.Get(amy)
+	data.TotalEarned = 1_000_001
+	Runtime.Advance(6)
+	expect(owned[TEST_IDS.Millionaire] == true, "a milestone reached while playing gives its badge within seconds")
+	local awards = Runtime.BadgeAwards
+	local calls = callsFor(3001)
+	Runtime.Advance(30)
+	expect(Runtime.BadgeAwards == awards, "and nothing is awarded twice")
+	expect(callsFor(3001) == calls, "Roblox isn't asked again about badges already settled")
+
+	-- A badge with a wrong Id: reported once, and not retried forever.
+	Runtime.BadgeErrors[TEST_IDS.Welcome] = "The badge does not exist"
+	local ben = Runtime.AddPlayer({ Name = "Ben", UserId = 3002 })
+	Runtime.Advance(60)
+	local benOwned = Runtime.Badges[3002] or {}
+	expect(benOwned[TEST_IDS.Welcome] ~= true, "(the broken badge can't be awarded)")
+	expect(warningsWith("Could not award badge Welcome (id 301)") == 1, "a badge that can't be awarded is reported once")
+	expect(ben.Parent ~= nil, "(Ben is still playing)")
+	expect(awardCalls(3002, TEST_IDS.Welcome) == 0, "(the broken badge fails before the award)")
+
+	-- A badge Roblox does not award (a disabled one): reported once, tried only a few times.
+	Runtime.BadgesNotAwarded[TEST_IDS.FirstRebirth] = true
+	store["Player_3003"] = { Data = { Cash = 0, Rebirths = 1, Owned = { A_Dropper1 = true } } }
+	local cara = Runtime.AddPlayer({ Name = "Cara", UserId = 3003 })
+	Runtime.Advance(120)
+	local caraOwned = Runtime.Badges[3003] or {}
+	expect(caraOwned[TEST_IDS.FirstRebirth] ~= true, "(the disabled badge isn't awarded)")
+	expect(
+		warningsWith("Could not award badge FirstRebirth (id 303): Roblox did not award it") == 1,
+		"a badge Roblox did not award is reported once"
+	)
+	local tries = awardCalls(3003, TEST_IDS.FirstRebirth)
+	expect(tries >= 1 and tries <= 3, "and it is tried at most 3 times, not every few seconds (" .. tries .. ")")
+	expect(cara.Parent ~= nil, "(Cara is still playing)")
+	noUnexpectedWarnings("badges", {
+		"Could not award badge Welcome (id 301)",
+		"Could not award badge FirstRebirth (id 303)",
+	})
+	report("badges")
 end)
 
 scenario("datastores", function()

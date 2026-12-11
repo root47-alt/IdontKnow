@@ -103,6 +103,9 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   per friend, up to +50%) and global leaderboards bring players back.
 - An **Invite** button opens Roblox's own invite prompt, so players bring
   friends (and both get the friend bonus).
+- Five optional **badges** (free to create) mark milestones: first visit, a
+  full factory, first rebirth, $1M earned and 5 rebirths. Roblox shows them
+  on the game page and tells the player when they earn one.
 
 ## What has been tested, and what still needs you
 
@@ -110,17 +113,18 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 23 unit tests (economy, saving, purchases, codes, daily streaks,
+- runs 24 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 8 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 9 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, and with a mistyped pass
-  ID), a full server with a 9th player waiting for a plot, and phone and
-  tablet screens (with and without a keyboard).
+  ID), badges (including a mistyped or disabled one), a full server with a
+  9th player waiting for a plot, and phone and tablet screens (with and
+  without a keyboard).
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows
@@ -140,7 +144,7 @@ StyLua, selene and luau-lsp (optional).
 tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every check
 SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
-tools/render/make_store_art.sh     # re-render store/ (needs Blender 4.2+ and Pillow)
+tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 
 # Interface layout previews (PC and phone) without Studio:
 lune run tests/playtest.luau screens_pc && lune run tests/playtest.luau screens_phone

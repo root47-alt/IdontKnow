@@ -11,6 +11,7 @@ local order = {
 	"RewardsService",
 	"BonusService",
 	"LeaderboardService",
+	"AchievementService",
 }
 
 for _, name in order do

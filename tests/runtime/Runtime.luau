@@ -54,6 +54,11 @@ Runtime.OwnedPasses = {} :: { [number]: { [number]: boolean } }
 Runtime.PassOutageUntil = 0
 -- Errors for single passes (pass id -> message), as for a wrong Id in Config.
 Runtime.PassErrors = {} :: { [number]: string }
+Runtime.Badges = {} :: { [number]: { [number]: boolean } } -- userId -> badgeId -> owned
+Runtime.BadgeErrors = {} :: { [number]: string } -- badgeId -> error from BadgeService
+Runtime.BadgeAwards = 0 -- successful AwardBadgeAsync calls
+Runtime.BadgesNotAwarded = {} :: { [number]: boolean } -- badgeId -> AwardBadgeAsync returns false (as for a disabled badge)
+Runtime.BadgeCalls = {} :: { { Method: string, UserId: number, BadgeId: number } }
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
 Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
@@ -1750,6 +1755,39 @@ roblox.implementMethod("GroupService", "GetGroupsAsync", function(_service, user
 		table.insert(list, { Id = groupId, Name = "Group " .. groupId, Rank = rank, Role = "Member", IsPrimary = false })
 	end
 	return list
+end)
+
+local function badgeCall(method: string, userId: any, badgeId: any)
+	requireKind("server", method)
+	taskLib.wait(0.05)
+	if type(userId) ~= "number" or type(badgeId) ~= "number" then
+		error(method .. " expects numbers", 3)
+	end
+	table.insert(Runtime.BadgeCalls, { Method = method, UserId = userId, BadgeId = badgeId })
+	if Runtime.BadgeErrors[badgeId] then
+		error(Runtime.BadgeErrors[badgeId], 0)
+	end
+end
+
+roblox.implementMethod("BadgeService", "UserHasBadgeAsync", function(_service, userId, badgeId)
+	badgeCall("UserHasBadgeAsync", userId, badgeId)
+	local owned = Runtime.Badges[userId]
+	return owned ~= nil and owned[badgeId] == true
+end)
+
+roblox.implementMethod("BadgeService", "AwardBadgeAsync", function(_service, userId, badgeId)
+	badgeCall("AwardBadgeAsync", userId, badgeId)
+	local owned = Runtime.Badges[userId]
+	if not owned then
+		owned = {}
+		Runtime.Badges[userId] = owned
+	end
+	if owned[badgeId] or Runtime.BadgesNotAwarded[badgeId] then
+		return false
+	end
+	owned[badgeId] = true
+	Runtime.BadgeAwards += 1
+	return true
 end)
 
 -- Whether the player may send game invites (SocialService).

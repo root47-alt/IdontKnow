@@ -480,6 +480,32 @@ test("Cash packs scale with income but respect minimums", function()
 	eq(Logic.CashPackAmount(boost, 100), 0)
 end)
 
+test("Badges", function()
+	local d = Logic.NewData(0)
+	truthy(Logic.BadgeEarned("Welcome", d))
+	eq(Logic.BadgeEarned("FirstRebirth", d), false)
+	d.Rebirths = 1
+	truthy(Logic.BadgeEarned("FirstRebirth", d))
+	eq(Logic.BadgeEarned("Rebirth5", d), false)
+	d.TotalEarned = 1_000_000
+	truthy(Logic.BadgeEarned("Millionaire", d))
+	eq(Logic.BadgeEarned("FullFactory", d), Logic.OwnsEverything(d))
+	eq(Logic.BadgeEarned("Nope", d), false)
+	-- Every badge in Config has a milestone (a typo would never be awarded).
+	local e = Logic.NewData(0)
+	e.Rebirths = 99
+	e.TotalEarned = math.huge
+	for _, item in Catalog.Items do
+		e.Owned[item.Id] = true
+	end
+	for key, info in Config.Badges do
+		truthy(Logic.BadgeEarned(key, e), key .. " can be earned")
+		eq(type(info.Id), "number")
+		truthy(#info.Name > 0 and #info.Name <= 50, key .. " name length")
+		truthy(#info.Description > 0 and #info.Description <= 1000, key .. " description length")
+	end
+end)
+
 test("IncomeBasis keeps the income as it was", function()
 	local d = Logic.NewData(0)
 	d.Owned.A_Dropper1 = true

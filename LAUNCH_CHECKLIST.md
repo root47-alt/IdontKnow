@@ -48,6 +48,13 @@ from it. Nothing here costs money unless it says so.
 - [ ] Buy each item once in a live server (on a test account if you like) and
       check it works. Roblox lets you test purchases in Studio without being
       charged.
+- [ ] Optional: create the 5 **badges** (Creator Dashboard → your game →
+      Badges). Each game can create 5 badges a day for free. Use the names
+      and descriptions in Config → `Badges` and the 512×512 pictures in
+      `store/badges`, paste each badge ID into Config, then publish again.
+      Players get each badge automatically when they reach its milestone. If
+      Output shows *"Could not award badge …"*, check that ID and that the
+      badge is enabled.
 - [ ] Optional: enable **paid private servers** (around 50–100 R$/month). Tycoon
       fans like playing alone with friends.
 - [ ] Optional: create a **Roblox group** and put its ID in `Config.GroupId`.
