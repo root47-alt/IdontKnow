@@ -2651,7 +2651,7 @@ scenario("phone", function()
 		return rects
 	end
 	Runtime.AdAvailability = "IsAvailable"
-	for _, size in { { 932, 430 }, { 812, 375 }, { 780, 360 }, { 693, 320 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
+	for _, size in { { 932, 430 }, { 812, 375 }, { 800, 320 }, { 780, 360 }, { 720, 330 }, { 693, 320 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
 		W, H = size[1], size[2]
 		useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
 		local phone = join("Phone" .. W)
