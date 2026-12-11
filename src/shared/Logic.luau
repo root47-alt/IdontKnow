@@ -745,6 +745,7 @@ function Logic.Tick(data: PlayerData, ctx: Context, dt: number, autoCollect: boo
 		data.Bank += earned
 	end
 	data.TotalEarned += earned
+	Orders.NoteIncome(data, earned) -- (the daily "Earn" order counts only this)
 	if data.BoostSeconds > 0 then
 		data.BoostSeconds = math.max(0, data.BoostSeconds - dt)
 	end
@@ -1059,14 +1060,8 @@ end
 -- Factory Orders (see Orders for the orders themselves)
 ---------------------------------------------------------------------------
 
--- Claims the order in `slot` (from the client: 0 the chain's current order,
--- 1-3 a daily order, 4 the daily bonus) if it is done, and pays its reward.
--- Returns the reward and a short name for analytics, or nil and a reason.
-function Logic.ClaimOrder(data: PlayerData, slot: any, now: number, income: number): (Reward?, string)
-	local def, label = Orders.Claim(data, slot, now, income)
-	if not def then
-		return nil, label
-	end
+-- Pays an order's reward, sized from `income`.
+local function payOrder(data: PlayerData, def: Orders.Reward, income: number): Reward
 	local size: RewardSize? = if def.IncomeMinutes or def.Minimum
 		then { IncomeMinutes = def.IncomeMinutes, Minimum = def.Minimum }
 		else nil
@@ -1078,7 +1073,38 @@ function Logic.ClaimOrder(data: PlayerData, slot: any, now: number, income: numb
 	}
 	Logic.AddCash(data, reward.Cash)
 	data.BoostSeconds += reward.BoostSeconds
-	return reward, label
+	return reward
+end
+
+-- An order paid without a claim: it was finished when its day ended.
+export type LateOrder = { Reward: Reward, Label: string }
+
+-- Picks today's daily orders if the day (UTC) has changed. Yesterday's
+-- orders that were finished but never claimed are paid now, at `income`,
+-- and returned (see Orders.Roll). `goalIncome` sizes the new "Earn" order:
+-- it is only called when new orders are picked (pass Logic.ReturnIncome).
+function Logic.RollOrders(data: PlayerData, now: number, income: number, goalIncome: () -> number): { LateOrder }
+	local paid: { LateOrder } = {}
+	if not Orders.NeedsRoll(data, now) then
+		return paid
+	end
+	local _, late = Orders.Roll(data, now, goalIncome())
+	for _, order in late do
+		table.insert(paid, { Reward = payOrder(data, order.Reward, income), Label = order.Label })
+	end
+	return paid
+end
+
+-- Claims the order in `slot` (from the client: 0 the chain's current order,
+-- 1-3 a daily order, 4 the daily bonus) if it is done, and pays its reward.
+-- Returns the reward and a short name for analytics, or nil and a reason.
+-- (Call Logic.RollOrders first: a claim never changes the day's orders.)
+function Logic.ClaimOrder(data: PlayerData, slot: any, now: number, income: number): (Reward?, string)
+	local def, label = Orders.Claim(data, slot, now)
+	if not def then
+		return nil, label
+	end
+	return payOrder(data, def, income), label
 end
 
 function Logic.NormalizeCode(code: any): string?

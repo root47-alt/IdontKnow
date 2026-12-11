@@ -174,10 +174,16 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - A **goals strip** in the HUD always shows one thing to do. A new player
   reads plain instructions there (step on the green button, collect at the
   gold pad, what comes next and when). After that it shows **Factory
-  Orders**: 25 one-time goals that span the first couple of hours, each with
-  a reward the player claims with a tap. From the first rebirth on there are
-  also three **daily orders** that change every day (UTC), with a bonus for
-  finishing all three. Edit them in `Shared → Orders`.
+  Orders**: 25 one-time goals that span the first couple of hours (the last
+  is "Play for 2 hours"), each with a reward the player claims on the strip.
+  From the first rebirth on there are also three **daily orders** that
+  change every day (UTC), with a bonus for finishing all three; orders
+  finished but not claimed by midnight are paid when the new ones arrive.
+  The rewards are small on purpose (a few seconds of income, or a short
+  2x boost: under 9 minutes of 2x in the whole chain, at most
+  2.5 minutes a day from daily orders), so claiming everything shortens a
+  rebirth only a little and the 2x boost in the shop keeps its worth.
+  Edit them in `Shared → Orders`.
 - **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
   start again each visit, so sessions run longer. Roblox ranks games partly
   on play time, and its Daily Engagement Reward counts players who stay 10

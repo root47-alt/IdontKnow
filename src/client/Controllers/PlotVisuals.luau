@@ -258,6 +258,12 @@ function PlotVisuals.Owns(itemId: string): boolean
 	return items ~= nil and items:FindFirstChild(itemId) ~= nil
 end
 
+-- Cash waiting on the player's own plot, to collect.
+function PlotVisuals.Bank(): number
+	local plot = ownPlot()
+	return if plot then num(plot, "Bank") else 0
+end
+
 -- What the guide (Shared.Guide) says to do next on the player's own plot,
 -- from the buttons there and the player's cash. Also read by the goals strip.
 function PlotVisuals.GuideChoice(): Guide.Choice?

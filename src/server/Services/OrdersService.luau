@@ -31,57 +31,25 @@ local CLAIM_SECONDS = 0.3 -- a player can claim this often
 
 local lastClaim: { [Player]: number } = {}
 
--- Picks today's daily orders if the day has changed, and tells the client
--- where every order stands.
-local function publish(player: Player, data: Logic.PlayerData)
-	local income = Logic.RewardIncome(data, MarketService.RewardContext(player))
-	Orders.Roll(data, os.time(), income)
-	local text = Orders.Encode(Orders.View(data))
-	if player:GetAttribute("Orders") ~= text then
-		player:SetAttribute("Orders", text)
-	end
-end
-
--- Never lets a problem here stop what called it (the income loop, a
--- purchase): orders are an extra.
-local function safePublish(player: Player, data: Logic.PlayerData)
-	local ok, err = pcall(publish, player, data)
-	if not ok then
-		warn("[OrdersService] " .. tostring(err))
-	end
-end
-
+-- "$180 + 1.5 min of 2x cash": what a reward paid, with the boost written as
+-- the strip and the window write it.
 local function describe(reward: Logic.Reward): string
 	local parts = {}
 	if reward.Cash > 0 then
 		table.insert(parts, Format.Money(reward.Cash))
 	end
 	if reward.BoostSeconds > 0 then
-		table.insert(parts, Format.Time(reward.BoostSeconds) .. " of 2x cash")
+		table.insert(parts, Orders.Span(reward.BoostSeconds) .. " of 2x cash")
 	end
 	return table.concat(parts, " + ")
 end
 
-local function onClaimOrder(player: Player, slot: unknown): (boolean, string)
-	local now = os.clock()
-	local last = lastClaim[player]
-	if last and now - last < CLAIM_SECONDS then
-		return false, "Slow down!"
-	end
-	lastClaim[player] = now
-	local data = DataService.Get(player)
-	if not data then
-		return false, "Your save is still loading."
-	end
-	local income = Logic.RewardIncome(data, MarketService.RewardContext(player))
-	-- (Logic.ClaimOrder checks the slot, which comes from the client.)
-	local reward, label = Logic.ClaimOrder(data, slot, os.time(), income)
-	if not reward then
-		return false, label
-	end
+-- Reports an order's reward (already paid by Logic) to analytics, and
+-- arranges its top-up: cash worked out from the income is topped up if
+-- Roblox says later that the player owns a pass that raises it (as for the
+-- other rewards).
+local function paid(player: Player, data: Logic.PlayerData, reward: Logic.Reward, label: string)
 	Analytics.OrderClaimed(player, data, label, reward.Cash)
-	-- Cash worked out from the income is topped up if Roblox says later that
-	-- the player owns a pass that raises it (as for the other rewards).
 	local size = reward.Size
 	local minutes = size and size.IncomeMinutes
 	if size and minutes and reward.Cash > 0 then
@@ -97,6 +65,79 @@ local function onClaimOrder(player: Player, slot: unknown): (boolean, string)
 			Report = { Transaction = "Gameplay", Sku = if string.sub(label, 1, 5) == "Daily" then "DailyOrder" else "Order" },
 		})
 	end
+end
+
+-- Picks today's daily orders if the day (UTC) has changed. Orders the player
+-- finished yesterday but never claimed are paid now, and they are told.
+-- Returns whether anything was paid.
+local function roll(player: Player, data: Logic.PlayerData): boolean
+	if not Orders.NeedsRoll(data, os.time()) then
+		return false
+	end
+	local ctx = MarketService.RewardContext(player)
+	local late = Logic.RollOrders(data, os.time(), Logic.RewardIncome(data, ctx), function(): number
+		return Logic.ReturnIncome(data, ctx)
+	end)
+	if #late == 0 then
+		return false
+	end
+	local total: Logic.Reward = { Cash = 0, BoostSeconds = 0, Rebirths = data.Rebirths }
+	for _, order in late do
+		paid(player, data, order.Reward, order.Label)
+		total.Cash += order.Reward.Cash
+		total.BoostSeconds += order.Reward.BoostSeconds
+	end
+	TycoonService.Notify(player, "New daily orders are here! Yesterday's finished orders paid " .. describe(total) .. ".", "reward")
+	return true
+end
+
+-- Tells the client where every order stands (after picking today's daily
+-- orders if the day has changed).
+local function publish(player: Player, data: Logic.PlayerData)
+	if roll(player, data) then
+		-- (Late rewards changed the player's cash: Refresh shows it, and
+		-- comes back here with nothing left to roll.)
+		TycoonService.Refresh(player)
+		return
+	end
+	local text = Orders.Encode(Orders.View(data))
+	if player:GetAttribute("Orders") ~= text then
+		player:SetAttribute("Orders", text)
+	end
+end
+
+-- Never lets a problem here stop what called it (the income loop, a
+-- purchase): orders are an extra.
+local function safePublish(player: Player, data: Logic.PlayerData)
+	local ok, err = pcall(publish, player, data)
+	if not ok then
+		warn("[OrdersService] " .. tostring(err))
+	end
+end
+
+local function onClaimOrder(player: Player, slot: unknown): (boolean, string)
+	local now = os.clock()
+	local last = lastClaim[player]
+	if last and now - last < CLAIM_SECONDS then
+		return false, "Slow down!"
+	end
+	lastClaim[player] = now
+	local data = DataService.Get(player)
+	if not data then
+		return false, "Your save is still loading."
+	end
+	-- A claim that arrives just after midnight (UTC): yesterday's finished
+	-- orders are paid by the roll, and the player is told.
+	if roll(player, data) then
+		TycoonService.Refresh(player)
+	end
+	local income = Logic.RewardIncome(data, MarketService.RewardContext(player))
+	-- (Logic.ClaimOrder checks the slot, which comes from the client.)
+	local reward, label = Logic.ClaimOrder(data, slot, os.time(), income)
+	if not reward then
+		return false, label
+	end
+	paid(player, data, reward, label)
 	TycoonService.Refresh(player) -- (which also publishes the next order)
 	return true, "Order done: " .. describe(reward) .. "!"
 end

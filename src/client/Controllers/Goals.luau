@@ -4,7 +4,9 @@
 
 	  * A new player (no rebirth, no Glitter Infuser yet) reads what to do in
 	    words: step on the green button, collect at the gold pad, what is next
-	    and how long until they can pay for it.
+	    and how long until they can pay for it. An order waiting to be claimed
+	    shows as a small gold "Claim" badge beside the words: it never takes
+	    their place.
 	  * After that it shows a Factory Order (Shared.Orders): the one waiting
 	    to be claimed, or the one closest to done. A tap claims it, or opens
 	    the window with every order.
@@ -47,6 +49,7 @@ local MARGIN = 8
 local TOP_Y = 6 -- as the top HUD
 local GAP = 8 -- between the rebirth bar and the strip under it
 local REFRESH_SECONDS = 0.2
+local BADGE_WIDTH = 78 -- the intro's "Claim" badge, at the strip's right
 
 -- The intro (words instead of orders) ends with this item: the second
 -- upgrader, the sixth machine, a few minutes in.
@@ -74,6 +77,13 @@ local function ask(remote: string, ...: any): (boolean, string)
 		return false, "Couldn't reach the server. Try again!"
 	end
 	return ok == true, tostring(message)
+end
+
+-- Shows a counter ("4/10 min", "$1.2K/$25K"). Roblox's automatic translation
+-- never sees it: every value would be one more string to translate.
+local function setCounter(label: TextLabel, text: string)
+	label.AutoLocalize = false
+	label.Text = text
 end
 
 local function view(): { Orders.Entry }
@@ -113,6 +123,7 @@ end
 
 type Row = {
 	Frame: Frame,
+	Number: TextLabel, -- the chain's order number, a counter of its own
 	Title: TextLabel,
 	Reward: TextLabel,
 	Fill: Frame,
@@ -148,12 +159,29 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		Components.Corner(frame, 12)
 		Components.Stroke(frame, 2)
 		frame.Parent = c
+		-- (Only the chain's row is numbered: "7." in a label of its own, so
+		-- the title beside it is the same text for every player.)
+		local numbered = slot == Orders.CHAIN_SLOT
+		local numberWidth = if numbered then 34 else 0
+		local number = Components.Label({
+			Parent = frame,
+			Name = "Number",
+			Text = "",
+			Size = UDim2.fromOffset(numberWidth, 28),
+			Position = UDim2.fromOffset(12, 3),
+			TextSize = 22,
+			Color = Theme.Colors.TextDark,
+			XAlign = Enum.TextXAlignment.Left,
+			Fit = true,
+			ZIndex = 22,
+		})
+		number.Visible = numbered
 		local title = Components.Label({
 			Parent = frame,
 			Name = "Title",
 			Text = "",
-			Size = UDim2.new(1, -REWARD_WIDTH - BUTTON_WIDTH - 36, 0, 28),
-			Position = UDim2.fromOffset(12, 3),
+			Size = UDim2.new(1, -REWARD_WIDTH - BUTTON_WIDTH - 36 - numberWidth, 0, 28),
+			Position = UDim2.fromOffset(12 + numberWidth, 3),
 			TextSize = 22,
 			Color = Theme.Colors.TextDark,
 			XAlign = Enum.TextXAlignment.Left,
@@ -209,7 +237,7 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 				claim(slot)
 			end,
 		})
-		return { Frame = frame, Title = title, Reward = reward, Fill = fill, BarText = barText, Button = button }
+		return { Frame = frame, Number = number, Title = title, Reward = reward, Fill = fill, BarText = barText, Button = button }
 	end
 
 	local rows: { [number]: Row } = {}
@@ -236,7 +264,11 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		Components.SetText(row.Reward, if reward then "🎁 " .. Orders.RewardText(reward) else "")
 		row.Fill.Size = UDim2.fromScale(math.clamp(entry.Progress / math.max(1, entry.Goal), 0, 1), 1)
 		row.Fill.BackgroundColor3 = if done then Theme.Colors.Green else Theme.Colors.Blue
-		Components.SetText(row.BarText, if entry.Claimed then "Done!" else Orders.ProgressText(entry))
+		if entry.Claimed then
+			Components.SetText(row.BarText, "Done!")
+		else
+			setCounter(row.BarText, Orders.ProgressText(entry))
+		end
 		row.Button.Visible = done
 		Components.SetText(row.Button, if entry.Claimed then "✓" else "CLAIM!")
 		Components.Recolor(row.Button, if entry.Claimed then Theme.Colors.Gray else Theme.Colors.Green)
@@ -253,12 +285,14 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		local chainRow = rows[Orders.CHAIN_SLOT]
 		if chain then
 			showRow(chainRow, chain)
-			Components.SetText(chainRow.Title, string.format("%s. %s", chain.Key, Orders.Title(chain)))
+			chainRow.Number.Visible = true
+			setCounter(chainRow.Number, chain.Key .. ".")
 		else
 			-- The whole chain is done.
+			chainRow.Number.Visible = false
 			Components.SetText(chainRow.Title, "You finished every factory order!")
 			Components.SetText(chainRow.Reward, "")
-			Components.SetText(chainRow.BarText, string.format("%d/%d", #Orders.Chain, #Orders.Chain))
+			setCounter(chainRow.BarText, string.format("%d/%d", #Orders.Chain, #Orders.Chain))
 			chainRow.Fill.Size = UDim2.fromScale(1, 1)
 			chainRow.Fill.BackgroundColor3 = Theme.Colors.Green
 			chainRow.Button.Visible = false
@@ -356,6 +390,7 @@ function Goals.Start()
 	barFill.BackgroundColor3 = Theme.Colors.Blue
 	Components.Corner(barFill, 11)
 	barFill.Parent = barBack
+	-- On the bar: one line of words ("Ready in 12s")...
 	local barText = Components.Label({
 		Parent = barBack,
 		Name = "Progress",
@@ -366,6 +401,55 @@ function Goals.Start()
 		Fit = true,
 		ZIndex = 2,
 	})
+	-- ...or an order's counter ("4/10 min", never translated) with its reward
+	-- beside it.
+	local barCount = Components.Label({
+		Parent = barBack,
+		Name = "Count",
+		Text = "",
+		Size = UDim2.new(0.38, -6, 0, stripHeight - 48),
+		Position = UDim2.fromOffset(6, 0),
+		TextSize = 17,
+		XAlign = Enum.TextXAlignment.Left,
+		Fit = true,
+		ZIndex = 2,
+	})
+	local barReward = Components.Label({
+		Parent = barBack,
+		Name = "Reward",
+		Text = "",
+		Size = UDim2.new(0.62, -6, 0, stripHeight - 48),
+		Position = UDim2.fromScale(0.38, 0),
+		TextSize = 16,
+		XAlign = Enum.TextXAlignment.Right,
+		Fit = true,
+		ZIndex = 2,
+	})
+	-- The intro's badge for an order waiting to be claimed.
+	local badge = Instance.new("Frame")
+	badge.Name = "ClaimBadge"
+	badge.AnchorPoint = Vector2.new(1, 0.5)
+	badge.Position = UDim2.new(1, -6, 0.5, 0)
+	badge.Size = UDim2.fromOffset(BADGE_WIDTH, stripHeight - 14)
+	badge.BackgroundColor3 = Theme.Colors.Gold
+	badge.Visible = false
+	badge.ZIndex = 3
+	Components.Corner(badge, 10)
+	Components.Stroke(badge, 2)
+	badge.Parent = strip
+	local badgeText = Components.Label({
+		Parent = badge,
+		Name = "Text",
+		Text = "",
+		Size = UDim2.new(1, -6, 0, stripHeight - 18),
+		Position = UDim2.fromOffset(3, 2),
+		TextSize = 17,
+		Color = Theme.Colors.TextDark,
+		Wrapped = true,
+		Fit = true,
+		ZIndex = 4,
+	})
+	Components.SetText(badgeText, "🎁 Claim!")
 	local tapLine = Components.Label({
 		Parent = strip,
 		Name = "Tap",
@@ -402,14 +486,26 @@ function Goals.Start()
 	end
 
 	-- What the strip is showing: which pieces are visible, and its colours.
-	local function show(mode: "Words" | "Bar" | "Tap", color: Color3?)
+	-- `counter`: the bar holds an order's counter and reward, not a line of
+	-- words. `claimBadge`: an order waits, and the strip keeps room for the
+	-- badge that says so.
+	local function show(mode: "Words" | "Bar" | "Tap", color: Color3?, counter: boolean?, claimBadge: boolean?)
 		words.Visible = mode == "Words"
 		title.Visible = mode ~= "Words"
 		barBack.Visible = mode == "Bar"
+		barText.Visible = counter ~= true
+		barCount.Visible = counter == true
+		barReward.Visible = counter == true
 		tapLine.Visible = mode == "Tap"
 		strip.BackgroundColor3 = color or Theme.Colors.Outline
 		strip.BackgroundTransparency = if color then 0 else 0.2
 		stroke.Color = Theme.Colors.Outline
+		local room = if claimBadge then BADGE_WIDTH + 6 else 0
+		badge.Visible = claimBadge == true
+		words.Size = UDim2.new(1, -20 - room, 0, stripHeight - 8)
+		title.Size = UDim2.new(1, -16 - room, 0, 28)
+		barBack.Size = UDim2.new(1, -20 - room, 0, stripHeight - 48)
+		strip:SetAttribute("Claimable", claimBadge == true)
 	end
 
 	local function refresh()
@@ -417,30 +513,33 @@ function Goals.Start()
 		local intro = inIntro()
 		local entries = view()
 		local focus = Orders.Focus(entries)
+		local claimable = focus ~= nil and Orders.IsDone(focus)
 
 		local visible = loaded
-		if focus and Orders.IsDone(focus) then
-			-- An order is done: one tap claims it.
-			local reward = Orders.RewardOf(focus)
-			show("Tap", Theme.Colors.Gold:Lerp(Theme.Colors.Green, (math.sin(os.clock() * 5) + 1) / 2))
-			Components.SetText(title, "✅ " .. Orders.Title(focus))
-			Components.SetText(tapLine, "Tap to claim " .. (if reward then Orders.RewardText(reward) else "your reward") .. "!")
-			strip:SetAttribute("Showing", "Claim")
-		elseif intro then
+		if intro then
+			-- A new player always reads what to do next. An order waiting
+			-- to be claimed is a badge beside it (a tap on the strip claims).
 			local choice = PlotVisuals.GuideChoice()
 			local item = choice and choice.Item
+			if claimable then
+				badge.BackgroundColor3 = Theme.Colors.Gold:Lerp(Theme.Colors.Green, (math.sin(os.clock() * 5) + 1) / 2)
+			end
 			if choice and choice.Action == "Buy" and item then
 				local price = if choice.Price <= 0 then "FREE" else Format.Money(choice.Price)
-				show("Words", Theme.Colors.GreenDark)
+				show("Words", Theme.Colors.GreenDark, false, claimable)
 				Components.SetText(words, string.format("Step on the green button: %s (%s)", item.Name, price))
 				strip:SetAttribute("Showing", "Buy")
 			elseif choice and choice.Action == "Collect" then
-				show("Words", Theme.Colors.GoldDark)
+				show("Words", Theme.Colors.GoldDark, false, claimable)
 				Components.SetText(words, "Collect your cash at the gold pad")
 				strip:SetAttribute("Showing", "Collect")
 			elseif choice and item then
-				local have = num("Cash")
-				show("Bar", nil)
+				-- Not enough yet, even with the cash on the plot: what is
+				-- next, and when. (The bar and the countdown count the plot's
+				-- cash too, so this only turns into "Collect" when collecting
+				-- pays for it.)
+				local have = num("Cash") + PlotVisuals.Bank()
+				show("Bar", nil, false, claimable)
 				Components.SetText(title, string.format("Next: %s %s", item.Name, Format.Money(choice.Price)))
 				barFill.Size = UDim2.fromScale(math.clamp(have / math.max(1, choice.Price), 0, 1), 1)
 				barFill.BackgroundColor3 = Theme.Colors.Green
@@ -452,16 +551,22 @@ function Goals.Start()
 			else
 				visible = false -- (no plot yet)
 			end
+		elseif focus and claimable then
+			-- An order is done: the strip claims it. (The same words on
+			-- every device: "tap" or "click" would be wrong on one of them.)
+			local reward = Orders.RewardOf(focus)
+			show("Tap", Theme.Colors.Gold:Lerp(Theme.Colors.Green, (math.sin(os.clock() * 5) + 1) / 2))
+			Components.SetText(title, "✅ " .. Orders.Title(focus))
+			Components.SetText(tapLine, "Claim: " .. (if reward then Orders.RewardText(reward) else "your reward") .. "!")
+			strip:SetAttribute("Showing", "Claim")
 		elseif focus then
 			local reward = Orders.RewardOf(focus)
-			show("Bar", nil)
+			show("Bar", nil, true)
 			Components.SetText(title, Orders.Title(focus))
 			barFill.Size = UDim2.fromScale(math.clamp(focus.Progress / math.max(1, focus.Goal), 0, 1), 1)
 			barFill.BackgroundColor3 = Theme.Colors.Blue
-			Components.SetText(
-				barText,
-				Orders.ProgressText(focus) .. (if reward then "  🎁 " .. Orders.RewardText(reward) else "")
-			)
+			setCounter(barCount, Orders.ProgressText(focus))
+			Components.SetText(barReward, if reward then "🎁 " .. Orders.RewardText(reward) else "")
 			strip:SetAttribute("Showing", "Order")
 		elseif #entries > 0 then
 			-- Every order is done and claimed: back tomorrow.

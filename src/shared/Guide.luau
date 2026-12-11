@@ -10,6 +10,12 @@
 	slowly. Decor is suggested when it can be bought right now and the next
 	machine is still a while away, or when no machine is left to buy.
 
+	The collect pad is only suggested when collecting gets the player
+	somewhere: when the wallet plus the cash on the plot pays for what comes
+	next. Until then the answer is "wait", with how long: the income keeps
+	adding to the plot, so "collect whenever there is a dollar" would send a
+	player back to the pad every second and never show them the countdown.
+
 	No Roblox APIs: the unit tests read this file too.
 ]]
 
@@ -71,19 +77,30 @@ function Guide.Choose(
 	end
 
 	local target = machine or decor
+	local decorNow = decor ~= nil and machine ~= nil and wait(machine) > Guide.SOON_SECONDS
 	if machine then
 		if cash >= price(machine) then
 			return { Action = "Buy", Item = machine, Price = price(machine), Seconds = 0 }
 		end
-		if decor and cash >= price(decor) and wait(machine) > Guide.SOON_SECONDS then
+		if decor and decorNow and cash >= price(decor) then
 			return { Action = "Buy", Item = decor, Price = price(decor), Seconds = 0 }
 		end
 	elseif decor and cash >= price(decor) then
 		return { Action = "Buy", Item = decor, Price = price(decor), Seconds = 0 }
 	end
-	-- Nothing to buy with the wallet: the cash on the plot comes first.
+	-- The wallet buys nothing. Collecting does, if the cash on the plot
+	-- makes up the difference.
 	if bank >= 1 then
-		return { Action = "Collect", Item = target, Price = if target then price(target) else 0, Seconds = 0 }
+		if target and cash + bank >= price(target) then
+			return { Action = "Collect", Item = target, Price = price(target), Seconds = 0 }
+		end
+		if decor and decorNow and cash + bank >= price(decor) then
+			return { Action = "Collect", Item = decor, Price = price(decor), Seconds = 0 }
+		end
+		-- Nothing left to buy: the cash is for the next rebirth.
+		if not target then
+			return { Action = "Collect", Item = nil, Price = 0, Seconds = 0 }
+		end
 	end
 	if target then
 		return { Action = "Wait", Item = target, Price = price(target), Seconds = wait(target) }

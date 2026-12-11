@@ -840,20 +840,32 @@ scenario("first_minute", function()
 		BuiltAt30: number,
 		Claims: number,
 		BeamAtPad: boolean, -- the beam pointed at the collect pad with nothing affordable
+		PadForNothing: { string }, -- sent to the pad for cash that buys nothing
+		Backwards: { string }, -- the strip went back to "wait" with nothing built
+		Changes: number, -- how often the strip changed what it asks for
+		BadWait: { string }, -- a "wait" that didn't name what is next and when
+		ClaimHidInstruction: boolean, -- an order to claim took the instruction's place
+		BadgeShown: boolean, -- an order to claim showed as a badge beside the instruction
 	}
 	local function built(player: any): number
 		return #remotesTo(player, "ItemBuilt")
 	end
 	-- One step of doing what the strip and the beam say. Returns whether she
 	-- did something.
-	local function act(player: any, claimDaily: boolean): boolean
+	-- (`beamOnly`: she never reads the strip, and goes only where the beam points.)
+	local function act(player: any, claimDaily: boolean, beamOnly: boolean?): boolean
 		local strip, showing = goalsStrip(player)
 		local target = guideTarget()
 		local daily = gui(player):FindFirstChild("HUD") and panel(player, "Daily")
 		if daily and daily.Visible then
 			local claimButton = if claimDaily then findText(daily, "CLAIM!", "TextButton") else nil
 			Runtime.Click(claimButton or daily:FindFirstChild("Close", true))
-		elseif showing == "Claim" then
+		elseif beamOnly then
+			if not target then
+				return false
+			end
+			Runtime.Touch(target.Parent, player)
+		elseif showing == "Claim" or (showing and strip:GetAttribute("Claimable") == true) then
 			Runtime.Click(strip)
 		elseif target then
 			Runtime.Touch(target.Parent, player)
@@ -864,7 +876,7 @@ scenario("first_minute", function()
 		end
 		return true
 	end
-	local function firstMinute(player: any, claimDaily: boolean): Run
+	local function firstMinute(player: any, claimDaily: boolean, beamOnly: boolean?): Run
 		local joined = Runtime.Now()
 		local run: Run = {
 			DailyBeforeBuild = false,
@@ -875,7 +887,16 @@ scenario("first_minute", function()
 			BuiltAt30 = 0,
 			Claims = 0,
 			BeamAtPad = false,
+			PadForNothing = {},
+			Backwards = {},
+			Changes = 0,
+			BadWait = {},
+			ClaimHidInstruction = false,
+			BadgeShown = false,
 		}
+		local lastShowing: string? = nil
+		local wrongBefore = false
+		local builtAtChange = 0
 		local lastGuided = joined
 		local lastAction = -math.huge
 		while Runtime.Now() - joined < 60 do
@@ -896,6 +917,32 @@ scenario("first_minute", function()
 			if showing and not run.Seen[showing] then
 				run.Seen[showing] = text
 			end
+			-- What the strip asks for only moves forward: wait, collect,
+			-- buy. It goes back to "wait" only for the next thing, after a
+			-- build.
+			if showing and showing ~= lastShowing then
+				run.Changes += 1
+				if showing == "Wait" and lastShowing ~= nil and built(player) == builtAtChange then
+					table.insert(run.Backwards, string.format("%.1fs %s -> %s", now, tostring(lastShowing), text))
+				end
+				lastShowing = showing
+				builtAtChange = built(player)
+			end
+			if showing == "Wait" and not string.find(text, "^Next: [%a ]+ %$%d+ | Ready in %d+s") then
+				table.insert(run.BadWait, text)
+			end
+			-- While she is new, the instruction is always there: an order
+			-- to claim is a badge beside it.
+			local stripNow = gui(player).HUD:FindFirstChild("Goals")
+			if not hasItem(player, "A_Upgrader2") and showing == "Claim" then
+				run.ClaimHidInstruction = true
+			end
+			if showing and stripNow:GetAttribute("Claimable") == true then
+				local badge = stripNow:FindFirstChild("ClaimBadge")
+				if badge and badge.Visible and (showing == "Buy" or showing == "Collect" or showing == "Wait") then
+					run.BadgeShown = true
+				end
+			end
 			if built(player) >= 1 and not run.FirstBuild then
 				run.FirstBuild = now
 			end
@@ -909,16 +956,19 @@ scenario("first_minute", function()
 			if now <= 30 then
 				run.BuiltAt30 = built(player)
 			end
-			-- The strip and the beam agree.
+			-- The strip and the beam agree. (The beam follows a moment later.)
+			local wrong = false
 			if showing == "Buy" and target then
 				local item = target.Parent and target.Parent.Parent
 				local name = item and item:FindFirstChild("ItemName", true)
-				if not (name and string.find(text, name.Text, 1, true)) then
-					table.insert(run.WrongTarget, text)
-				end
+				wrong = not (name and string.find(text, name.Text, 1, true))
 			elseif showing == "Collect" and target and target.Parent ~= plotOf(player).CollectPad then
+				wrong = true
+			end
+			if wrong and wrongBefore then
 				table.insert(run.WrongTarget, text)
 			end
+			wrongBefore = wrong
 			if target and target.Parent == plotOf(player).CollectPad then
 				local cheapest = math.huge
 				for _, b in plotOf(player).Buttons:GetChildren() do
@@ -926,11 +976,23 @@ scenario("first_minute", function()
 				end
 				run.BeamAtPad = run.BeamAtPad or cash(player) < cheapest
 			end
+			-- The pad is only named when collecting pays for something.
+			if showing == "Collect" or (target and target.Parent == plotOf(player).CollectPad) then
+				local cheapest = math.huge
+				for _, b in plotOf(player).Buttons:GetChildren() do
+					cheapest = math.min(cheapest, b:GetAttribute("Price"))
+				end
+				local bank = plotOf(player):GetAttribute("Bank") or 0
+				if cash(player) + bank < cheapest - 0.01 then
+					table.insert(run.PadForNothing, string.format("%.1fs $%.0f + $%.0f < $%.0f", now, cash(player), bank, cheapest))
+				end
+			end
 			if Runtime.Now() - lastAction >= 1 then
-				if showing == "Claim" then
+				local stripNow2 = gui(player).HUD:FindFirstChild("Goals")
+				if not beamOnly and (showing == "Claim" or (showing and stripNow2:GetAttribute("Claimable") == true)) then
 					run.Claims += 1
 				end
-				if act(player, claimDaily) then
+				if act(player, claimDaily, beamOnly) then
 					lastAction = Runtime.Now()
 				end
 			end
@@ -964,8 +1026,24 @@ scenario("first_minute", function()
 		"then to collect their cash: " .. tostring(seen.Collect)
 	)
 	expect(
-		seen.Wait and string.find(seen.Wait, "^Next: [%a ]+ %$%d+ | Ready in %d+s"),
-		"and what comes next and when: " .. tostring(seen.Wait)
+		seen.Wait and string.find(seen.Wait, "^Next: [%a ]+ %$%d+ | Ready in %d+s") and #run.BadWait == 0,
+		"and, every time there is a wait, what comes next and when: " .. tostring(seen.Wait) .. " " .. table.concat(run.BadWait, "; ")
+	)
+	expect(
+		#run.Backwards == 0,
+		"the strip never flips back from \"collect\" to \"wait\" (" .. table.concat(run.Backwards, "; ") .. ")"
+	)
+	expect(
+		#run.PadForNothing == 0,
+		"she is only sent to the collect pad when that pays for what is next (" .. table.concat(run.PadForNothing, "; ") .. ")"
+	)
+	expect(
+		run.Changes <= 3 * built(alice) + 3,
+		string.format("the strip changes what it asks for about three times a build (%d changes, %d builds)", run.Changes, built(alice))
+	)
+	expect(
+		run.BadgeShown and not run.ClaimHidInstruction,
+		"an order to claim shows as a badge beside the instruction, never in its place"
 	)
 	expect(#run.WrongTarget == 0, "the guide beam points at what the strip names (" .. table.concat(run.WrongTarget, "; ") .. ")")
 	expect(run.BeamAtPad, "with nothing affordable and cash on the plot, the beam points at the collect pad")
@@ -976,7 +1054,7 @@ scenario("first_minute", function()
 		"the daily window opens right after her first build, not before"
 	)
 	expect(alice:GetAttribute("DailyReady") == false, "(she claimed the daily reward)")
-	expect(run.Claims >= 3, "finished orders are claimed with a tap on the strip (" .. run.Claims .. ")")
+	expect(run.Claims >= 3, "finished orders are claimed on the strip (" .. run.Claims .. ")")
 	expect(not run.BarShownInIntro, "the rebirth bar stays out of a new player's way")
 	expect(not hasItem(alice, "Floor"), "the guide sends her to machines first, not decor")
 
@@ -1024,7 +1102,18 @@ scenario("first_minute", function()
 	expect(window and window.Visible, "a tap on the strip opens the Factory Orders window")
 	local chainRow = window and window:FindFirstChild("Chain", true)
 	local chainTitle = chainRow and chainRow:FindFirstChild("Title")
-	expect(chainTitle and string.find(chainTitle.Text, "^%d+%. %a"), "which lists the current order: " .. tostring(chainTitle and chainTitle.Text))
+	local chainNumber = chainRow and chainRow:FindFirstChild("Number")
+	expect(
+		chainTitle and chainNumber and string.find(chainNumber.Text, "^%d+%.$") and string.find(chainTitle.Text, "^%a"),
+		"which lists the current order: " .. tostring(chainNumber and chainNumber.Text) .. " " .. tostring(chainTitle and chainTitle.Text)
+	)
+	-- Counters are kept away from the automatic translation, in labels of
+	-- their own: the words beside them are the same for every player.
+	local chainCount = chainRow and chainRow:FindFirstChild("Progress", true)
+	expect(
+		chainNumber and chainNumber.AutoLocalize == false and chainCount and chainCount.AutoLocalize == false and chainTitle.AutoLocalize ~= false,
+		"the order's number and its counter are not translated, its title is"
+	)
 	local header = window and window:FindFirstChild("DailyHeader", true)
 	expect(
 		header and string.find(header.Text, "first rebirth") and not window:FindFirstChild("Daily1", true).Visible,
@@ -1045,6 +1134,23 @@ scenario("first_minute", function()
 	expect(beaRun.BuiltAt30 >= 2 and built(bea) >= 3, string.format("without the daily reward she builds %d things in 30 s and %d in a minute", beaRun.BuiltAt30, built(bea)))
 	expect(beaRun.WorstGap <= 5, string.format("and is never more than 5 s without a target or an instruction (%.1fs)", beaRun.WorstGap))
 	expect(bea:GetAttribute("DailyReady") == true and menuButton(bea, "Daily").Badge.Visible, "the daily reward keeps its \"!\" for later")
+	expect(#beaRun.Backwards == 0 and #beaRun.PadForNothing == 0, "nor sent to the pad for nothing, or back and forth")
+	Runtime.RemovePlayer(bea)
+	Runtime.Advance(3)
+	oldBeam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
+	if oldBeam then
+		oldBeam:Destroy()
+	end
+
+	-- Cleo never reads the strip and claims nothing: she only goes where the
+	-- beam points. That alone builds as much as buying whatever she can.
+	local cleo = Runtime.AddPlayer({ Name = "Cleo", Client = true })
+	local cleoRun = firstMinute(cleo, false, true)
+	expect(built(cleo) >= 3, string.format("following only the beam she builds 3 things in a minute (%d)", built(cleo)))
+	expect(
+		#cleoRun.PadForNothing == 0 and cleoRun.BeamAtPad,
+		"the beam takes her to the pad when the cash there pays for the next machine (" .. table.concat(cleoRun.PadForNothing, "; ") .. ")"
+	)
 	noUnexpectedWarnings("first_minute")
 	report("first_minute")
 end)
@@ -1052,12 +1158,13 @@ end)
 scenario("orders", function()
 	-- Factory Orders on the server: progress from real events, claims checked,
 	-- rewards paid once, all of it saved and reported.
-	start({ FrameTime = 0.1 })
+	start({ FrameTime = 0.1, TestIds = true })
 	local game = Runtime.Game()
 	local services = game.ServerScriptService.Server.Services
 	local DataService = Runtime.Require(services.DataService)
 	local TycoonService = Runtime.Require(services.TycoonService)
 	local Orders = Runtime.Require(game.ReplicatedStorage.Shared.Orders)
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
 	local remotes = game.ReplicatedStorage.Remotes
 	local function claim(player: any, slot: any): (boolean, string)
 		return Runtime.Await(function()
@@ -1106,21 +1213,17 @@ scenario("orders", function()
 		expect(ok == false, "a claim for slot " .. tostring(bad) .. " is refused")
 	end
 	Runtime.Advance(0.4)
-	expect(alice:GetAttribute("BoostSeconds") == 0, "(no reward so far)")
+	expect(cash(alice) == 0 and alice:GetAttribute("BoostSeconds") == 0, "(no reward so far)")
 	ok, message = claim(alice, 0)
-	local boost = alice:GetAttribute("BoostSeconds")
 	expect(
-		ok == true and string.find(message, "2x cash") and boost > 25 and boost <= 30,
-		"claiming it pays its 2x boost: " .. tostring(message)
+		ok == true and message == "Order done: $10!" and cash(alice) == 10 and alice:GetAttribute("BoostSeconds") == 0,
+		"claiming it pays a little cash, and no 2x boost: " .. tostring(message)
 	)
 	ok, message = claim(alice, 0)
 	expect(ok == false and message == "Slow down!", "claims are rate limited")
 	Runtime.Advance(0.4)
 	ok = claim(alice, 0)
-	expect(
-		ok == false and alice:GetAttribute("BoostSeconds") <= boost and view(alice)[1].Key == "2",
-		"a second claim pays nothing: order 2 isn't done"
-	)
+	expect(ok == false and cash(alice) == 10 and view(alice)[1].Key == "2", "a second claim pays nothing: order 2 isn't done")
 
 	-- Order 2 counts a real collect; order 3 and 4 the machines she owns.
 	Runtime.Advance(3)
@@ -1137,7 +1240,7 @@ scenario("orders", function()
 	Runtime.Advance(0.4)
 	expect(claim(alice, 0) == true, "owning the Slime Mixer finishes order 4")
 
-	-- Order 5 pays cash: a minute of income, at least $100.
+	-- Order 5 pays cash: some seconds of income, at least $40.
 	local entry = view(alice)[1]
 	expect(entry.Key == "5" and entry.Goal == 500 and entry.Progress > 0 and entry.Progress < 500, "order 5 follows the cash earned so far")
 	onServer(alice, function(data)
@@ -1146,7 +1249,7 @@ scenario("orders", function()
 	local before = cash(alice)
 	ok, message = claim(alice, 0)
 	local paid = cash(alice) - before
-	expect(ok == true and paid >= 100 and paid <= 400, "a cash order pays into the wallet: " .. tostring(message))
+	expect(ok == true and paid >= 40 and paid <= 100, "a cash order pays into the wallet: " .. tostring(message))
 
 	-- Order 6 (a daily reward claimed) and order 10 (a free gift opened) come
 	-- from the real rewards.
@@ -1156,7 +1259,13 @@ scenario("orders", function()
 	end, 5)
 	Runtime.Advance(0.5)
 	expect(view(alice)[1].Progress == 1, "claiming the daily reward finishes it")
-	expect(claim(alice, 0) == true, "(claimed)")
+	local boost = alice:GetAttribute("BoostSeconds")
+	ok, message = claim(alice, 0)
+	local gained = alice:GetAttribute("BoostSeconds") - boost
+	expect(
+		ok == true and message == "Order done: 30 sec of 2x cash!" and gained > 25 and gained <= 30,
+		"a milestone order pays a short 2x boost, named as the strip names it: " .. tostring(message)
+	)
 	onServer(alice, function(data)
 		data.Orders.Index = 10
 	end)
@@ -1190,9 +1299,27 @@ scenario("orders", function()
 	Runtime.Advance(0.4)
 	ok = claim(alice, 4)
 	expect(ok == false, "nor the bonus")
+	-- Cash that isn't the factory's income (a reward, a cash pack, offline
+	-- earnings) moves none of them: "Earn" counts what is made while playing.
+	onServer(alice, function(data)
+		Logic.AddCash(data, 1e7)
+	end)
+	local still = true
+	for slot = 1, 3 do
+		local e = view(alice)[slot + 1]
+		still = still and e.Progress < 0.05 * e.Goal
+	end
+	expect(still, "cash from rewards doesn't finish a daily order: " .. tostring(alice:GetAttribute("Orders")))
+	local dailyBoost = 0
+	local hasEarn = false
+	for slot = 1, 3 do
+		local def = Orders.Daily[view(alice)[slot + 1].Key]
+		dailyBoost += def.Reward.BoostSeconds or 0
+		hasEarn = hasEarn or def.Id == "Earn"
+	end
 	-- Finish all three (as if she had played the day): each pays once, then the bonus.
 	onServer(alice, function(data)
-		data.TotalEarned += 1e7
+		data.Orders.Income += 1e7
 		data.Stats.ItemsBought += 20
 		data.Stats.PlayTime += 3600
 		data.Orders.Gifts += 5
@@ -1209,12 +1336,21 @@ scenario("orders", function()
 		local again = claim(alice, slot)
 		expect(again == false, "and not twice")
 	end
-	expect(alice:GetAttribute("BoostSeconds") > boost + 300, "(their boosts were added once each)")
+	gained = alice:GetAttribute("BoostSeconds") - boost
+	expect(
+		gained > dailyBoost - 5 and gained <= dailyBoost and dailyBoost <= 120,
+		string.format("(their boosts were added once each: %.0f s of %d)", gained, dailyBoost)
+	)
 	before = cash(alice)
+	boost = alice:GetAttribute("BoostSeconds")
 	Runtime.Advance(0.4)
 	ok = claim(alice, 4)
 	local bonus = cash(alice) - before
-	expect(ok == true and bonus >= 5_000, "the bonus for all three pays cash: " .. tostring(bonus))
+	gained = alice:GetAttribute("BoostSeconds") - boost
+	expect(
+		ok == true and bonus >= 5_000 and gained > 40 and gained <= 45,
+		string.format("the bonus for all three pays cash and a short boost: $%s, %.0f s", tostring(bonus), gained)
+	)
 	Runtime.Advance(0.4)
 	ok = claim(alice, 4)
 	expect(ok == false and cash(alice) - before < bonus + 100, "once")
@@ -1253,9 +1389,26 @@ scenario("orders", function()
 		window.Visible and window:FindFirstChild("Daily3", true).Visible and window:FindFirstChild("Bonus", true).Visible and string.find(header.Text, "New ones in %d+h %d+m"),
 		"the window lists today's orders and when new ones come: " .. header.Text
 	)
+	-- The strip keeps the counter apart from the words: the counter isn't
+	-- translated (every value would be a new string), the reward beside it is.
+	local count, stripReward = strip.Bar:FindFirstChild("Count"), strip.Bar:FindFirstChild("Reward")
+	expect(
+		count and count.Visible and count.AutoLocalize == false and string.find(count.Text, "/", 1, true),
+		"the strip's counter is a label of its own that isn't translated: " .. tostring(count and count.Text)
+	)
+	expect(
+		stripReward and stripReward.Visible and stripReward.AutoLocalize ~= false and not string.find(stripReward.Text, "/", 1, true),
+		"the reward beside it is: " .. tostring(stripReward and stripReward.Text)
+	)
+	local counters = true
+	for _, name in { "Chain", "Daily1", "Daily2", "Daily3", "Bonus" } do
+		local progress = window:FindFirstChild(name, true).Bar.Progress
+		counters = counters and progress.AutoLocalize == false and string.find(progress.Text, "/", 1, true) ~= nil
+	end
+	expect(counters, "and so are the window's counters")
 	-- A claim from the window's own button.
 	onServer(alice, function(data)
-		data.TotalEarned += 1e9
+		data.Orders.Income += 1e9
 		data.Stats.ItemsBought += 20
 		data.Stats.PlayTime += 3600
 		data.Orders.Gifts += 5
@@ -1263,12 +1416,33 @@ scenario("orders", function()
 	end)
 	local row = window:FindFirstChild("Daily1", true)
 	boost = alice:GetAttribute("BoostSeconds")
+	before = cash(alice)
+	local promised = string.gsub(row.Reward.Text, "^🎁 ", "")
 	expect(row.Claim.Visible and row.Claim.Text == "CLAIM!", "a finished order gets a CLAIM! button in the window")
+	-- The strip offers the same claim, in words that fit a mouse and a finger.
+	_, showing, text = goalsStrip(alice)
+	expect(
+		showing == "Claim" and string.find(text, "Claim: ", 1, true) and not string.find(string.lower(text), "tap") and not string.find(string.lower(text), "click"),
+		"the strip says \"Claim\", not \"tap\" or \"click\": " .. text
+	)
 	Runtime.Click(row.Claim)
 	Runtime.Advance(1)
-	expect(alice:GetAttribute("BoostSeconds") > boost + 100 and row.Claim.Text == "✓", "which pays it")
+	expect(
+		(alice:GetAttribute("BoostSeconds") > boost + 20 or cash(alice) >= before + 2000) and row.Claim.Text == "✓",
+		"which pays it"
+	)
 	expect(toastShown(alice, "Order done:"), "and a toast says what it paid")
+	-- The same reward is written the same way before and after.
+	expect(
+		if string.find(promised, "2x cash", 1, true) then toastShown(alice, "Order done: " .. promised .. "!") else toastShown(alice, "Order done: %$"),
+		"in the words the order promised: " .. promised
+	)
 	Runtime.Click(window:FindFirstChild("Close", true))
+	-- The bonus too: it must stay claimed when she comes back.
+	Runtime.Advance(0.4)
+	local bonusBefore = cash(alice)
+	expect(claim(alice, 4) == true, "(today's bonus claimed)")
+	local bonus2 = cash(alice) - bonusBefore
 
 	-- It is all saved, and reported.
 	local wallet = cash(alice)
@@ -1278,7 +1452,7 @@ scenario("orders", function()
 	local saved = savedData(alice.UserId)
 	local o = saved and saved.Data.Orders
 	expect(
-		o and tostring(o.Index) == index and o.Collects >= 1 and o.Gifts >= 1 and #o.Picks == 3 and o.Claimed[1] == true and o.Claimed[2] == false,
+		o and tostring(o.Index) == index and o.Collects >= 1 and o.Gifts >= 1 and #o.Picks == 3 and o.Claimed[1] == true and o.Claimed[2] == false and o.Bonus == true and o.Income > 1e9,
 		"the orders are in the save"
 	)
 	local events = customEventsOf(alice, "OrderClaimed")
@@ -1295,12 +1469,12 @@ scenario("orders", function()
 	)
 	local flows, earned, spent = cashFlowsOf(alice)
 	expect(
-		(flows["+Gameplay/Order"] or 0) >= paid and flows["+Gameplay/DailyOrder"] == bonus,
+		(flows["+Gameplay/Order"] or 0) >= paid and (flows["+Gameplay/DailyOrder"] or 0) >= bonus + bonus2,
 		string.format("cash rewards are reported as cash in (%s, %s)", tostring(flows["+Gameplay/Order"]), tostring(flows["+Gameplay/DailyOrder"]))
 	)
 	expect(
-		math.abs(earned - spent - (wallet - 200)) < 1,
-		string.format("every dollar in and out is reported: %d in - %d out = %d (wallet %d, of which 200 from the test)", earned, spent, earned - spent, wallet)
+		math.abs(earned - spent - (wallet - 200 - 1e7)) < 1,
+		string.format("every dollar in and out is reported: %d in - %d out = %d (wallet %d, of which 200 and 10M from the test)", earned, spent, earned - spent, wallet)
 	)
 
 	-- She comes back with a slow save (longer than the old 6 s timer): the
@@ -1314,6 +1488,63 @@ scenario("orders", function()
 	Runtime.Advance(3)
 	expect(view(back)[1].Key == index and #view(back) == 5, "the orders are back after rejoining")
 	expect(not panel(back, "Daily").Visible, "the daily window stays closed when no reward is ready")
+	-- What she claimed stays claimed: the bonus can't be had twice by rejoining.
+	entries = view(back)
+	expect(
+		entries[2].Claimed and not entries[3].Claimed and Orders.IsDone(entries[3]) and entries[5].Claimed,
+		"the claimed order and the claimed bonus are still claimed: " .. tostring(back:GetAttribute("Orders"))
+	)
+	before = cash(back)
+	ok, message = claim(back, 4)
+	expect(ok == false and string.find(message, "already") and cash(back) == before, "a second claim of the bonus is refused after a rejoin: " .. tostring(message))
+	Runtime.Advance(0.4)
+	ok, message = claim(back, 1)
+	expect(ok == false and string.find(message, "already") and cash(back) == before, "and of the order: " .. tostring(message))
+
+	-- Midnight (UTC) comes with two orders finished and not claimed: they
+	-- are paid, not lost, and she is told.
+	local lateBoost = 0
+	local lateCash = false
+	for slot = 2, 3 do
+		local reward = Orders.Daily[entries[slot + 1].Key].Reward
+		lateBoost += reward.BoostSeconds or 0
+		lateCash = lateCash or reward.IncomeMinutes ~= nil
+	end
+	local claimsBefore = #customEventsOf(back, "OrderClaimed")
+	boost = back:GetAttribute("BoostSeconds")
+	before = cash(back)
+	onServer(back, function(data)
+		data.Orders.Day -= 1
+	end)
+	Runtime.Advance(1)
+	gained = back:GetAttribute("BoostSeconds") - boost
+	expect(
+		gained > lateBoost - 5 and gained <= lateBoost and (cash(back) > before) == lateCash,
+		string.format("yesterday's finished orders are paid when the new ones come (%.0f s of %d, $%d)", gained, lateBoost, cash(back) - before)
+	)
+	expect(
+		notified(back, "Yesterday's finished orders paid") == 1 and toastShown(back, "New daily orders are here!"),
+		"and a notice says so, once"
+	)
+	entries = view(back)
+	fresh = #entries == 5 and not entries[5].Claimed
+	for slot = 1, 3 do
+		fresh = fresh and not entries[slot + 1].Claimed and entries[slot + 1].Progress < 0.05 * entries[slot + 1].Goal
+	end
+	expect(fresh, "the new orders start unclaimed, from zero: " .. tostring(back:GetAttribute("Orders")))
+	before = cash(back)
+	boost = back:GetAttribute("BoostSeconds")
+	onServer(back, function(_data) end)
+	Runtime.Advance(2)
+	expect(
+		cash(back) == before and back:GetAttribute("BoostSeconds") <= boost and notified(back, "Yesterday's finished orders paid") == 1,
+		"they are paid once"
+	)
+	local lateEvents = table.concat(customEventsOf(back, "OrderClaimed"), ", ")
+	expect(
+		#customEventsOf(back, "OrderClaimed") == claimsBefore + 2 and string.find(lateEvents, "Daily %a+ = 1, Daily %a+ = 1$"),
+		"and reported to analytics like any claim: " .. lateEvents
+	)
 	Runtime.RemovePlayer(back)
 	Runtime.Advance(3)
 
@@ -1348,6 +1579,48 @@ scenario("orders", function()
 	expect(
 		loadedAt and openedAt and loadedAt > 6 and openedAt - loadedAt <= 1,
 		string.format("a returning player's daily window opens when the save has loaded, even after 6 s (loaded %.1fs, opened %.1fs)", loadedAt or -1, openedAt or -1)
+	)
+	Runtime.RemovePlayer(bobBack)
+	Runtime.Advance(3)
+
+	-- Dana claims a cash order while Roblox can't say that she owns 2x Cash:
+	-- the reward is topped up once it can, announced and reported.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2101] = { [TEST_IDS.DoubleCash] = true }
+	local owned = {}
+	for _, item in Runtime.Require(game.ReplicatedStorage.Shared.Catalog).Items do
+		if item.MinRebirth == 0 then
+			owned[item.Id] = true
+		end
+	end
+	local order5 = Orders.Chain[5].Reward
+	Runtime.DataStores.Stores[SAVE_STORE]["Player_2101"] =
+		{ Data = { Cash = 0, TotalEarned = 600, Owned = owned, Orders = { Index = 5 } } }
+	local dana = Runtime.AddPlayer({ Name = "Dana", UserId = 2101 })
+	Runtime.Advance(3)
+	local danaOk, danaMessage = claim(dana, 0)
+	local danaPaid = cash(dana)
+	expect(
+		danaOk == true and danaPaid > (order5.Minimum or 0) and dana:GetAttribute("Pass_DoubleCash") ~= true,
+		string.format("(Dana's cash order paid at the income Roblox has confirmed: %s, $%d)", tostring(danaMessage), danaPaid)
+	)
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return dana:GetAttribute("Pass_DoubleCash") == true
+	end, 120)
+	Runtime.Advance(1)
+	local danaFull = Logic.IncomeReward(dana:GetAttribute("Income") or 0, order5.IncomeMinutes, order5.Minimum)
+	expect(
+		danaFull > danaPaid and cash(dana) == danaFull,
+		string.format("an order's cash is topped up for a pass Roblox confirms later (%d, then %d, expected %d)", danaPaid, cash(dana), danaFull)
+	)
+	expect(notified(dana, "for your order reward") == 1, "the top-up is announced once")
+	Runtime.RemovePlayer(dana)
+	Runtime.Advance(0.5)
+	local danaFlows = cashFlowsOf(dana)
+	expect(
+		danaFlows["+Gameplay/Order"] == danaFull and table.concat(customEventsOf(dana, "OrderClaimed"), ", ") == "Order 5 = 1",
+		string.format("analytics: the order and its top-up are reported, the claim once (%s)", tostring(danaFlows["+Gameplay/Order"]))
 	)
 	noUnexpectedWarnings("orders")
 	report("orders")

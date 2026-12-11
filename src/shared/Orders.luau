@@ -30,13 +30,15 @@ export type Reward = {
 --   Own       the player owns Item (1 when owned)
 --   Droppers  droppers owned right now
 --   Earned    cash earned in total
+--   Income    cash the factory made while the player was playing (not
+--             offline earnings or rewards)
 --   Built     items bought in total
 --   Collects  times cash was collected
 --   Gifts     free gifts opened
 --   Rebirths  rebirths
 --   Daily     daily rewards claimed (1 once any was)
 --   PlayTime  seconds played
-export type Kind = "Own" | "Droppers" | "Earned" | "Built" | "Collects" | "Gifts" | "Rebirths" | "Daily" | "PlayTime"
+export type Kind = "Own" | "Droppers" | "Earned" | "Income" | "Built" | "Collects" | "Gifts" | "Rebirths" | "Daily" | "PlayTime"
 
 export type ChainDef = {
 	Title: string,
@@ -57,6 +59,7 @@ export type State = {
 	Index: number, -- the chain order being worked on (#Chain + 1 once all are done)
 	Collects: number,
 	Gifts: number,
+	Income: number, -- cash the factory made while the player was playing
 	-- Today's daily orders. Day is the UTC day they were picked on (0: none
 	-- yet); Base is what each one's counter was then, Goal how far it must go.
 	Day: number,
@@ -96,43 +99,52 @@ local function cash(minutes: number, minimum: number): Reward
 	return { IncomeMinutes = minutes, Minimum = minimum }
 end
 
--- The chain, in order. Rewards are mostly 2x cash time (worth the same to
--- everyone); a few pay cash worth some minutes of income.
+-- The chain, in order. It runs from the first dropper to about two hours of
+-- play.
+--
+-- Rewards are kept small on purpose: an order is a goal with a thank-you,
+-- not a second income. Most pay a little cash (worth some seconds of income,
+-- with a minimum that matters to a brand-new player); a few milestones pay
+-- a short 2x boost. All of the chain's boosts together come to 8.75 minutes,
+-- and to 1.5 minutes before the first rebirth, so the 2x boost stays
+-- something worth buying. (tests/run.luau checks that claiming every order
+-- shortens the first rebirth only a little.)
 Orders.Chain = {
-	{ Title = "Build the Slime Dropper", Kind = "Own", Item = "A_Dropper1", Goal = 1, Reward = boost(30) },
-	{ Title = "Collect your cash", Kind = "Collects", Goal = 1, Reward = boost(30) },
-	{ Title = "Build Slime Dropper II", Kind = "Own", Item = "A_Dropper2", Goal = 1, Reward = boost(30) },
-	{ Title = "Build the Slime Mixer", Kind = "Own", Item = "A_Upgrader1", Goal = 1, Reward = boost(45) },
-	{ Title = "Earn $500 in total", Kind = "Earned", Goal = 500, Reward = cash(1, 100) },
-	{ Title = "Claim a daily reward", Kind = "Daily", Goal = 1, Reward = boost(60) },
-	{ Title = "Own 4 droppers", Kind = "Droppers", Goal = 4, Reward = boost(60) },
-	{ Title = "Build the Glitter Infuser", Kind = "Own", Item = "A_Upgrader2", Goal = 1, Reward = boost(60) },
-	{ Title = "Open the Second Conveyor", Kind = "Own", Item = "B_Line", Goal = 1, Reward = boost(90) },
-	{ Title = "Open a free gift", Kind = "Gifts", Goal = 1, Reward = boost(60) },
-	{ Title = "Earn $25K in total", Kind = "Earned", Goal = 25_000, Reward = cash(1, 1_000) },
-	{ Title = "Build the Color Blender", Kind = "Own", Item = "B_Upgrader1", Goal = 1, Reward = boost(90) },
-	{ Title = "Own 8 droppers", Kind = "Droppers", Goal = 8, Reward = boost(90) },
-	{ Title = "Build the Star Charger", Kind = "Own", Item = "B_Upgrader2", Goal = 1, Reward = boost(120) },
-	{ Title = "Build the Slime Pump", Kind = "Own", Item = "SlimePump", Goal = 1, Reward = boost(120) },
-	{ Title = "Earn $250K in total", Kind = "Earned", Goal = 250_000, Reward = cash(2, 10_000) },
-	{ Title = "Rebirth for the first time", Kind = "Rebirths", Goal = 1, Reward = boost(180) },
-	{ Title = "Play for 30 minutes", Kind = "PlayTime", Goal = 30 * 60, Reward = boost(60) },
-	{ Title = "Open the Third Conveyor", Kind = "Own", Item = "C_Line", Goal = 1, Reward = boost(120) },
-	{ Title = "Build the Mega Slime Vat", Kind = "Own", Item = "MegaVat", Goal = 1, Reward = boost(120) },
-	{ Title = "Open 5 free gifts", Kind = "Gifts", Goal = 5, Reward = boost(120) },
-	{ Title = "Build the Heat Ray", Kind = "Own", Item = "C_Upgrader1", Goal = 1, Reward = boost(180) },
-	{ Title = "Earn $10M in total", Kind = "Earned", Goal = 10_000_000, Reward = cash(3, 100_000) },
-	{ Title = "Reach Rebirth 2", Kind = "Rebirths", Goal = 2, Reward = boost(300) },
-	{ Title = "Build the Golden Slime Statue", Kind = "Own", Item = "GoldStatue", Goal = 1, Reward = boost(300) },
+	{ Title = "Build the Slime Dropper", Kind = "Own", Item = "A_Dropper1", Goal = 1, Reward = cash(0.1, 10) },
+	{ Title = "Collect your cash", Kind = "Collects", Goal = 1, Reward = cash(0.1, 10) },
+	{ Title = "Build Slime Dropper II", Kind = "Own", Item = "A_Dropper2", Goal = 1, Reward = cash(0.1, 15) },
+	{ Title = "Build the Slime Mixer", Kind = "Own", Item = "A_Upgrader1", Goal = 1, Reward = cash(0.1, 25) },
+	{ Title = "Earn $500 in total", Kind = "Earned", Goal = 500, Reward = cash(0.1, 40) },
+	{ Title = "Claim a daily reward", Kind = "Daily", Goal = 1, Reward = boost(30) },
+	{ Title = "Own 4 droppers", Kind = "Droppers", Goal = 4, Reward = cash(0.1, 60) },
+	{ Title = "Build the Glitter Infuser", Kind = "Own", Item = "A_Upgrader2", Goal = 1, Reward = cash(0.1, 100) },
+	{ Title = "Open the Second Conveyor", Kind = "Own", Item = "B_Line", Goal = 1, Reward = boost(30) },
+	{ Title = "Open a free gift", Kind = "Gifts", Goal = 1, Reward = cash(0.1, 100) },
+	{ Title = "Earn $25K in total", Kind = "Earned", Goal = 25_000, Reward = cash(0.1, 500) },
+	{ Title = "Build the Color Blender", Kind = "Own", Item = "B_Upgrader1", Goal = 1, Reward = cash(0.1, 500) },
+	{ Title = "Build the Star Charger", Kind = "Own", Item = "B_Upgrader2", Goal = 1, Reward = cash(0.1, 1_000) },
+	{ Title = "Build the Slime Pump", Kind = "Own", Item = "SlimePump", Goal = 1, Reward = boost(30) },
+	{ Title = "Earn $250K in total", Kind = "Earned", Goal = 250_000, Reward = cash(0.15, 5_000) },
+	{ Title = "Rebirth for the first time", Kind = "Rebirths", Goal = 1, Reward = boost(60) },
+	{ Title = "Open the Third Conveyor", Kind = "Own", Item = "C_Line", Goal = 1, Reward = cash(0.15, 2_000) },
+	{ Title = "Build the Mega Slime Vat", Kind = "Own", Item = "MegaVat", Goal = 1, Reward = cash(0.15, 5_000) },
+	{ Title = "Open 5 free gifts", Kind = "Gifts", Goal = 5, Reward = boost(45) },
+	{ Title = "Build the Heat Ray", Kind = "Own", Item = "C_Upgrader1", Goal = 1, Reward = cash(0.15, 5_000) },
+	{ Title = "Reach Rebirth 2", Kind = "Rebirths", Goal = 2, Reward = boost(60) },
+	{ Title = "Build the Golden Slime Statue", Kind = "Own", Item = "GoldStatue", Goal = 1, Reward = cash(0.25, 20_000) },
+	{ Title = "Reach Rebirth 3", Kind = "Rebirths", Goal = 3, Reward = boost(90) },
+	{ Title = "Build the Slime Rocket", Kind = "Own", Item = "SlimeRocket", Goal = 1, Reward = cash(0.25, 50_000) },
+	{ Title = "Play for 2 hours", Kind = "PlayTime", Goal = 2 * 3600, Reward = boost(180) },
 } :: { ChainDef }
 
--- The daily orders there are to pick from.
+-- The daily orders there are to pick from. A whole day of them, bonus
+-- included, gives at most 2.5 minutes of 2x (the shop's boost is 30).
 Orders.Daily = {
-	Earn = { Id = "Earn", Kind = "Earned", Reward = boost(180) },
-	Build = { Id = "Build", Kind = "Built", Reward = boost(120) },
-	Play = { Id = "Play", Kind = "PlayTime", Reward = boost(120) },
-	Gifts = { Id = "Gifts", Kind = "Gifts", Reward = boost(120) },
-	Rebirth = { Id = "Rebirth", Kind = "Rebirths", Reward = boost(300) },
+	Earn = { Id = "Earn", Kind = "Income", Reward = cash(0.25, 2_000) },
+	Build = { Id = "Build", Kind = "Built", Reward = boost(30) },
+	Play = { Id = "Play", Kind = "PlayTime", Reward = boost(30) },
+	Gifts = { Id = "Gifts", Kind = "Gifts", Reward = boost(30) },
+	Rebirth = { Id = "Rebirth", Kind = "Rebirths", Reward = boost(45) },
 } :: { [string]: DailyDef }
 
 -- Which three come up, by day number. (A rebirth can take a while late in
@@ -148,7 +160,7 @@ local ROTATION = {
 local SPARES = { "Play", "Gifts", "Earn", "Rebirth" }
 
 -- For finishing all three daily orders.
-Orders.BonusReward = { IncomeMinutes = 5, Minimum = 5_000, BoostSeconds = 300 } :: Reward
+Orders.BonusReward = { IncomeMinutes = 0.5, Minimum = 5_000, BoostSeconds = 45 } :: Reward
 
 local EARN_MINUTES = 10 -- "Earn" asks for this many minutes of income...
 local EARN_MINIMUM = 10_000 -- ...and at least this much
@@ -166,6 +178,7 @@ function Orders.NewState(): State
 		Index = 1,
 		Collects = 0,
 		Gifts = 0,
+		Income = 0,
 		Day = 0,
 		Picks = {},
 		Base = {},
@@ -192,6 +205,9 @@ function Orders.Reconcile(raw: any, now: number): State
 	state.Index = count("Index", 1, #Orders.Chain + 1)
 	state.Collects = count("Collects", 0, 2 ^ 52)
 	state.Gifts = count("Gifts", 0, 2 ^ 52)
+	if isFiniteNumber(raw.Income) then
+		state.Income = math.max(0, raw.Income)
+	end
 
 	local today = math.floor(math.max(0, now) / Orders.DAY_SECONDS)
 	local day = count("Day", 0, today + 1)
@@ -240,6 +256,8 @@ local function counter(data: Data, kind: Kind, itemId: string?): number
 		return n
 	elseif kind == "Earned" then
 		return data.TotalEarned
+	elseif kind == "Income" then
+		return data.Orders.Income
 	elseif kind == "Built" then
 		return data.Stats.ItemsBought
 	elseif kind == "Collects" then
@@ -298,6 +316,13 @@ function Orders.NoteGift(data: Data)
 	data.Orders.Gifts += 1
 end
 
+-- The factory made `amount` while the player was playing (Logic.Tick).
+function Orders.NoteIncome(data: Data, amount: number)
+	if isFiniteNumber(amount) and amount > 0 then
+		data.Orders.Income += amount
+	end
+end
+
 ---------------------------------------------------------------------------
 -- Daily orders
 ---------------------------------------------------------------------------
@@ -334,20 +359,47 @@ local function dailyGoal(data: Data, id: string, income: number): number?
 	return nil
 end
 
--- Picks today's daily orders if the day (UTC) has changed since the last
--- ones, for a player who has rebirthed. `income` sizes the "Earn" order.
--- Returns whether new orders were picked.
-function Orders.Roll(data: Data, now: number, income: number): boolean
+-- Whether Orders.Roll would pick new orders now.
+function Orders.NeedsRoll(data: Data, now: number): boolean
 	local state = data.Orders
 	if data.Rebirths < 1 then
 		return false
 	end
-	local today = math.floor(now / Orders.DAY_SECONDS)
 	-- (A save from a server whose clock runs ahead keeps its orders: going
 	-- back a day must not hand the same day's rewards out twice.)
-	if state.Day >= today and #state.Picks == Orders.DAILY_SLOTS then
-		return false
+	return not (state.Day >= math.floor(now / Orders.DAY_SECONDS) and #state.Picks == Orders.DAILY_SLOTS)
+end
+
+-- An order that was finished but not claimed when its day ended.
+export type Late = { Reward: Reward, Label: string }
+
+-- Picks today's daily orders if the day (UTC) has changed since the last
+-- ones, for a player who has rebirthed. `income` sizes the "Earn" order: use
+-- Logic.ReturnIncome, which is not thrown by a rebirth just before.
+-- Returns whether new orders were picked, and the old ones that were
+-- finished but never claimed (with the bonus, if all three were): they are
+-- marked claimed, and the caller pays them, so a claim that comes a moment
+-- after midnight loses nothing.
+function Orders.Roll(data: Data, now: number, income: number): (boolean, { Late })
+	local late: { Late } = {}
+	if not Orders.NeedsRoll(data, now) then
+		return false, late
 	end
+	local state = data.Orders
+	if #state.Picks == Orders.DAILY_SLOTS then
+		for slot, id in state.Picks do
+			local progress, goal = Orders.DailyProgress(data, slot)
+			if goal > 0 and progress >= goal and not state.Claimed[slot] then
+				state.Claimed[slot] = true
+				table.insert(late, { Reward = Orders.Daily[id].Reward, Label = "Daily " .. id })
+			end
+		end
+		if Orders.DailyDone(data) >= Orders.DAILY_SLOTS and not state.Bonus then
+			state.Bonus = true
+			table.insert(late, { Reward = Orders.BonusReward, Label = "Daily Bonus" })
+		end
+	end
+	local today = math.floor(now / Orders.DAY_SECONDS)
 	local picks: { string } = {}
 	local goals: { number } = {}
 	local used: { [string]: boolean } = {}
@@ -378,7 +430,7 @@ function Orders.Roll(data: Data, now: number, income: number): boolean
 		state.Claimed[slot] = false
 	end
 	state.Bonus = false
-	return true
+	return true, late
 end
 
 ---------------------------------------------------------------------------
@@ -389,7 +441,8 @@ end
 -- bonus) as claimed if it is done. `slot` comes from the client. Returns its
 -- reward and a short name for analytics ("Order 7", "Daily Earn", "Daily
 -- Bonus"), or nil and a reason the player can be shown.
-function Orders.Claim(data: Data, slot: any, now: number, income: number): (Reward?, string)
+-- Roll the daily orders first (Logic.RollOrders): a claim never does.
+function Orders.Claim(data: Data, slot: any, now: number): (Reward?, string)
 	if not isFiniteNumber(slot) or slot % 1 ~= 0 or slot < 0 or slot > Orders.BONUS_SLOT then
 		return nil, "That order doesn't exist."
 	end
@@ -406,10 +459,11 @@ function Orders.Claim(data: Data, slot: any, now: number, income: number): (Rewa
 		state.Index = index + 1
 		return def.Reward, "Order " .. tostring(index)
 	end
-	-- Yesterday's orders go when the day changes, claimed or not.
-	Orders.Roll(data, now, income)
-	if #state.Picks < Orders.DAILY_SLOTS then
+	if data.Rebirths < 1 then
 		return nil, "Daily orders start after your first rebirth."
+	end
+	if Orders.NeedsRoll(data, now) then
+		return nil, "New daily orders are here!"
 	end
 	if slot == Orders.BONUS_SLOT then
 		if state.Bonus then
@@ -561,7 +615,9 @@ function Orders.RewardOf(entry: Entry): Reward?
 	return if def then def.Reward else nil
 end
 
-local function span(seconds: number): string
+-- "45 sec", "1.5 min": how long a boost lasts, written the same way
+-- wherever a reward is named.
+function Orders.Span(seconds: number): string
 	if seconds < 60 then
 		return tostring(math.floor(seconds)) .. " sec"
 	end
@@ -569,20 +625,21 @@ local function span(seconds: number): string
 	return (if minutes % 1 == 0 then tostring(minutes) else string.format("%.1f", minutes)) .. " min"
 end
 
--- "45 sec of 2x cash", "1 min of cash + 5 min of 2x cash". (The cash is
--- named by its minutes of income, which reads the same for everyone.)
+-- "45 sec of 2x cash", "bonus cash + 1 min of 2x cash". (How much cash
+-- depends on the player's income: the claim says the amount.)
 function Orders.RewardText(reward: Reward): string
 	local parts = {}
-	if reward.IncomeMinutes then
-		table.insert(parts, span(reward.IncomeMinutes * 60) .. " of cash")
+	if reward.IncomeMinutes or reward.Minimum then
+		table.insert(parts, "bonus cash")
 	end
 	if reward.BoostSeconds then
-		table.insert(parts, span(reward.BoostSeconds) .. " of 2x cash")
+		table.insert(parts, Orders.Span(reward.BoostSeconds) .. " of 2x cash")
 	end
 	return table.concat(parts, " + ")
 end
 
--- "3/15", "$1.2K/$25K", "4/10 min".
+-- "3/15", "$1.2K/$25K", "4/10 min". A counter: show it in a label of its own
+-- that isn't translated (every value would be another string to translate).
 function Orders.ProgressText(entry: Entry): string
 	local kind: Kind? = nil
 	if entry.Slot == Orders.CHAIN_SLOT then
@@ -593,7 +650,7 @@ function Orders.ProgressText(entry: Entry): string
 		kind = if def then def.Kind else nil
 	end
 	local progress = math.min(entry.Progress, entry.Goal)
-	if kind == "Earned" then
+	if kind == "Earned" or kind == "Income" then
 		return "$" .. short(progress) .. "/$" .. short(entry.Goal)
 	elseif kind == "PlayTime" then
 		return string.format("%d/%d min", math.floor(progress / 60), math.floor(entry.Goal / 60))
