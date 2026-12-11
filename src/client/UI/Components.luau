@@ -171,6 +171,8 @@ export type LabelProps = {
 	Outline: boolean?,
 	ZIndex: number?,
 	RichText: boolean?,
+	-- Shrink the text (never grow it past TextSize) when it would not fit its box.
+	Fit: boolean?,
 }
 
 function Components.Label(props: LabelProps): TextLabel
@@ -189,6 +191,13 @@ function Components.Label(props: LabelProps): TextLabel
 	l.TextWrapped = props.Wrapped == true
 	l.RichText = props.RichText == true
 	l.ZIndex = props.ZIndex or 1
+	if props.Fit then
+		l.TextScaled = true
+		local limit = Instance.new("UITextSizeConstraint")
+		limit.MaxTextSize = l.TextSize
+		limit.MinTextSize = 8
+		limit.Parent = l
+	end
 	if props.Outline ~= false and (props.Color == nil or props.Color == Theme.Colors.Text) then
 		Components.TextStroke(l)
 	end

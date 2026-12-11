@@ -49,35 +49,38 @@ local UNLOCKS = {
 ---------------------------------------------------------------------------
 
 local function buildRebirth(screen: ScreenGui)
-	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, Vector2.new(660, 500))
+	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, Vector2.new(620, 440))
 	local c = panel.Content
 
 	local title = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 50),
-		TextSize = 40,
+		Size = UDim2.new(1, 0, 0, 44),
+		TextSize = 36,
 		Color = Theme.Colors.PurpleDark,
+		Fit = true,
 	})
 	local mult = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 44),
-		Position = UDim2.fromOffset(0, 54),
-		TextSize = 32,
+		Size = UDim2.new(1, 0, 0, 36),
+		Position = UDim2.fromOffset(0, 44),
+		TextSize = 28,
 		Color = Theme.Colors.GreenDark,
+		Fit = true,
 	})
 	local unlock = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 34),
-		Position = UDim2.fromOffset(0, 100),
-		TextSize = 24,
+		Size = UDim2.new(1, -20, 0, 54),
+		Position = UDim2.fromOffset(10, 82),
+		TextSize = 23,
 		Color = Theme.Colors.PinkDark,
 		Wrapped = true,
+		Fit = true,
 	})
 	local barBack = Instance.new("Frame")
-	barBack.Position = UDim2.fromOffset(20, 150)
+	barBack.Position = UDim2.fromOffset(20, 142)
 	barBack.Size = UDim2.new(1, -40, 0, 40)
 	barBack.BackgroundColor3 = Color3.fromRGB(210, 204, 240)
 	Components.Corner(barBack, 20)
@@ -92,22 +95,23 @@ local function buildRebirth(screen: ScreenGui)
 	Components.Label({
 		Parent = c,
 		Text = "Rebirthing resets your cash and machines.\nYou keep your rebirths, game passes, codes and daily streak.",
-		Size = UDim2.new(1, -20, 0, 70),
-		Position = UDim2.fromOffset(10, 200),
-		TextSize = 20,
+		Size = UDim2.new(1, -20, 0, 64),
+		Position = UDim2.fromOffset(10, 190),
+		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
 		Wrapped = true,
+		Fit = true,
 	})
 	local busy = false
 	local button: TextButton
 	button = Components.Button({
 		Parent = c,
 		Text = "REBIRTH!",
-		Size = UDim2.fromOffset(320, 76),
+		Size = UDim2.fromOffset(300, 70),
 		Position = UDim2.new(0.5, 0, 1, -6),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Green,
-		TextSize = 40,
+		TextSize = 36,
 		OnClick = function()
 			if busy then
 				return
@@ -173,15 +177,15 @@ end
 
 local function describeDaily(index: number): string
 	local def = Config.Daily.Rewards[index]
-	local text = tostring(def.IncomeMinutes) .. " min of cash"
+	local text = tostring(def.IncomeMinutes) .. " min\nof cash"
 	if def.BoostSeconds then
-		text ..= "\n+ 2x boost"
+		text ..= "\n+2x boost"
 	end
 	return text
 end
 
 local function buildDaily(screen: ScreenGui)
-	local panel = Components.Panel(screen, "🎁 Daily Reward", Theme.Colors.Green, Vector2.new(820, 440))
+	local panel = Components.Panel(screen, "🎁 Daily Reward", Theme.Colors.Green, Vector2.new(820, 400))
 	local c = panel.Content
 
 	local row = Instance.new("Frame")
@@ -191,7 +195,7 @@ local function buildDaily(screen: ScreenGui)
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.Padding = UDim.new(0, 10)
+	layout.Padding = UDim.new(0, 8)
 	layout.Parent = row
 
 	local tiles: { Frame } = {}
@@ -199,7 +203,7 @@ local function buildDaily(screen: ScreenGui)
 		local tile = Instance.new("Frame")
 		tile.Name = "Day" .. tostring(day)
 		tile.LayoutOrder = day
-		tile.Size = UDim2.fromOffset(100, 160)
+		tile.Size = UDim2.fromOffset(104, 160)
 		tile.BackgroundColor3 = Theme.Colors.PanelAlt
 		Components.Corner(tile, 14)
 		Components.Stroke(tile, 3)
@@ -222,11 +226,12 @@ local function buildDaily(screen: ScreenGui)
 		Components.Label({
 			Parent = tile,
 			Text = describeDaily(day),
-			Size = UDim2.new(1, -8, 0, 60),
-			Position = UDim2.fromOffset(4, 92),
-			TextSize = 18,
+			Size = UDim2.new(1, -6, 0, 68),
+			Position = UDim2.fromOffset(3, 88),
+			TextSize = 20,
 			Color = Theme.Colors.GrayDark,
 			Wrapped = true,
+			Fit = true,
 		})
 		tiles[day] = tile
 	end
@@ -234,17 +239,18 @@ local function buildDaily(screen: ScreenGui)
 	local status = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 40),
-		Position = UDim2.fromOffset(0, 180),
+		Size = UDim2.new(1, 0, 0, 36),
+		Position = UDim2.fromOffset(0, 176),
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
+		Fit = true,
 	})
 	local busy = false
 	local claim: TextButton
 	claim = Components.Button({
 		Parent = c,
 		Text = "CLAIM!",
-		Size = UDim2.fromOffset(300, 72),
+		Size = UDim2.fromOffset(300, 64),
 		Position = UDim2.new(0.5, 0, 1, -6),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Green,
@@ -365,11 +371,13 @@ local function buildCodes(screen: ScreenGui)
 	})
 	Components.Label({
 		Parent = c,
-		Text = "New codes are posted on our group page. Try SLIME!",
+		Text = "New codes come with every update. Try SLIME!",
 		Size = UDim2.new(1, 0, 0, 30),
 		Position = UDim2.new(0, 0, 1, -30),
 		TextSize = 20,
 		Color = Theme.Colors.GrayDark,
+		Wrapped = true,
+		Fit = true,
 	})
 	Hud.AddMenuButton("Codes", "🎟️", "Codes", Theme.Colors.Blue, 4, function()
 		Components.Toggle(panel)

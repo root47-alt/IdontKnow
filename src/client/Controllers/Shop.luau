@@ -119,42 +119,45 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 	Components.Stroke(frame, 3)
 	frame.Parent = parent
 
-	Components.Label({ Parent = frame, Text = info.Icon, Size = UDim2.new(1, 0, 0, 64), Position = UDim2.fromOffset(0, 8), TextSize = 52 })
+	Components.Label({ Parent = frame, Text = info.Icon, Size = UDim2.new(1, 0, 0, 56), Position = UDim2.fromOffset(0, 6), TextSize = 46 })
 	Components.Label({
 		Parent = frame,
 		Text = info.Name,
-		Size = UDim2.new(1, -16, 0, 32),
-		Position = UDim2.fromOffset(8, 72),
+		Size = UDim2.new(1, -16, 0, 30),
+		Position = UDim2.fromOffset(8, 62),
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
+		Fit = true,
 	})
 	Components.Label({
 		Parent = frame,
 		Text = info.Description,
-		Size = UDim2.new(1, -20, 0, 70),
-		Position = UDim2.fromOffset(10, 104),
+		Size = UDim2.new(1, -20, 0, 68),
+		Position = UDim2.fromOffset(10, 94),
 		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
 		Wrapped = true,
 		YAlign = Enum.TextYAlignment.Top,
+		Fit = true,
 	})
 	local rewardLabel: TextLabel? = nil
 	if not isPass then
 		rewardLabel = Components.Label({
 			Parent = frame,
 			Text = "",
-			Size = UDim2.new(1, -16, 0, 26),
-			Position = UDim2.new(0, 8, 1, -88),
+			Size = UDim2.new(1, -16, 0, 24),
+			Position = UDim2.new(0, 8, 1, -82),
 			TextSize = 20,
 			Color = Theme.Colors.GreenDark,
+			Fit = true,
 		})
 	end
 	local card: Card
 	local button = Components.Button({
 		Parent = frame,
 		Text = "R$",
-		Size = UDim2.new(1, -24, 0, 50),
-		Position = UDim2.new(0.5, 0, 1, -12),
+		Size = UDim2.new(1, -24, 0, 48),
+		Position = UDim2.new(0.5, 0, 1, -10),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Green,
 		TextSize = 26,
@@ -186,7 +189,7 @@ end
 
 function Shop.Start()
 	local screen = Hud.Screen :: ScreenGui
-	local panel = Components.Panel(screen, "🛒 Shop", Theme.Colors.Gold, Vector2.new(900, 580))
+	local panel = Components.Panel(screen, "🛒 Shop", Theme.Colors.Gold, Vector2.new(900, 480))
 	Shop.Panel = panel
 
 	local tabs = Instance.new("Frame")
@@ -201,13 +204,15 @@ function Shop.Start()
 		s.BackgroundTransparency = 1
 		s.Position = UDim2.fromOffset(0, 64)
 		s.Size = UDim2.new(1, 0, 1, -64)
-		s.ScrollBarThickness = 8
+		s.ScrollBarThickness = 10
+		s.ScrollBarImageColor3 = Theme.Colors.GrayDark
+		s.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
 		s.AutomaticCanvasSize = Enum.AutomaticSize.Y
 		s.CanvasSize = UDim2.new()
 		s.BorderSizePixel = 0
 		s.Parent = panel.Content
 		local grid = Instance.new("UIGridLayout")
-		grid.CellSize = UDim2.fromOffset(255, 300)
+		grid.CellSize = UDim2.fromOffset(255, 270)
 		grid.CellPadding = UDim2.fromOffset(16, 16)
 		grid.SortOrder = Enum.SortOrder.LayoutOrder
 		grid.HorizontalAlignment = Enum.HorizontalAlignment.Center

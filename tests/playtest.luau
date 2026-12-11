@@ -5,12 +5,16 @@
 	    lune run tests/playtest.luau            -- every scenario
 	    lune run tests/playtest.luau basic      -- one scenario
 	    lune run tests/playtest.luau basic -v   -- with script output
+	    lune run tests/playtest.luau screens_pc -- dump the UI for tools/render/gui_preview.py
+
 
 	Build the place first (tools/build.sh does both).
 ]]
 
+local fs = require("@lune/fs")
 local process = require("@lune/process")
 local roblox = require("@lune/roblox")
+local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 
 local Runtime = require("./runtime/Runtime")
@@ -29,6 +33,9 @@ local function scenario(name: string, fn: () -> ())
 	scenarios[name] = fn
 	table.insert(order, name)
 end
+
+-- Scenarios that only produce files (not part of the normal run).
+local EXTRA = { screens_pc = true, screens_phone = true }
 
 local function expect(condition: any, message: string)
 	checks += 1
@@ -709,6 +716,156 @@ scenario("phone", function()
 end)
 
 ---------------------------------------------------------------------------
+-- UI snapshots: the player's whole interface as JSON, drawn into a picture by
+-- tools/render/gui_preview.py (layout check without Roblox Studio).
+---------------------------------------------------------------------------
+
+local function dumpGui(player: any, name: string)
+	local function get(inst: any, prop: string): any
+		local ok, value = pcall(function()
+			return inst[prop]
+		end)
+		return if ok then value else nil
+	end
+	local function udim2(v: any): { number }
+		return { v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset }
+	end
+	local function color(c: any): { number }
+		return { c.R, c.G, c.B }
+	end
+	local function node(inst: any): any
+		local n: any = { class = inst.ClassName, name = inst.Name, children = {} }
+		if inst:IsA("GuiObject") then
+			n.visible = inst.Visible
+			n.position = udim2(inst.Position)
+			n.size = udim2(inst.Size)
+			n.anchor = { inst.AnchorPoint.X, inst.AnchorPoint.Y }
+			n.bg = color(inst.BackgroundColor3)
+			n.bgt = inst.BackgroundTransparency
+			n.z = inst.ZIndex
+			n.order = inst.LayoutOrder
+			if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+				n.text = inst.Text
+				n.textSize = inst.TextSize
+				n.textColor = color(inst.TextColor3)
+				n.textScaled = get(inst, "TextScaled") == true
+				n.wrapped = get(inst, "TextWrapped") == true
+				n.xalign = inst.TextXAlignment.Name
+				n.yalign = inst.TextYAlignment.Name
+				n.textTransparency = get(inst, "TextTransparency") or 0
+				if inst:IsA("TextBox") and inst.Text == "" then
+					n.text = inst.PlaceholderText
+				end
+			end
+			n.clips = get(inst, "ClipsDescendants") == true or inst:IsA("ScrollingFrame")
+		elseif inst:IsA("UIScale") then
+			n.scale = inst.Scale
+		elseif inst:IsA("UIListLayout") then
+			n.fill = inst.FillDirection.Name
+			n.padding = { inst.Padding.Scale, inst.Padding.Offset }
+			n.halign = inst.HorizontalAlignment.Name
+			n.valign = inst.VerticalAlignment.Name
+		elseif inst:IsA("UIGridLayout") then
+			n.cell = udim2(inst.CellSize)
+			n.cellPadding = udim2(inst.CellPadding)
+			n.maxCells = inst.FillDirectionMaxCells
+			n.halign = inst.HorizontalAlignment.Name
+		elseif inst:IsA("UIPadding") then
+			n.pad = {
+				inst.PaddingLeft.Offset,
+				inst.PaddingRight.Offset,
+				inst.PaddingTop.Offset,
+				inst.PaddingBottom.Offset,
+			}
+		elseif inst:IsA("UICorner") then
+			n.radius = { inst.CornerRadius.Scale, inst.CornerRadius.Offset }
+		elseif inst:IsA("UITextSizeConstraint") then
+			n.maxText = inst.MaxTextSize
+			n.minText = inst.MinTextSize
+		elseif inst:IsA("UIStroke") then
+			n.thickness = inst.Thickness
+			n.color = color(inst.Color)
+			n.mode = inst.ApplyStrokeMode.Name
+			n.transparency = inst.Transparency
+		elseif inst:IsA("UIGradient") then
+			n.keys = {}
+			for _, k in inst.Color.Keypoints do
+				table.insert(n.keys, color(k.Value))
+			end
+		elseif inst:IsA("ScreenGui") then
+			n.displayOrder = inst.DisplayOrder
+			n.ignoreInset = inst.IgnoreGuiInset
+			n.enabled = inst.Enabled
+		end
+		for _, child in inst:GetChildren() do
+			if child:IsA("GuiBase") or child:IsA("UIBase") then
+				table.insert(n.children, node(child))
+			end
+		end
+		return n
+	end
+	local roots = {}
+	for _, screen in gui(player):GetChildren() do
+		if screen:IsA("ScreenGui") then
+			table.insert(roots, node(screen))
+		end
+	end
+	local viewport = Runtime.ViewportSize
+	if not fs.isDir("build/screens") then
+		fs.writeDir("build/screens")
+	end
+	fs.writeFile(
+		"build/screens/" .. name .. ".json",
+		serde.encode("json", { viewport = { viewport.X, viewport.Y }, inset = 58, roots = roots })
+	)
+end
+
+local function snapshotTour(prefix: string)
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(6.5) -- the daily window pops up on join
+	dumpGui(alice, prefix .. "_daily")
+	local daily = panel(alice, "Daily")
+	if daily and daily.Visible then
+		Runtime.Click(daily:FindFirstChild("Close", true))
+	end
+	-- Redeem a boost code through the UI (shows the toast and the boost timer).
+	Runtime.Click(menuButton(alice, "Codes"))
+	Runtime.Advance(0.6)
+	local codes = panel(alice, "Codes")
+	codes:FindFirstChild("CodeBox", true).Text = "GOOEY"
+	Runtime.Click(findText(codes, "REDEEM", "TextButton"))
+	Runtime.Advance(1.2)
+	dumpGui(alice, prefix .. "_codes")
+	for _, key in { "Shop", "Rebirth", "Settings" } do
+		Runtime.Click(menuButton(alice, key))
+		Runtime.Advance(0.6)
+		dumpGui(alice, prefix .. "_" .. string.lower(key))
+		if key == "Shop" then
+			Runtime.Click(findText(panel(alice, "Shop"), "Cash & Boosts", "TextButton"))
+			Runtime.Advance(0.3)
+			dumpGui(alice, prefix .. "_products")
+		end
+	end
+	Runtime.Click(menuButton(alice, "Settings")) -- close it again
+	Runtime.Advance(4)
+	dumpGui(alice, prefix .. "_hud")
+end
+
+scenario("screens_pc", function()
+	start({ Viewport = roblox.Vector2.new(1280, 720) })
+	snapshotTour("pc")
+	report("screens_pc")
+end)
+
+scenario("screens_phone", function()
+	start({ Viewport = roblox.Vector2.new(780, 360) })
+	snapshotTour("phone")
+	report("screens_phone")
+end)
+
+---------------------------------------------------------------------------
 
 local wanted = process.args[1]
 if wanted and wanted ~= "-v" then
@@ -721,6 +878,9 @@ if wanted and wanted ~= "-v" then
 else
 	local failed = {}
 	for _, name in order do
+		if EXTRA[name] then
+			continue
+		end
 		local result = process.exec("lune", { "run", "tests/playtest.luau", name })
 		stdio.write(result.stdout)
 		if result.stderr ~= "" then
