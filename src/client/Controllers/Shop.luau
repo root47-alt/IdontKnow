@@ -195,6 +195,9 @@ local function cardLayout()
 			RewardSize = UDim2.new(0.5, -147, 0, 30),
 			RewardPosition = UDim2.new(0.5, -67, 0, 6),
 			RewardAlign = Enum.TextXAlignment.Right,
+			-- (Under the reward. Cash packs have one-line descriptions.)
+			CoverSize = UDim2.new(0.5, -147, 0, 22),
+			CoverPosition = UDim2.new(0.5, -67, 0, 64),
 			ButtonSize = UDim2.fromOffset(190, buy),
 			ButtonPosition = UDim2.new(1, -10, 0.5, 0),
 			ButtonAnchor = Vector2.new(1, 0.5),
@@ -212,6 +215,8 @@ local function cardLayout()
 		RewardSize = UDim2.new(1, -16, 0, 24),
 		RewardPosition = UDim2.new(0, 8, 1, -buy - 34),
 		RewardAlign = Enum.TextXAlignment.Center,
+		CoverSize = UDim2.new(1, -16, 0, 20),
+		CoverPosition = UDim2.new(0, 8, 1, -buy - 48),
 		ButtonSize = UDim2.new(1, -24, 0, buy),
 		ButtonPosition = UDim2.new(0.5, 0, 1, -10),
 		ButtonAnchor = Vector2.new(0.5, 1),
@@ -258,10 +263,11 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 			Parent = frame,
 			Name = "Cover",
 			Text = "",
-			Size = UDim2.new(1, -16, 0, 20),
-			Position = UDim2.new(0, 8, 1, -104),
+			Size = layout.CoverSize,
+			Position = layout.CoverPosition,
 			TextSize = 16,
 			Color = Theme.Colors.GrayDark,
+			XAlign = layout.RewardAlign,
 			Fit = true,
 		})
 	end

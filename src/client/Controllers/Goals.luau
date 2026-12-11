@@ -38,9 +38,11 @@ local Goals = {}
 
 local STRIP_WIDTH = 300
 local STRIP_MIN_WIDTH = 200
--- Short enough to end above the movement thumbstick's area (the lower two
--- thirds of the left of a phone screen) on the shortest phones.
 local STRIP_HEIGHT = 70
+-- On a compact screen (a phone) the strip is a finger's height, and starts
+-- higher up: so it still ends above the movement thumbstick's area (the lower
+-- two thirds of the left of the screen) on the shortest phones.
+local COMPACT_TOP_Y = 2
 local MARGIN = 8
 local TOP_Y = 6 -- as the top HUD
 local GAP = 8 -- between the rebirth bar and the strip under it
@@ -52,6 +54,8 @@ local INTRO_ITEM = "A_Upgrader2"
 
 -- The window's rows: a title and a bar, then the reward, then the button.
 local ROW_HEIGHT = 60
+local ROW_GAP = 4
+local HEADER_HEIGHT = 34 -- the line between the chain's row and the daily rows
 local REWARD_WIDTH = 170
 local BUTTON_WIDTH = 140
 
@@ -117,14 +121,28 @@ type Row = {
 }
 
 local function buildWindow(screen: ScreenGui): Components.Panel
-	local panel = Components.Panel(screen, "📋 Factory Orders", Theme.Colors.Blue, Vector2.new(700, 452))
-	local c = panel.Content
+	-- On a compact screen (a phone) the rows are taller, for a finger-sized
+	-- button, in a wider window that scrolls.
+	local small = Components.IsCompact()
+	local buttonHeight = Components.ButtonHeight(46)
+	local rowHeight = if small then buttonHeight + 12 else ROW_HEIGHT
+	local rowStep = rowHeight + ROW_GAP
+	local rowCount = 1 + Orders.BONUS_SLOT
+	local needed = rowCount * rowStep + HEADER_HEIGHT
+	local size = Components.WindowSize(Vector2.new(700, 452), Vector2.new(900, Components.PanelChrome().Y + needed))
+	local panel = Components.Panel(screen, "📋 Factory Orders", Theme.Colors.Blue, size)
+	local c: GuiObject = panel.Content
+	local rowWidth = UDim.new(1, 0)
+	if small then
+		c = Components.Scroller(c, "List")
+		rowWidth = UDim.new(1, -14) -- beside the scroll bar
+	end
 
 	local function makeRow(name: string, y: number, slot: number): Row
 		local frame = Instance.new("Frame")
 		frame.Name = name
 		frame.Position = UDim2.fromOffset(0, y)
-		frame.Size = UDim2.new(1, 0, 0, ROW_HEIGHT)
+		frame.Size = UDim2.new(rowWidth.Scale, rowWidth.Offset, 0, rowHeight)
 		frame.BackgroundColor3 = Theme.Colors.PanelAlt
 		frame.ZIndex = 21
 		Components.Corner(frame, 12)
@@ -146,7 +164,7 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 			Parent = frame,
 			Name = "Reward",
 			Text = "",
-			Size = UDim2.fromOffset(REWARD_WIDTH, ROW_HEIGHT - 8),
+			Size = UDim2.fromOffset(REWARD_WIDTH, rowHeight - 8),
 			Position = UDim2.new(1, -REWARD_WIDTH - BUTTON_WIDTH - 16, 0, 4),
 			TextSize = 18,
 			Color = Theme.Colors.GoldDark,
@@ -157,7 +175,7 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		local barBack = Instance.new("Frame")
 		barBack.Name = "Bar"
 		barBack.Position = UDim2.fromOffset(12, 34)
-		barBack.Size = UDim2.new(1, -REWARD_WIDTH - BUTTON_WIDTH - 36, 0, 20)
+		barBack.Size = UDim2.new(1, -REWARD_WIDTH - BUTTON_WIDTH - 36, 0, if small then 30 else 20)
 		barBack.BackgroundColor3 = Color3.fromRGB(210, 204, 240)
 		barBack.ZIndex = 22
 		Components.Corner(barBack, 10)
@@ -181,7 +199,7 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 			Parent = frame,
 			Name = "Claim",
 			Text = "CLAIM!",
-			Size = UDim2.fromOffset(BUTTON_WIDTH, 46),
+			Size = UDim2.fromOffset(BUTTON_WIDTH, buttonHeight),
 			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			Color = Theme.Colors.Green,
@@ -200,15 +218,15 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		Parent = c,
 		Name = "DailyHeader",
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 24),
-		Position = UDim2.fromOffset(0, ROW_HEIGHT + 6),
+		Size = UDim2.new(rowWidth.Scale, rowWidth.Offset, 0, 24),
+		Position = UDim2.fromOffset(0, rowHeight + 6),
 		TextSize = 20,
 		Color = Theme.Colors.GrayDark,
 		Fit = true,
 		ZIndex = 22,
 	})
 	for slot = 1, Orders.BONUS_SLOT do
-		rows[slot] = makeRow(if slot == Orders.BONUS_SLOT then "Bonus" else "Daily" .. tostring(slot), 94 + (slot - 1) * 64, slot)
+		rows[slot] = makeRow(if slot == Orders.BONUS_SLOT then "Bonus" else "Daily" .. tostring(slot), rowHeight + HEADER_HEIGHT + (slot - 1) * rowStep, slot)
 	end
 
 	local function showRow(row: Row, entry: Orders.Entry)
@@ -285,12 +303,16 @@ end
 function Goals.Start()
 	local screen = Hud.Screen :: ScreenGui
 	local window = buildWindow(screen)
+	-- A tap on the strip claims an order or opens the window: finger-sized on a
+	-- compact screen.
+	local stripHeight = Components.ButtonHeight(STRIP_HEIGHT)
+	local topLeftY = if Components.IsCompact() then COMPACT_TOP_Y else TOP_Y
 
 	local strip = Instance.new("TextButton")
 	strip.Name = "Goals"
 	strip.AutoButtonColor = false
 	strip.Text = ""
-	strip.Size = UDim2.fromOffset(STRIP_WIDTH, STRIP_HEIGHT)
+	strip.Size = UDim2.fromOffset(STRIP_WIDTH, stripHeight)
 	strip.BackgroundColor3 = Theme.Colors.Outline
 	strip.BackgroundTransparency = 0.2
 	strip.Visible = false
@@ -305,7 +327,7 @@ function Goals.Start()
 		Parent = strip,
 		Name = "Words",
 		Text = "",
-		Size = UDim2.new(1, -20, 0, STRIP_HEIGHT - 8),
+		Size = UDim2.new(1, -20, 0, stripHeight - 8),
 		Position = UDim2.fromOffset(10, 4),
 		TextSize = 21,
 		Wrapped = true,
@@ -324,7 +346,7 @@ function Goals.Start()
 	local barBack = Instance.new("Frame")
 	barBack.Name = "Bar"
 	barBack.Position = UDim2.fromOffset(10, 38)
-	barBack.Size = UDim2.new(1, -20, 0, 22)
+	barBack.Size = UDim2.new(1, -20, 0, stripHeight - 48)
 	barBack.BackgroundColor3 = Color3.fromRGB(70, 60, 110)
 	Components.Corner(barBack, 11)
 	barBack.Parent = strip
@@ -338,7 +360,7 @@ function Goals.Start()
 		Parent = barBack,
 		Name = "Progress",
 		Text = "",
-		Size = UDim2.new(1, -8, 0, 22),
+		Size = UDim2.new(1, -8, 0, stripHeight - 48),
 		Position = UDim2.fromOffset(4, 0),
 		TextSize = 17,
 		Fit = true,
@@ -348,7 +370,7 @@ function Goals.Start()
 		Parent = strip,
 		Name = "Tap",
 		Text = "",
-		Size = UDim2.new(1, -16, 0, 34),
+		Size = UDim2.new(1, -16, 0, stripHeight - 36),
 		Position = UDim2.fromOffset(8, 32),
 		TextSize = 18,
 		Wrapped = true,
@@ -366,16 +388,16 @@ function Goals.Start()
 			local cashWidth = if cashPill and cashPill:IsA("GuiObject") then cashPill.Size.X.Offset else 340
 			local room = (Components.UsableSize().X / 2 - cashWidth / 2 * s - 2 * MARGIN) / s
 			strip.AnchorPoint = Vector2.zero
-			strip.Position = UDim2.fromOffset(MARGIN, TOP_Y)
-			strip.Size = UDim2.fromOffset(math.clamp(math.floor(room), STRIP_MIN_WIDTH, STRIP_WIDTH), STRIP_HEIGHT)
+			strip.Position = UDim2.fromOffset(MARGIN, topLeftY)
+			strip.Size = UDim2.fromOffset(math.clamp(math.floor(room), STRIP_MIN_WIDTH, STRIP_WIDTH), stripHeight)
 			Hud.ReserveBelowTop(0)
 		elseif bar then
 			local barTop, barHeight = bar.Position.Y.Offset, bar.Size.Y.Offset
 			local y = if bar.Visible then barTop + barHeight + GAP else barTop
 			strip.AnchorPoint = Vector2.new(0.5, 0)
 			strip.Position = UDim2.new(0.5, 0, 0, TOP_Y + y * s)
-			strip.Size = UDim2.fromOffset(STRIP_WIDTH, STRIP_HEIGHT)
-			Hud.ReserveBelowTop(if strip.Visible then y + STRIP_HEIGHT - (barTop + barHeight) else 0)
+			strip.Size = UDim2.fromOffset(STRIP_WIDTH, stripHeight)
+			Hud.ReserveBelowTop(if strip.Visible then y + stripHeight - (barTop + barHeight) else 0)
 		end
 	end
 

@@ -51,6 +51,7 @@ local CASH_WIDTH = 340 -- the cash counter, centred at the top
 local TOP_Y = 6
 local REBIRTH_Y = 108 -- the rebirth bar's place in the top HUD
 local BOOST_ROW = 38 -- how far the boost timer pushes it down
+local BOOST_HEIGHT = 34 -- the boost timer's pill
 -- The rebirth bar opens the Rebirth window, so on a compact screen (a phone)
 -- it is finger-sized.
 local rebirthHeight = 62
@@ -128,6 +129,8 @@ local function sizeMenu()
 	local rows = math.max(1, math.ceil(shown / menuColumns))
 	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
 	menuLayout.FillDirectionMaxCells = menuColumns
+	-- Windows open beside a menu on the left, not over it.
+	Components.ReserveLeft(if menuTopRight then 0 else menu.Position.X.Offset + menu.Size.X.Offset * Components.CurrentScale())
 	layoutChanged:Fire()
 end
 
@@ -299,7 +302,11 @@ function Hud.Start()
 	-- The size to follow is the ScreenGui's, not the camera's viewport: on a
 	-- phone with a notch Roblox keeps the ScreenGui inside the safe area.
 	Components.UseScreen(screen):Connect(function()
-		layoutChanged:Fire()
+		if menu then
+			sizeMenu() -- (its size on screen follows the scale; fires LayoutChanged)
+		else
+			layoutChanged:Fire()
+		end
 	end)
 	if Components.IsCompact() then
 		rebirthHeight = Components.TouchButton
@@ -363,23 +370,35 @@ function Hud.Start()
 	-- The boost timer. Tapping it opens the shop on the 2x Boost (only the
 	-- shop: buying still takes a tap on its price there).
 	local boostProduct = Config.Products.Boost30
+	-- The button is the area that takes the tap; the gold pill is drawn in
+	-- it. On a compact screen (a phone) a pill 34 high is too small for a
+	-- finger, and a taller one would push the HUD further down a short screen,
+	-- so there the tap area reaches up over the income above it as well.
+	local boostReach = if Components.IsCompact() then Components.TouchButton - BOOST_HEIGHT else 0
 	local boostPill = Instance.new("TextButton")
 	boostPill.Name = "Boost"
 	boostPill.AutoButtonColor = false
 	boostPill.Text = ""
 	boostPill.AnchorPoint = Vector2.new(0.5, 0)
-	boostPill.Position = UDim2.new(0.5, 0, 0, 108)
-	boostPill.Size = UDim2.fromOffset(270, 34)
-	boostPill.BackgroundColor3 = Color3.new(1, 1, 1)
+	boostPill.Position = UDim2.new(0.5, 0, 0, REBIRTH_Y - boostReach)
+	boostPill.Size = UDim2.fromOffset(270, BOOST_HEIGHT + boostReach)
+	boostPill.BackgroundTransparency = 1
 	boostPill.Visible = false
-	Components.Corner(boostPill, 17)
-	Components.Stroke(boostPill, 3)
-	Components.Gradient(boostPill, Theme.Colors.Gold, Theme.Colors.GoldDark)
+	boostPill.ZIndex = 2 -- over the income, where it reaches that
 	boostPill.Parent = top
+	local boostFace = Instance.new("Frame")
+	boostFace.Name = "Pill"
+	boostFace.Position = UDim2.fromOffset(0, boostReach)
+	boostFace.Size = UDim2.new(1, 0, 0, BOOST_HEIGHT)
+	boostFace.BackgroundColor3 = Color3.new(1, 1, 1)
+	Components.Corner(boostFace, 17)
+	Components.Stroke(boostFace, 3)
+	Components.Gradient(boostFace, Theme.Colors.Gold, Theme.Colors.GoldDark)
+	boostFace.Parent = boostPill
 	local boostLabel = Components.Label({
-		Parent = boostPill,
+		Parent = boostFace,
 		Text = "🚀 2x CASH",
-		Size = UDim2.new(1, -20, 0, 34),
+		Size = UDim2.new(1, -20, 0, BOOST_HEIGHT),
 		Position = UDim2.fromOffset(10, 0),
 		TextSize = 22,
 		Fit = true, -- "2x CASH 1h 59m" is long

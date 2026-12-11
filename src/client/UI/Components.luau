@@ -77,10 +77,15 @@ local function scaleFor(fit: Vector2?): number
 	return s
 end
 
+-- Every window, to put it beside the menu (see Components.ReserveLeft).
+local windows: { Frame } = {}
+local placeWindows: () -> ()
+
 local function updateScales()
 	for scale, info in registered do
 		scale.Scale = scaleFor(info.Fit)
 	end
+	placeWindows()
 end
 
 export type ScaleOptions = {
@@ -426,6 +431,40 @@ Components.PanelChanged = panelChanged.Event
 export type PanelBox = { Left: number, Top: number, Right: number, Bottom: number, HeaderBottom: number, CloseLeft: number }
 
 local PANEL_CENTRE = Vector2.new(0.5, 0.52)
+local PANEL_MARGIN = 8 -- between a window and the menu beside it
+
+-- Pixels at the left of the screen taken by the menu (0 when it is elsewhere).
+local leftReserve = 0
+
+-- A window is centred on the screen. Where that would put it over the menu on
+-- the left (wide windows, with the menu three buttons wide), it is centred in
+-- the space right of the menu instead, if it fits there: the menu's buttons
+-- stay in reach to change windows.
+local function placeWindow(holder: Frame)
+	local fit = Vector2.new(holder.Size.X.Offset, holder.Size.Y.Offset)
+	local width = fit.X * scaleFor(fit)
+	local screen = usableSize()
+	local clear = leftReserve + PANEL_MARGIN
+	local shift = 0
+	if leftReserve > 0 and (screen.X - width) / 2 < clear and screen.X - clear - PANEL_MARGIN >= width then
+		shift = math.floor(clear / 2)
+	end
+	holder.Position = UDim2.new(PANEL_CENTRE.X, shift, PANEL_CENTRE.Y, 0)
+end
+
+function placeWindows()
+	for _, holder in windows do
+		placeWindow(holder)
+	end
+end
+
+-- Tells the windows how much of the screen's left side the menu takes.
+function Components.ReserveLeft(pixels: number)
+	if leftReserve ~= pixels then
+		leftReserve = pixels
+		placeWindows()
+	end
+end
 
 function Components.OpenPanelBox(): PanelBox?
 	local panel = openPanel
@@ -436,7 +475,7 @@ function Components.OpenPanelBox(): PanelBox?
 	local fit = Vector2.new(frame.Size.X.Offset, frame.Size.Y.Offset)
 	local s = scaleFor(fit)
 	local screen = usableSize()
-	local left = screen.X * PANEL_CENTRE.X - fit.X * s / 2
+	local left = screen.X * PANEL_CENTRE.X + frame.Position.X.Offset - fit.X * s / 2
 	local top = screen.Y * PANEL_CENTRE.Y - fit.Y * s / 2
 	local header = frame:FindFirstChild("Header")
 	local close = header and header:FindFirstChild("Close")
@@ -461,8 +500,9 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	local holder = Instance.new("Frame")
 	holder.Name = title .. "Panel"
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
-	holder.Position = UDim2.fromScale(PANEL_CENTRE.X, PANEL_CENTRE.Y)
 	holder.Size = UDim2.fromOffset(size.X, size.Y)
+	placeWindow(holder)
+	table.insert(windows, holder)
 	holder.BackgroundColor3 = Theme.Colors.Panel
 	holder.Visible = false
 	holder.Active = true -- touches on the window must not move the camera behind it

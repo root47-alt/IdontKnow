@@ -5032,7 +5032,7 @@ scenario("shop_offers", function()
 	niaData.BoostSeconds = 50
 	Runtime.Advance(3)
 	local pill = gui(nia).HUD:FindFirstChild("Boost", true)
-	local pillText = pill and pill:FindFirstChildWhichIsA("TextLabel")
+	local pillText = pill and pill:FindFirstChildWhichIsA("TextLabel", true)
 	expect(pill and pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true), "(Nia's boost is about to run out)")
 	expect(pillText and not string.find(pillText.Text, "Tap", 1, true), "the boost timer shows no offer in the first minutes of a visit")
 	Runtime.Advance(60)
@@ -7756,7 +7756,7 @@ end
 local function windowRect(window: any): ({ number }, number, number)
 	local sw, sh = guiBox(window.Parent)
 	local w, h, k = guiBox(window)
-	local x = window.Position.X.Scale * sw - window.AnchorPoint.X * w
+	local x = window.Position.X.Scale * sw + window.Position.X.Offset - window.AnchorPoint.X * w
 	local y = window.Position.Y.Scale * sh - window.AnchorPoint.Y * h
 	local header = window.Header
 	local close = header.Close
@@ -7787,12 +7787,29 @@ end
 local function checkPhoneWindows(player: any, label: string, withVideo: boolean): any
 	local hud = gui(player).HUD
 	local sw, sh = guiBox(hud)
-	local small = smallControls(hud.Menu)
-	for _, name in smallControls(hud.Top) do
-		table.insert(small, name)
+	-- Everything in the HUD that takes a tap: the menu, the boost timer, the
+	-- rebirth bar and the goals strip. (The windows are closed here, or hidden.)
+	local strip = hud.Goals
+	local boost = hud.Top.Boost
+	local small = {}
+	for _, child in hud:GetChildren() do
+		if child:IsA("GuiObject") and child.Visible and string.sub(child.Name, -5) ~= "Panel" then
+			if child:IsA("GuiButton") then
+				local w, h = guiBox(child)
+				if math.min(w, h) < MIN_TAP - 0.5 then
+					table.insert(small, string.format("%s %.0fx%.0f", child.Name, w, h))
+				end
+			end
+			for _, name in smallControls(child) do
+				table.insert(small, name)
+			end
+		end
 	end
-	expect(#small == 0, string.format("%s: the HUD's buttons are at least %d px (%s)", label, MIN_TAP, table.concat(small, ", ")))
-	local keys = { "Daily", "Shop", "Products", "Rebirth", "Gifts", "Settings", "Codes" }
+	expect(
+		strip.Visible and boost.Visible and hud.Top.RebirthProgress.Visible and #small == 0,
+		string.format("%s: the HUD's buttons are at least %d px (%s)", label, MIN_TAP, table.concat(small, ", "))
+	)
+	local keys = { "Daily", "Shop", "Products", "Rebirth", "Lab", "Orders", "Gifts", "Settings", "Codes" }
 	if withVideo then
 		table.insert(keys, 1, "Video")
 	end
@@ -7800,8 +7817,18 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 	for _, key in keys do
 		if key == "Products" then
 			Runtime.Click(findText(panel(player, "Shop"), "Cash & Boosts", "TextButton"))
+		elseif key == "Orders" then
+			-- A tap on the strip opens the window, or first claims an order that is done.
+			window = panel(player, "Factory Orders")
+			for _ = 1, 4 do
+				if window.Visible then
+					break
+				end
+				Runtime.Click(strip)
+				Runtime.Advance(1)
+			end
 		else
-			window = panel(player, if key == "Video" then "Free Cash" else key)
+			window = panel(player, if key == "Video" then "Free Cash" elseif key == "Lab" then "Slime Lab" else key)
 			if not (window and window.Visible) then
 				Runtime.Click(menuButton(player, key))
 			end
@@ -7813,6 +7840,17 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 			string.format("%s: the %s window fits the screen (%.0fx%.0f of %.0fx%.0f at scale %.2f)", label, key, w, h, sw, sh, k)
 		)
 		small = smallControls(window)
+		if key == "Orders" or key == "Lab" then
+			-- (Also the buttons of rows that have nothing to claim or buy just now.)
+			for _, d in window:GetDescendants() do
+				if d:IsA("GuiButton") and (d.Name == "Claim" or d.Name == "Buy") and not d.Visible then
+					local bw, bh = guiBox(d)
+					if math.min(bw, bh) < MIN_TAP - 0.5 then
+						table.insert(small, string.format("%s %.0fx%.0f", d.Name, bw, bh))
+					end
+				end
+			end
+		end
 		expect(#small == 0, string.format("%s: the %s window's buttons are at least %d px (%s)", label, key, MIN_TAP, table.concat(small, ", ")))
 	end
 	return window
@@ -7821,7 +7859,25 @@ end
 -- Phones, from the smallest up, and one with a notch: every window fits, with
 -- buttons a finger can hit, and toasts keep off an open window's buttons.
 scenario("phone_windows", function()
-	start({ TestIds = true, Viewport = roblox.Vector2.new(568, 320), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	start({
+		TestIds = true,
+		Viewport = roblox.Vector2.new(568, 320),
+		Touch = true,
+		DisplaySize = Enum.DisplaySize.Small,
+		-- An event is on, so its banner shows under the top HUD.
+		Patch = function(source: string): string
+			local events = string.format(
+				'Config.Events = {\n\t{ Name = "Slime Weekend", StartsAt = %d, EndsAt = %d, CashMultiplier = 2 },\n} :: { EventInfo }',
+				Runtime.Epoch - 60,
+				Runtime.Epoch + 86400
+			)
+			local patched, count = string.gsub(source, "Config%.Events = {} :: { EventInfo }", function()
+				return events
+			end)
+			assert(count == 1, "Config.Events not found")
+			return patched
+		end,
+	})
 	Runtime.AdAvailability = "IsAvailable"
 	local game = Runtime.Game()
 	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
@@ -7847,7 +7903,82 @@ scenario("phone_windows", function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
 		end, 90)
+		-- A player one rebirth in, with a boost running: the Lab button, the
+		-- Starter Pack, daily orders, the rebirth bar and the boost timer all show.
+		Runtime.Await(function()
+			local data = DataService.Get(phone)
+			data.Rebirths = 1
+			data.Goo = 50
+			data.BoostSeconds = 3000
+			TycoonService.Refresh(phone)
+		end, 5)
+		Runtime.Advance(2)
+		local lab = menuButton(phone, "Lab")
+		expect(lab ~= nil and lab.Visible and phone:GetAttribute("StarterPackOffered") == true, label .. " (the Lab button and the Starter Pack show after a rebirth)")
+		-- With the Lab's button the menu is at its fullest: still on screen, and
+		-- clear of the top HUD, the goals strip and the event banner.
+		mx, my, mw, mh = menuRect(phone, sw, H - bottom)
+		expect(mx >= 0 and mx + mw <= sw and my + mh <= H - bottom, string.format("%s the full menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh))
+		local banner = hud:FindFirstChild("EventBanner")
+		local pieces = topHudRects(phone, sw)
+		for name, piece in { Goals = hud.Goals, EventBanner = banner } do
+			local w, h = guiBox(piece)
+			local x = piece.Position.X.Scale * sw + piece.Position.X.Offset - piece.AnchorPoint.X * w
+			local y = 58 + piece.Position.Y.Offset - piece.AnchorPoint.Y * h
+			pieces[name] = { x, y, x + w, y + h }
+		end
+		expect(banner ~= nil and banner.Visible and hud.Goals.Visible and pieces.Boost ~= nil, label .. " (the event banner, the strip and the boost timer show)")
+		local clashes = {}
+		local names = {}
+		for name in pieces do
+			table.insert(names, name)
+		end
+		table.sort(names)
+		for i, name in names do
+			local rect = pieces[name]
+			if rect[1] < 0 or rect[3] > sw or rect[2] < 58 or rect[4] > H - bottom then
+				table.insert(clashes, name .. " off screen")
+			end
+			for buttonName, buttonRect in menuButtonRects(phone, sw, H - bottom) do
+				if not apart(rect, buttonRect) then
+					table.insert(clashes, name .. "/" .. buttonName)
+				end
+			end
+			for j = i + 1, #names do
+				-- (The boost timer's tap area reaches over the income on purpose.)
+				local pair = name .. "/" .. names[j]
+				if pair ~= "Boost/Income" and not apart(rect, pieces[names[j]]) then
+					table.insert(clashes, pair)
+				end
+			end
+		end
+		expect(#clashes == 0, string.format("%s the top HUD, the strip, the banner and the menu keep off each other (%s)", label, table.concat(clashes, ", ")))
+		-- The strip ends above the movement thumbstick's area (the lower two
+		-- thirds of the left of the screen).
+		expect(pieces.Goals[4] <= H / 3 + 0.5, string.format("%s the goals strip ends above the thumbstick area (%.0f of %.0f)", label, pieces.Goals[4], H / 3))
 		local codes = checkPhoneWindows(phone, label, true)
+		-- The Rebirth window's rows end above its button.
+		local rebirth = panel(phone, "Rebirth")
+		local lowest = 0
+		for _, child in rebirth.Content:GetChildren() do
+			if child:IsA("GuiObject") and not child:IsA("GuiButton") then
+				lowest = math.max(lowest, child.Position.Y.Offset + child.Size.Y.Offset)
+			end
+		end
+		local rebirthButton = rebirth.Content:FindFirstChildWhichIsA("GuiButton")
+		local buttonTop = rebirth.Size.Y.Offset - 106 + rebirthButton.Position.Y.Offset - rebirthButton.Size.Y.Offset
+		expect(
+			rebirth.Content:FindFirstChild("Goo") ~= nil and lowest <= buttonTop,
+			string.format("%s the Rebirth window's rows end above its button (%d, button from %d)", label, lowest, buttonTop)
+		)
+		-- The Starter Pack's card is in the shop, with a finger-sized button.
+		local pack = panel(phone, "Shop"):FindFirstChild("StarterPack", true)
+		local packButton = pack and pack:FindFirstChildWhichIsA("GuiButton")
+		local packW, packH = 0, 0
+		if packButton then
+			packW, packH = guiBox(packButton)
+		end
+		expect(pack ~= nil and pack.Visible and math.min(packW, packH) >= MIN_TAP - 0.5, string.format("%s the Starter Pack's button is at least %d px (%.0fx%.0f)", label, MIN_TAP, packW, packH))
 
 		-- A toast while a window is open sits on the window's title bar, left of
 		-- its close button: not on the window's buttons. Announcements wait.
@@ -7915,6 +8046,26 @@ scenario("phone_windows", function()
 		if popup then
 			Runtime.Click(popup:FindFirstChildWhichIsA("GuiButton"))
 			Runtime.Advance(0.3)
+		end
+
+		-- The welcome-back pop-up with its Night Shift offer: two finger-sized
+		-- buttons, on screen.
+		Runtime.Await(function()
+			game.ReplicatedStorage.Remotes.OfflineEarnings:FireClient(phone, 12_345, 3 * 3600, 67_890)
+		end, 5)
+		Runtime.Advance(0.6)
+		popup = notices:FindFirstChild("Popup")
+		small = smallControls(notices)
+		local popupW, popupH = 0, 0
+		if popup then
+			popupW, popupH = guiBox(popup)
+		end
+		expect(
+			popup ~= nil and popup:FindFirstChild("Extra") ~= nil and #small == 0 and popupW <= sw and popupH <= sh,
+			string.format("%s the welcome-back pop-up with an offer fits, with buttons of at least %d px (%.0fx%.0f; %s)", label, MIN_TAP, popupW, popupH, table.concat(small, ", "))
+		)
+		if popup then
+			popup:Destroy()
 		end
 
 		-- With enough cash to rebirth, the bar under the cash says how a phone
@@ -8022,7 +8173,7 @@ scenario("ui_fixes", function()
 	end, 5)
 	Runtime.Advance(1)
 	local boostPill = hud.Top.Boost
-	local boostLabel = boostPill:FindFirstChildOfClass("TextLabel")
+	local boostLabel = boostPill:FindFirstChildWhichIsA("TextLabel", true)
 	local textService = game:GetService("TextService")
 	local needs = textService:GetTextSize(boostLabel.Text, boostLabel:GetAttribute("FitMaxTextSize") or 0, boostLabel.Font, roblox.Vector2.new(10000, 100)).X
 	local room = boostPill.Size.X.Offset + boostLabel.Size.X.Offset
@@ -8045,6 +8196,120 @@ scenario("ui_fixes", function()
 	expect(wrongPlot ~= nil and wrongPlot.Args[3] == false, "the toast that names a factory's owner is sent as not to be translated")
 	noUnexpectedWarnings("ui_fixes")
 	report("ui_fixes")
+end)
+
+-- A computer, where the menu sits bottom left (below Roblox's chat window):
+-- toasts, announcements and every window keep off it, at 1280x720 and in a
+-- smaller game window.
+scenario("pc_layout", function()
+	start({ TestIds = true, Viewport = roblox.Vector2.new(1280, 720) })
+	Runtime.AdAvailability = "IsAvailable"
+	local game = Runtime.Game()
+	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local function apart(a: { number }, b: { number }): boolean
+		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
+	end
+	local pat = Runtime.AddPlayer({ Name = "Pat", Client = true })
+	Runtime.Advance(8)
+	local daily = panel(pat, "Daily")
+	if daily.Visible then
+		Runtime.Click(daily.Header.Close)
+	end
+	-- Every menu button there can be: the video button, and the Lab's after a rebirth.
+	Runtime.AdvanceUntil(function()
+		local video = menuButton(pat, "Video")
+		return video ~= nil and video.Visible
+	end, 90)
+	Runtime.Await(function()
+		local data = DataService.Get(pat)
+		data.Rebirths = 1
+		data.Goo = 50
+		data.BoostSeconds = 3000
+		TycoonService.Refresh(pat)
+	end, 5)
+	Runtime.Advance(2)
+	local hud = gui(pat).HUD
+	local notices = gui(pat).Notifications
+	for _, size in { { 1280, 720 }, { 1024, 600 } } do
+		local W, H = size[1], size[2]
+		local label = string.format("at %dx%d", W, H)
+		setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium)
+		Runtime.Advance(8)
+		local sw, sh = guiBox(hud)
+		local mx, my, mw, mh = menuRect(pat, W, H)
+		local menu = { mx, my - 58, mx + mw, my - 58 + mh }
+		local shown = 0
+		for _ in menuButtonRects(pat, W, H) do
+			shown += 1
+		end
+		expect(
+			shown == 9 and menu[1] >= 0 and menu[4] <= sh and menu[2] >= sh * 0.3 + 32,
+			string.format("%s the menu's %d buttons are bottom left, below the chat window (%.0f,%.0f-%.0f,%.0f of %.0fx%.0f)", label, shown, menu[1], menu[2], menu[3], menu[4], sw, sh)
+		)
+		-- The top HUD (with the boost timer and the goals strip under it) ends above the menu.
+		local strip = hud.Goals
+		local _, stripHeight = guiBox(strip)
+		local stripBottom = strip.Position.Y.Offset + stripHeight
+		expect(strip.Visible and hud.Top.Boost.Visible and stripBottom <= menu[2], string.format("%s the top HUD and the goals strip end above the menu (%.0f, menu from %.0f)", label, stripBottom, menu[2]))
+		-- Toasts and announcements.
+		Runtime.Await(function()
+			for _, text in { "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" } do
+				TycoonService.Announce(text)
+			end
+			for i = 1, 4 do
+				TycoonService.Notify(pat, "Toast " .. i, "info")
+			end
+		end, 5)
+		Runtime.Advance(0.5)
+		local toasts, count = toastRect(pat)
+		expect(
+			count >= 3 and apart(toasts, menu) and toasts[1] >= 0 and toasts[3] <= sw and toasts[2] >= stripBottom and toasts[4] <= sh,
+			string.format("%s a stack of %d toasts is on screen, off the menu and the top HUD (%.0f,%.0f-%.0f,%.0f)", label, count, toasts[1], toasts[2], toasts[3], toasts[4])
+		)
+		local list = notices.Announcements
+		local s = list.AutoScale.Scale
+		local announced = 0
+		for _, child in list:GetChildren() do
+			if child:IsA("Frame") then
+				announced += 1
+			end
+		end
+		local aw, ah = list.Size.X.Offset * s, (announced * 50 - 6) * s
+		local ax = list.Position.X.Scale * sw + list.Position.X.Offset - list.AnchorPoint.X * aw
+		local announcements = { ax, list.Position.Y.Offset, ax + aw, list.Position.Y.Offset + ah }
+		expect(
+			announced == 3 and list.Visible and apart(announcements, menu) and apart(announcements, toasts) and announcements[2] >= stripBottom,
+			string.format("%s %d announcements are under the top HUD, off the menu and the toasts (%.0f-%.0f)", label, announced, announcements[2], announcements[4])
+		)
+		-- Every window opens on screen and beside the menu, so its buttons stay in reach.
+		for _, key in { "Shop", "Rebirth", "Daily", "Gifts", "Codes", "Settings", "Lab", "Video", "Orders" } do
+			local window
+			if key == "Orders" then
+				window = panel(pat, "Factory Orders")
+				for _ = 1, 4 do
+					if window.Visible then
+						break
+					end
+					Runtime.Click(strip)
+					Runtime.Advance(1)
+				end
+			else
+				window = panel(pat, if key == "Video" then "Free Cash" elseif key == "Lab" then "Slime Lab" else key)
+				Runtime.Click(menuButton(pat, key))
+			end
+			Runtime.Advance(0.5)
+			local rect = windowRect(window)
+			expect(
+				window.Visible and apart(rect, menu) and rect[1] >= 0 and rect[3] <= sw and rect[2] >= 0 and rect[4] <= sh,
+				string.format("%s the %s window is on screen and off the menu (%.0f,%.0f-%.0f,%.0f; menu ends %.0f)", label, key, rect[1], rect[2], rect[3], rect[4], menu[3])
+			)
+			Runtime.Click(window.Header.Close)
+		end
+		Runtime.Advance(0.3)
+	end
+	noUnexpectedWarnings("pc_layout")
+	report("pc_layout")
 end)
 
 -- The smallest phone (568x320, an iPhone SE 1st generation): the same tour.

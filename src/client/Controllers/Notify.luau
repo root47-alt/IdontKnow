@@ -296,17 +296,26 @@ export type PopupExtra = {
 -- hold it). Either button closes the pop-up.
 function Notify.Popup(title: string, body: string, buttonText: string?, extra: PopupExtra?)
 	local more = if extra then 80 else 0 -- room for a longer text and the second button
+	-- On a compact screen (a phone) a taller pop-up would be shrunk to fit,
+	-- and its buttons with it: there it is wider instead, with the two
+	-- buttons side by side, both finger-sized.
+	local wide = extra ~= nil and Components.IsCompact()
+	local width = if wide then 720 else 520
+	local buttonHeight = if wide then Components.TouchButton else 64
+	if wide then
+		more = buttonHeight - 64
+	end
 	local frame = Instance.new("Frame")
 	frame.Name = "Popup"
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Position = UDim2.fromScale(0.5, 0.5)
-	frame.Size = UDim2.fromOffset(520, 300 + more)
+	frame.Size = UDim2.fromOffset(width, 300 + more)
 	frame.BackgroundColor3 = Theme.Colors.Panel
 	frame.Active = true
 	frame.ZIndex = 40
 	Components.Corner(frame, 22)
 	Components.Stroke(frame, 4)
-	Components.AutoScale(frame, { Fit = Vector2.new(520, 300 + more) })
+	Components.AutoScale(frame, { Fit = Vector2.new(width, 300 + more) })
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 70)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -318,7 +327,7 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 	Components.Label({
 		Parent = frame,
 		Text = body,
-		Size = UDim2.new(1, -40, 0, if extra then 156 else 130),
+		Size = UDim2.new(1, -40, 0, if extra and not wide then 156 else 130),
 		Position = UDim2.fromOffset(20, 80),
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
@@ -331,9 +340,9 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 			Parent = frame,
 			Name = "Extra",
 			Text = extra.Text,
-			Size = UDim2.fromOffset(320, 48),
-			Position = UDim2.new(0.5, 0, 1, -94),
-			AnchorPoint = Vector2.new(0.5, 1),
+			Size = if wide then UDim2.fromOffset(340, buttonHeight) else UDim2.fromOffset(320, 48),
+			Position = if wide then UDim2.new(0.5, -8, 1, -16) else UDim2.new(0.5, 0, 1, -94),
+			AnchorPoint = Vector2.new(if wide then 1 else 0.5, 1),
 			Color = Theme.Colors.Purple,
 			TextSize = 24,
 			ZIndex = 42,
@@ -346,9 +355,9 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 	Components.Button({
 		Parent = frame,
 		Text = buttonText or "Awesome!",
-		Size = UDim2.fromOffset(240, 64),
-		Position = UDim2.new(0.5, 0, 1, -20),
-		AnchorPoint = Vector2.new(0.5, 1),
+		Size = UDim2.fromOffset(if wide then 300 else 240, buttonHeight),
+		Position = if wide then UDim2.new(0.5, 8, 1, -16) else UDim2.new(0.5, 0, 1, -20),
+		AnchorPoint = Vector2.new(if wide then 0 else 0.5, 1),
 		Color = Theme.Colors.Green,
 		TextSize = 30,
 		ZIndex = 42,

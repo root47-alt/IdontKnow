@@ -67,12 +67,14 @@ local function buildRebirth(screen: ScreenGui)
 	-- On a compact screen the same rows sit closer together, in a wider window,
 	-- above a finger-sized button.
 	local small = Components.IsCompact()
-	local size = Components.WindowSize(Vector2.new(620, 476), Vector2.new(760, 420))
+	local size = Components.WindowSize(Vector2.new(620, 476), Vector2.new(760, 410))
 	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, size)
 	local c = panel.Content
 	-- Rows: title, multiplier, unlock, progress bar, Goo, what is kept.
-	local rowY = if small then { 0, 38, 70, 114, 152, 184 } else { 0, 44, 82, 142, 188, 226 }
-	local rowHeight = if small then { 38, 30, 42, 34, 30, 50 } else { 44, 36, 54, 40, 34, 66 }
+	-- (Compact: they end at 222, above the button on a phone 320 pixels high,
+	-- where the window's content is 304 high and the button 76.)
+	local rowY = if small then { 0, 36, 66, 108, 144, 174 } else { 0, 44, 82, 142, 188, 226 }
+	local rowHeight = if small then { 36, 28, 40, 32, 28, 48 } else { 44, 36, 54, 40, 34, 66 }
 
 	local title = Components.Label({
 		Parent = c,
@@ -250,10 +252,25 @@ local function buildLab(screen: ScreenGui)
 		return upgrades[a].Order < upgrades[b].Order
 	end)
 
-	local ROW, GAP, TOP = 68, 6, 44
+	-- On a compact screen (a phone) the rows are taller, for a finger-sized
+	-- button, in a wider window whose list scrolls.
+	local small = Components.IsCompact()
+	local buyHeight = Components.ButtonHeight(56)
+	local ROW, GAP, TOP = buyHeight + 12, 6, 44
 	local height = TOP + #keys * (ROW + GAP) - GAP
-	local panel = Components.Panel(screen, "🧪 Slime Lab", Theme.Colors.Teal, Vector2.new(720, height + 100))
+	local size = Components.WindowSize(Vector2.new(720, height + 100), Vector2.new(900, height + Components.PanelChrome().Y))
+	local panel = Components.Panel(screen, "🧪 Slime Lab", Theme.Colors.Teal, size)
 	local c = panel.Content
+	local list: GuiObject = c
+	local listTop = TOP
+	local rowWidth = UDim.new(1, 0)
+	if small then
+		list = Components.Scroller(c, "List")
+		list.Position = UDim2.fromOffset(0, TOP)
+		list.Size = UDim2.new(1, 0, 1, -TOP)
+		listTop = 0
+		rowWidth = UDim.new(1, -14) -- beside the scroll bar
+	end
 
 	local gooLabel = Components.Label({
 		Parent = c,
@@ -284,12 +301,12 @@ local function buildLab(screen: ScreenGui)
 		local info = upgrades[key]
 		local row = Instance.new("Frame")
 		row.Name = key
-		row.Position = UDim2.fromOffset(0, TOP + (index - 1) * (ROW + GAP))
-		row.Size = UDim2.new(1, 0, 0, ROW)
+		row.Position = UDim2.fromOffset(0, listTop + (index - 1) * (ROW + GAP))
+		row.Size = UDim2.new(rowWidth.Scale, rowWidth.Offset, 0, ROW)
 		row.BackgroundColor3 = Theme.Colors.PanelAlt
 		Components.Corner(row, 14)
 		Components.Stroke(row, 3)
-		row.Parent = c
+		row.Parent = list
 		Components.Label({
 			Parent = row,
 			Text = info.Icon,
@@ -333,7 +350,7 @@ local function buildLab(screen: ScreenGui)
 			Parent = row,
 			Name = "Buy",
 			Text = "",
-			Size = UDim2.fromOffset(170, ROW - 12),
+			Size = UDim2.fromOffset(170, buyHeight),
 			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			Color = Theme.Colors.Gray,
