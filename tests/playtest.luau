@@ -919,6 +919,48 @@ scenario("monetization", function()
 	Runtime.RemovePlayer(ivan)
 	Runtime.PassErrors = {}
 
+	-- Gus buys 2x Cash during an outage, and Roblox's background check sees
+	-- the new pass before his purchase is confirmed. His daily reward, paid
+	-- before he bought it, is not topped up for it, and he is thanked once.
+	Runtime.PassOutageUntil = math.huge
+	store["Player_2012"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local gus = Runtime.AddPlayer({ Name = "Gus", UserId = 2012 })
+	Runtime.Advance(25)
+	local gusClaimed = claimDaily(gus)
+	local gusDaily = cash(gus)
+	local function gusLastCheck(): number
+		local last = 0
+		for _, call in Runtime.PassCalls do
+			if call.UserId == 2012 then
+				last = call.Time
+			end
+		end
+		return last
+	end
+	-- Learn when the background check asks Roblox next (it repeats on a timer).
+	local seen = gusLastCheck()
+	Runtime.AdvanceUntil(function()
+		return gusLastCheck() > seen + 5
+	end, 120)
+	local first = gusLastCheck()
+	Runtime.AdvanceUntil(function()
+		return gusLastCheck() > first + 5
+	end, 120)
+	local second = gusLastCheck()
+	Runtime.Advance(second + (second - first) - Runtime.Now() - 1)
+	Runtime.OwnedPasses[2012] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(gus, TEST_IDS.DoubleCash, true)
+	Runtime.Advance(0.5) -- the first try to confirm it fails
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(10)
+	expect(gus:GetAttribute("Pass_DoubleCash") == true and notified(gus, "pass is on") == 1, "(the background check turned Gus's pass on first)")
+	expect(notified(gus, "Thank you! 2x Cash is now active!") == 1, "a pass the background check turned on first is still thanked for, once")
+	expect(
+		gusClaimed == true and gusDaily > 0 and cash(gus) == gusDaily and notified(gus, "for your daily reward") == 0,
+		"a reward paid before the pass was bought is not topped up for it"
+	)
+	Runtime.RemovePlayer(gus)
+
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
 	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.VIP, true)
@@ -1097,6 +1139,32 @@ scenario("datastores", function()
 	Runtime.DataStores.Latency = 0.15
 	local daveSave = savedData(3002)
 	expect(daveSave == nil or daveSave.Lock == nil, "a player who left during loading does not keep a lock")
+
+	-- A returning player who leaves while the save loads keeps the time away
+	-- for next time (the session never started, so it doesn't count as playing).
+	local lastSeen = math.floor(Runtime.Epoch + Runtime.Now()) - 3 * 3600
+	store["Player_3005"] = { Data = { Cash = 0, Bank = 0, LastSeen = lastSeen, Owned = { A_Dropper1 = true } } }
+	Runtime.DataStores.Latency = 2
+	local lena = Runtime.AddPlayer({ Name = "Lena", UserId = 3005 })
+	Runtime.Advance(0.5)
+	Runtime.RemovePlayer(lena)
+	Runtime.Advance(10)
+	Runtime.DataStores.Latency = 0.15
+	local lenaSave = savedData(3005)
+	expect(
+		lenaSave ~= nil and lenaSave.Lock == nil and lenaSave.Data.LastSeen == lastSeen and lenaSave.Data.Bank == 0,
+		"leaving while the save loads keeps the last-seen time"
+	)
+	lena = Runtime.AddPlayer({ Name = "Lena", UserId = 3005 })
+	Runtime.AdvanceUntil(function()
+		return lena:GetAttribute("DataLoaded") == true
+	end, 60)
+	Runtime.Advance(2)
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local lenaData = DataService.Get(lena)
+	local bank = if lenaData then lenaData.Bank else 0
+	-- 2 hours (the free cap) at 25% of $1/s.
+	expect(bank >= 1800 and bank < 1830, "so the next visit pays the whole time away (" .. bank .. ")")
 
 	-- Another server takes the save over: this server must stop saving it.
 	store["Player_" .. alice.UserId].Lock = { JobId = "thief", Time = Runtime.Epoch + Runtime.Now() }

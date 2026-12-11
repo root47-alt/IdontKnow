@@ -40,6 +40,10 @@ type Profile = {
 	Released: boolean,
 	LastSeenAtLoad: number,
 	LoadedAt: number,
+	-- False until the save is handed to the game. A session that never
+	-- started (the player left while it loaded) leaves LastSeen alone, so the
+	-- next session still pays the whole time away.
+	Started: boolean,
 }
 
 local DataService = {}
@@ -197,7 +201,9 @@ local function saveAsync(profile: Profile, release: boolean): boolean
 		return false
 	end
 	profile.Saving = true
-	profile.Data.LastSeen = os.time()
+	if profile.Started then
+		profile.Data.LastSeen = os.time()
+	end
 	local lockLost = false
 	local ok, err = pcall(function()
 		ds:UpdateAsync(profile.Key, function(saved: any)
@@ -303,6 +309,7 @@ local function onPlayerAdded(player: Player)
 		Released = false,
 		LastSeenAtLoad = lastSeen,
 		LoadedAt = os.time(),
+		Started = false,
 	}
 	profiles[player] = profile
 	if player.Parent ~= Players then
@@ -310,6 +317,7 @@ local function onPlayerAdded(player: Player)
 		releaseAsync(profile)
 		return
 	end
+	profile.Started = true
 	data.Stats.Joins += 1
 	if data.FirstJoin <= 0 then
 		data.FirstJoin = os.time()

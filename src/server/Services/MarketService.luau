@@ -64,6 +64,9 @@ local topUps: { [Player]: { TopUp } } = {}
 -- Purchases whose buyer was told they are on their way (so a repeat delivery
 -- of the same purchase doesn't say it again).
 local toldOnTheWay: { [string]: boolean } = {}
+-- Passes each player has been thanked for, so a repeated purchase event is
+-- thanked and announced only once.
+local thanked: { [Player]: { [string]: boolean } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
 local warnedPasses: { [string]: boolean } = {}
 
@@ -418,6 +421,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			end
 		end
 		if not MarketService.WaitForPassChecks(player, tellBuyer) or DataService.Get(player) ~= data then
+			toldOnTheWay[purchaseId] = nil
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
 	end
@@ -480,26 +484,40 @@ function MarketService.Start()
 			return
 		end
 		local key = passKeyById[passId]
-		if not key or TycoonService.HasPass(player, key) then
+		if not key then
 			return
 		end
-		if not confirmPass(player, passId) then
-			warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
-			if player.Parent == Players then
-				TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
-			end
-			return
-		end
-		if player.Parent ~= Players or TycoonService.HasPass(player, key) then
-			return
-		end
-		TycoonService.SetPass(player, key, true)
-		-- Bought now, so rewards paid earlier were right without it.
+		-- Bought now, so rewards paid earlier were right without it. Settled
+		-- before asking Roblox, so a background pass check that sees the new
+		-- pass first can't count it for those rewards either.
 		local unknown = unknownPasses[player]
 		if unknown and unknown[key] then
-			unknown[key] = nil
 			settleTopUps(player, { [key] = false })
 		end
+		if not TycoonService.HasPass(player, key) then
+			if not confirmPass(player, passId) then
+				warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
+				if player.Parent == Players then
+					TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
+				end
+				return
+			end
+			if player.Parent ~= Players then
+				return
+			end
+			if not TycoonService.HasPass(player, key) then
+				TycoonService.SetPass(player, key, true)
+			end
+		end
+		if unknown and unknown[key] then
+			unknown[key] = nil
+		end
+		local done = thanked[player] or {}
+		thanked[player] = done
+		if done[key] then
+			return
+		end
+		done[key] = true
 		local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
 		TycoonService.Notify(player, "Thank you! " .. info.Name .. " is now active!", "reward")
 		TycoonService.Announce(string.format("%s %s bought %s!", info.Icon, player.DisplayName, info.Name))
@@ -515,6 +533,7 @@ function MarketService.Start()
 		passChecksDone[player] = nil
 		unknownPasses[player] = nil
 		topUps[player] = nil
+		thanked[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
 		-- simply offers the receipt again next time.
 		for purchaseId, userId in unsavedReceipts do
