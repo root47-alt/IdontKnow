@@ -337,11 +337,14 @@ local function onHeartbeat(dt: number)
 				if now >= dropper.NextAt then
 					local interval = dropper.Interval / faster
 					if now - dropper.NextAt > interval * 2 then
-						dropper.NextAt = now + interval
+						-- The plot was out of view for a while. Start again at a
+						-- random point in the cycle and drop nothing now, or every
+						-- dropper would fire in this frame and then stay in step.
+						dropper.NextAt = now + math.random() * interval
 					else
 						dropper.NextAt += interval
+						spawnBlob(state, dropper)
 					end
-					spawnBlob(state, dropper)
 				end
 			end
 		end

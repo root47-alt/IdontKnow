@@ -481,7 +481,7 @@ scenario("basic", function()
 	local riding, minX, maxX = 0, math.huge, -math.huge
 	for _, blob in (if drops then drops:GetChildren() else {}) do
 		local p = blob.CFrame.Position
-		if p.Y > -1000 then
+		if p.Y > -300 then -- (unused blobs wait at Y = -400)
 			riding += 1
 			local x = plotOf(alice):FindFirstChild("Origin").CFrame:PointToObjectSpace(p).X
 			minX, maxX = math.min(minX, x), math.max(maxX, x)
@@ -1692,7 +1692,13 @@ scenario("progression", function()
 	expect(reached, "every item, including the Slime Rocket, can be bought at Rebirth 3")
 	expect(hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"), "late items are built")
 	local slime = Runtime.Game().Workspace:FindFirstChild("SlimeDrops")
-	expect(slime and #slime:GetChildren() > 0, "the client shows slime blobs on the conveyors")
+	local onBelts = 0
+	for _, blob in (if slime then slime:GetChildren() else {}) do
+		if blob.CFrame.Position.Y > -300 then -- (unused blobs wait at Y = -400)
+			onBelts += 1
+		end
+	end
+	expect(onBelts > 0, "the client shows slime blobs on the conveyors (" .. onBelts .. ")")
 
 	-- What she did reached Roblox's analytics.
 	local left = cash(alice)
@@ -6848,6 +6854,7 @@ scenario("perf", function()
 	-- 1. On Roblox a model can arrive before its parts. The dropper's model
 	-- shows up empty, its parts follow, and the part's attachments come last.
 	expect(slime() == 0, "no slime before the first dropper")
+	local watchedBefore = Runtime.WatcherCount("descendants")
 	local model = game.ServerStorage.Templates:FindFirstChild("A_Dropper1"):Clone()
 	model:PivotTo(origin)
 	model:SetAttribute("Fresh", true)
@@ -6895,6 +6902,13 @@ scenario("perf", function()
 		end
 	end
 	expect(settled, "the late parts end up where they belong, visible and solid")
+	-- (The stand-in lists a watched instance's descendants every frame, so a
+	-- watch that outlived its connection would slow every later frame.)
+	local watchedAfter = Runtime.WatcherCount("descendants")
+	expect(
+		watchedAfter == watchedBefore,
+		string.format("the new item is only watched for late parts for a moment (%d watches, then %d)", watchedBefore, watchedAfter)
+	)
 	local dropPoint = model:FindFirstChild("DropPoint", true).WorldPosition
 	local drops = ws.SlimeDrops
 	local aligned = true
@@ -6952,6 +6966,47 @@ scenario("perf", function()
 	end
 	expect(bigCast, "the big parts of a machine still cast shadows")
 
+	-- Watches the droppers frame by frame for some seconds: how many blobs each
+	-- one dropped, and the most that appeared in a single frame. A new blob is
+	-- still at its dropper's mouth on the frame it appears.
+	local dropperList = {}
+	for _, item in plot.Items:GetChildren() do
+		if item:GetAttribute("Kind") == "Dropper" then
+			table.insert(dropperList, {
+				Name = item.Name,
+				Interval = item:GetAttribute("Interval"),
+				At = item:FindFirstChild("DropPoint", true).WorldPosition,
+			})
+		end
+	end
+	local function spawnsDuring(seconds: number, eachFrame: ((number) -> ())?): any
+		local result = { ByDropper = {}, Total = 0, MostInAFrame = 0 }
+		for _, d in dropperList do
+			result.ByDropper[d] = 0
+		end
+		for frame = 1, math.floor(seconds / Runtime.FrameTime + 0.5) do
+			if eachFrame then
+				eachFrame(frame)
+			end
+			Runtime.Advance(Runtime.FrameTime)
+			local inFrame = 0
+			for _, blob in ws.SlimeDrops:GetChildren() do
+				local p = blob.CFrame.Position
+				if p.Y > -300 then
+					for _, d in dropperList do
+						if (p - d.At).Magnitude < 0.06 then
+							result.ByDropper[d] += 1
+							inFrame += 1
+						end
+					end
+				end
+			end
+			result.Total += inFrame
+			result.MostInAFrame = math.max(result.MostInAFrame, inFrame)
+		end
+		return result
+	end
+
 	-- 3. Slime and popups are only made where the camera can see them.
 	Runtime.Advance(25)
 	local nearby = slime()
@@ -6963,18 +7018,33 @@ scenario("perf", function()
 	-- Buying things must not make the droppers pause or lose a popup's cash:
 	-- something on the plot changes twice a second here.
 	local before = slime()
+	local churn: any
 	local _, sellingWhileBuilding = popupsDuring(function()
-		for _ = 1, 20 do
-			local extra = roblox.Instance.new("Folder")
-			extra.Name = "JustBought"
-			extra.Parent = plot.Items
-			Runtime.Advance(0.25)
-			extra:Destroy()
-			Runtime.Advance(0.25)
-		end
+		local extra: any = nil
+		churn = spawnsDuring(10, function(frame)
+			if frame % 15 == 1 then
+				extra = roblox.Instance.new("Folder")
+				extra.Name = "JustBought"
+				extra.Parent = plot.Items
+			elseif frame % 15 == 8 then
+				extra:Destroy()
+			end
+		end)
 	end)
 	local after = slime()
-	expect(after >= before * 0.8, string.format("droppers keep their rhythm while the plot changes (%d blobs, then %d)", before, after))
+	expect(after >= before * 0.8, string.format("the slime on the belts stays while the plot changes (%d blobs, then %d)", before, after))
+	-- Every dropper drops once per Interval, whatever else changes on the plot.
+	local offBeat = {}
+	for _, d in dropperList do
+		local wantedDrops = 10 / d.Interval
+		if math.abs(churn.ByDropper[d] - wantedDrops) > 1 then
+			table.insert(offBeat, string.format("%s %d (wanted %.1f)", d.Name, churn.ByDropper[d], wantedDrops))
+		end
+	end
+	expect(
+		#dropperList >= 9 and #offBeat == 0,
+		"droppers keep their rhythm while the plot changes (off beat: " .. table.concat(offBeat, ", ") .. ")"
+	)
 	expect(sellingWhileBuilding >= 9, "sellers keep showing what they sold while the plot changes (" .. sellingWhileBuilding .. " popups)")
 
 	camera.CFrame = hub
@@ -7019,8 +7089,14 @@ scenario("perf", function()
 	expect(amount.Text == shown or amount.Text == Format.Money(cash(alice)), "and ends on the real amount (" .. amount.Text .. ")")
 
 	-- 5. A rebirth empties the factory: the old slime must not keep selling.
+	-- The droppers start again spread out, not all in the same frame.
 	camera.CFrame = home
-	Runtime.Advance(20)
+	local back = spawnsDuring(10)
+	expect(
+		back.Total >= 30 and back.MostInAFrame <= 3,
+		string.format("back from the hub, the droppers drop a few blobs at a time (%d blobs, at most %d in one frame)", back.Total, back.MostInAFrame)
+	)
+	Runtime.Advance(10)
 	expect(slime() >= 20, "slime is animated again when the player comes back")
 	data.Cash = 1e13
 	TycoonService.Refresh(alice)

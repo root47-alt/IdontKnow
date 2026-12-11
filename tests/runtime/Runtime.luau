@@ -423,15 +423,17 @@ local function safeGet(inst: any, key: string): (boolean, any)
 	end)
 end
 
-local function childSet(inst: any, deep: boolean): { [any]: boolean }
+-- The instance's children (or descendants) as a set; nil once it is destroyed.
+local function childSet(inst: any, deep: boolean): { [any]: boolean }?
 	local set = {}
 	local ok, list = pcall(function()
 		return if deep then inst:GetDescendants() else inst:GetChildren()
 	end)
-	if ok then
-		for _, c in list do
-			set[c] = true
-		end
+	if not ok then
+		return nil
+	end
+	for _, c in list do
+		set[c] = true
 	end
 	return set
 end
@@ -566,8 +568,23 @@ local function pollWatchers()
 				remove = true
 			end
 		elseif w.Kind == "children" or w.Kind == "descendants" then
-			if alive then
-				local current = childSet(w.Inst, w.Kind == "descendants")
+			local current = if alive then childSet(w.Inst, w.Kind == "descendants") else nil
+			if not current then
+				-- Gone, or destroyed (a destroyed instance still has a Parent to
+				-- read, but its children can't be listed): they all left with it.
+				local removed = w.Extra.Removed
+				for c in w.Last do
+					if removed then
+						removed:Fire(c)
+					end
+				end
+				remove = true
+			elseif not (listenerOf(w.Extra.Added) or listenerOf(w.Extra.Removed)) then
+				-- Every connection was disconnected: stop listing the children
+				-- each frame. Whoever asks for the event again gets a new watch.
+				forgetSignals(w)
+				remove = true
+			else
 				local added = w.Extra.Added
 				local removed = w.Extra.Removed
 				for c in current do
@@ -581,8 +598,6 @@ local function pollWatchers()
 					end
 				end
 				w.Last = current
-			else
-				remove = true
 			end
 		elseif w.Kind == "ancestry" then
 			if not alive then
@@ -607,6 +622,19 @@ local function pollWatchers()
 	end
 end
 
+-- How many instances are being polled for the given kind of change
+-- ("children", "descendants", "attribute", ...), so tests can check that
+-- nothing keeps watching after it disconnects.
+function Runtime.WatcherCount(kind: string): number
+	local count = 0
+	for _, w in watchers do
+		if w.Kind == kind then
+			count += 1
+		end
+	end
+	return count
+end
+
 local function watch(kind: string, inst: any, key: string?, signal: any, extra: any)
 	local last
 	if kind == "attribute" then
@@ -617,7 +645,7 @@ local function watch(kind: string, inst: any, key: string?, signal: any, extra: 
 		local ok, value = safeGet(inst, key :: string)
 		last = if ok then value else nil
 	elseif kind == "children" or kind == "descendants" then
-		last = childSet(inst, kind == "descendants")
+		last = childSet(inst, kind == "descendants") or {}
 	elseif kind == "ancestry" then
 		local _, parent = safeGet(inst, "Parent")
 		last = parent
