@@ -118,6 +118,38 @@ local function toastHeight(text: string): number
 	return math.max(TOAST_HEIGHT, math.ceil(bounds.Y) + 16)
 end
 
+-- Sizes each toast for its text at the list's width, then keeps the newest
+-- toasts that fit (always the newest one, at most MAX_TOASTS). Runs for a new
+-- toast and whenever the layout around the stack changes.
+local function fitToasts()
+	local toasts: { Frame } = {}
+	for _, child in toastList:GetChildren() do
+		if child:IsA("Frame") then
+			table.insert(toasts, child)
+		end
+	end
+	table.sort(toasts, function(a: Frame, b: Frame): boolean
+		return a.LayoutOrder > b.LayoutOrder
+	end)
+	local room = toastRoom()
+	local used = 0
+	for i, toast in toasts do
+		local label = toast:FindFirstChild("Label")
+		if label and label:IsA("TextLabel") then
+			local height = toastHeight(label.Text)
+			toast.Size = UDim2.new(1, 0, 0, height)
+			label.Size = UDim2.new(1, -TOAST_TEXT_INSET, 0, height)
+		end
+		used += toast.Size.Y.Offset + (if i > 1 then TOAST_GAP else 0)
+		if i > 1 and (i > MAX_TOASTS or used > room) then
+			for j = i, #toasts do
+				toasts[j]:Destroy()
+			end
+			break
+		end
+	end
+end
+
 function Notify.Toast(text: string, kind: string?)
 	local k = kind or "info"
 	local color = KIND_COLORS[k] or Theme.Colors.Blue
@@ -138,41 +170,20 @@ function Notify.Toast(text: string, kind: string?)
 	bar.BackgroundColor3 = color
 	Components.Corner(bar, 5)
 	bar.Parent = frame
-	placeNotices()
-	local height = toastHeight(text)
-	frame.Size = UDim2.new(1, 0, 0, height)
 	local label = Components.Label({
 		Parent = frame,
+		Name = "Label",
 		Text = text,
-		Size = UDim2.new(1, -TOAST_TEXT_INSET, 0, height),
+		Size = UDim2.new(1, -TOAST_TEXT_INSET, 0, TOAST_HEIGHT),
 		Position = UDim2.fromOffset(30, 0),
 		TextSize = TOAST_TEXT_SIZE,
 		XAlign = Enum.TextXAlignment.Left,
 		Wrapped = true,
 	})
 	label.AutomaticSize = Enum.AutomaticSize.Y
+	placeNotices()
 	frame.Parent = toastList
-	-- Keep the newest toasts that fit (always the newest one, at most 4).
-	local toasts: { Frame } = {}
-	for _, child in toastList:GetChildren() do
-		if child:IsA("Frame") then
-			table.insert(toasts, child)
-		end
-	end
-	table.sort(toasts, function(a: Frame, b: Frame): boolean
-		return a.LayoutOrder > b.LayoutOrder
-	end)
-	local room = toastRoom()
-	local used = 0
-	for i, toast in toasts do
-		used += toast.Size.Y.Offset + (if i > 1 then TOAST_GAP else 0)
-		if i > 1 and (i > MAX_TOASTS or used > room) then
-			for j = i, #toasts do
-				toasts[j]:Destroy()
-			end
-			break
-		end
-	end
+	fitToasts()
 	if k == "error" then
 		Sound.Play("Error")
 	elseif k == "reward" then
@@ -379,9 +390,12 @@ function Notify.Start()
 	announceLayout.Padding = UDim.new(0, ANNOUNCE_GAP)
 	announceLayout.Parent = announceList
 	Components.AutoScale(announceList)
-	-- Notices already up move when the menu or the top HUD changes (a boost
-	-- timer appearing, say).
-	Hud.LayoutChanged:Connect(placeNotices)
+	-- Notices already up move when the menu, the top HUD or the screen size
+	-- changes (a boost timer appearing, say), and toasts that no longer fit go.
+	Hud.LayoutChanged:Connect(function()
+		placeNotices()
+		fitToasts()
+	end)
 
 	Net.Event("Notify").OnClientEvent:Connect(function(text: string, kind: string?)
 		if kind == "alert" then

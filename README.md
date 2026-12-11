@@ -137,7 +137,8 @@ doesn't run on the machine I work on. Every build:
   closed early, unavailable, failing to play, the player leaving mid-video or
   rejoining), a full server with a 9th player waiting for a plot, and phone
   and tablet screens (phones from an iPhone SE up to a large iPhone, also with
-  a 2x boost running; tablets with and without a keyboard).
+  a 2x boost running; tablets with and without a keyboard; a computer's game
+  window resized while messages are on screen).
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

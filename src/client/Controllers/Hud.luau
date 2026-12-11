@@ -22,7 +22,7 @@ local Hud = {}
 
 Hud.Screen = nil :: ScreenGui?
 
--- Fires when the menu or the top HUD changes size or place, so the notices
+-- Fires when the menu, the top HUD or the screen changes size, so the notices
 -- around them can move.
 local layoutChanged = Instance.new("BindableEvent")
 Hud.LayoutChanged = layoutChanged.Event
@@ -208,6 +208,17 @@ function Hud.Start()
 	screen.Parent = player:WaitForChild("PlayerGui")
 	Hud.Screen = screen
 	Components.WatchViewport()
+	-- Everything scales with the screen, so a new screen size is a new layout.
+	local function watchScreen()
+		local camera = Workspace.CurrentCamera
+		if camera then
+			camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+				layoutChanged:Fire()
+			end)
+		end
+	end
+	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchScreen)
+	watchScreen()
 
 	-- Top centre: cash + income.
 	local top = Instance.new("Frame")

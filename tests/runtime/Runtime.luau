@@ -422,14 +422,81 @@ local function shallowEqual(a: { [string]: any }, b: { [string]: any }): boolean
 	return true
 end
 
+-- The context of someone still listening to this signal (the server's for
+-- the test driver), or nil if nobody is.
+local function listenerOf(signal: any): Context?
+	if not signal then
+		return nil
+	end
+	for _, conn in signal.Connections do
+		if conn.Connected and not (conn.Ctx and conn.Ctx.Dead) then
+			return conn.Ctx or serverContext
+		end
+	end
+	for _, thread in signal.Waiting do
+		local ctx = threadContext[thread]
+		if not (ctx and ctx.Dead) then
+			return ctx or serverContext
+		end
+	end
+	return nil
+end
+
+-- An instance's event is one signal for every context (the simulated clients
+-- share one DataModel), watched once. When the client that started the watch
+-- leaves, a context still listening takes it over: a later client's handler
+-- for the shared camera's ViewportSize, say.
+local function newOwner(w: Watcher): Context?
+	if w.Kind == "children" or w.Kind == "descendants" then
+		return listenerOf(w.Extra.Added) or listenerOf(w.Extra.Removed)
+	elseif w.Kind == "ancestry" then
+		return listenerOf(peekEvent(w.Inst, "Destroying")) or listenerOf(peekEvent(w.Inst, "AncestryChanged"))
+	end
+	return listenerOf(w.Signal)
+end
+
+-- Forgets the signals of a watch that ended because nobody listens any more,
+-- so a context that asks for one later gets a new one, watched again.
+local function forgetSignals(w: Watcher)
+	local map = events[w.Inst]
+	if not map then
+		return
+	end
+	local signals: { [any]: boolean } = {}
+	if w.Signal then
+		signals[w.Signal] = true
+	end
+	if type(w.Extra) == "table" then
+		for _, signal in w.Extra do
+			signals[signal] = true
+		end
+	end
+	if w.Kind == "ancestry" then
+		for _, key in { "Destroying", "AncestryChanged" } do
+			if map[key] then
+				signals[map[key]] = true
+			end
+		end
+	end
+	for key, signal in map do
+		if signals[signal] then
+			map[key] = nil
+		end
+	end
+end
+
 local function pollWatchers()
 	local i = 1
 	while i <= #watchers do
 		local w = watchers[i]
 		local alive, parent = safeGet(w.Inst, "Parent")
+		if w.Ctx ~= nil and w.Ctx.Dead then
+			w.Ctx = newOwner(w) or w.Ctx
+		end
 		local remove = w.Ctx ~= nil and w.Ctx.Dead
 		if remove then
-			-- the client that was watching has left
+			-- the client that was watching has left, and nobody else listens
+			forgetSignals(w)
 		elseif w.Kind == "attribute" then
 			if alive then
 				local value = w.Inst:GetAttribute(w.Key)
@@ -1891,10 +1958,15 @@ roblox.implementMethod("AdService", "ShowRewardedVideoAdAsync", function(_servic
 	end
 	local productId: number = reward.DevProductId
 	table.insert(Runtime.AdShows, { Time = now, Player = player, ProductId = productId, PlacementId = placementId })
-	taskLib.wait(Runtime.AdSeconds)
+	-- A player who leaves closes the video then.
 	local game = Runtime.Game()
-	if player.Parent ~= game:GetService("Players") then
-		return Enum.ShowAdResult.ShowInterrupted
+	local players = game:GetService("Players")
+	local ends = now + Runtime.AdSeconds
+	while now < ends do
+		taskLib.wait(math.min(0.05, ends - now))
+		if player.Parent ~= players then
+			return Enum.ShowAdResult.ShowInterrupted
+		end
 	end
 	local result = (Enum.ShowAdResult :: any)[Runtime.AdResult]
 	local rewarded = if Runtime.AdRewarded ~= nil then Runtime.AdRewarded else result == Enum.ShowAdResult.ShowCompleted

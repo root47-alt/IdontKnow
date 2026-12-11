@@ -77,6 +77,8 @@ local thanked: { [Player]: { [string]: boolean } } = {}
 -- purchase event to say whether that prompt bought the pass.
 local prompting: { [Player]: { [string]: boolean } } = {}
 local held: { [Player]: { [string]: boolean } } = {}
+-- Passes whose purchase is being confirmed with Roblox right now.
+local confirming: { [Player]: { [string]: boolean } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
 local warnedPasses: { [string]: boolean } = {}
 
@@ -268,6 +270,12 @@ local function passAnswered(player: Player, key: string, owns: boolean, late: bo
 	if not unknown or not unknown[key] then
 		return false
 	end
+	-- Roblox's answer can lag a purchase, so while one of this pass is being
+	-- confirmed "not owned" may be from before it: the confirmation decides.
+	local buying = confirming[player]
+	if not owns and buying and buying[key] then
+		return false
+	end
 	unknown[key] = nil
 	local passKey = key :: TycoonService.PassKey
 	if owns and not TycoonService.HasPass(player, passKey) then
@@ -289,6 +297,7 @@ local function checkPasses(player: Player)
 	end
 	unknownPasses[player] = unknown
 	local inFlight: { [string]: boolean } = {}
+	local gotAnswer: { [string]: boolean } = {}
 	local answered = 0
 	local missing: { [string]: number } = {}
 	local roundOver = false
@@ -303,6 +312,7 @@ local function checkPasses(player: Player)
 				end
 				if owns ~= nil then
 					answered += 1
+					gotAnswer[key] = true
 					-- Rewards waiting on this pass are settled straight away, so a
 					-- player who leaves soon after still has them in their save.
 					if passAnswered(player, key, owns, roundOver) then
@@ -333,7 +343,9 @@ local function checkPasses(player: Player)
 	end
 	local unreachable = false
 	for key, passId in unknown do
-		if inFlight[key] or (not missing[key] and answered == 0) then
+		if gotAnswer[key] then
+			continue -- answered while it was being bought: its confirmation decides
+		elseif inFlight[key] or (not missing[key] and answered == 0) then
 			unreachable = true -- Roblox hasn't answered (yet)
 		elseif missing[key] then
 			warnOnce(key, string.format("[MarketService] Game pass %s (id %d) does not exist. Check its Id in Config.GamePasses.", key, passId))
@@ -641,6 +653,12 @@ function MarketService.Start()
 			end
 			return
 		end
+		-- The same purchase reported again while it is being confirmed: the
+		-- first report finishes the job (rewards paid since are topped up then).
+		local busy = confirming[player]
+		if busy and busy[key] then
+			return
+		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
 		-- before asking Roblox, so a background pass check that sees the new
 		-- pass first can't count it for those rewards either.
@@ -649,7 +667,15 @@ function MarketService.Start()
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
-			if not confirmPass(player, passId) then
+			local buying = confirming[player] or {}
+			confirming[player] = buying
+			buying[key] = true
+			local confirmed = confirmPass(player, passId)
+			buying[key] = nil
+			if next(buying) == nil and confirming[player] == buying then
+				confirming[player] = nil
+			end
+			if not confirmed then
 				warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
 				if player.Parent == Players then
 					TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
@@ -703,6 +729,7 @@ function MarketService.Start()
 		end
 		held[player] = nil
 		prompting[player] = nil
+		confirming[player] = nil
 	end
 	DataService.OnReleasing(function(player)
 		releaseAllHeld(player)

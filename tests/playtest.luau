@@ -1483,6 +1483,23 @@ scenario("pass_prompts", function()
 	expect(notified(yara, "for your offline earnings") == 1, "and the same when Roblox answers after the other prompt closed")
 	Runtime.RemovePlayer(yara)
 
+	-- Uma owns no passes. She taps VIP's Buy and then Night Shift's while Roblox
+	-- can't check passes, and closes the VIP prompt: the Night Shift prompt
+	-- Roblox dropped pays nothing, and neither does Roblox's later answer.
+	Runtime.PassOutageUntil = math.huge
+	local uma = join("Uma", 2120)
+	local umaPrompted = clickBuys(uma, { "VIP", "NightShift" })
+	finished(uma, "VIP", false)
+	Runtime.Advance(5)
+	local umaEarly = notified(uma, "for your offline earnings")
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(130)
+	expect(
+		umaPrompted and umaEarly == 0 and notified(uma, "for your offline earnings") == 0 and uma:GetAttribute("Pass_NightShift") ~= true,
+		"a dropped prompt for a pass not owned tops nothing up"
+	)
+	Runtime.RemovePlayer(uma)
+
 	-- Zoe has owned Night Shift for ages too. She taps its Buy while a cash
 	-- pack's prompt is still on its way, so Roblox drops the pass prompt.
 	-- Roblox answers about Night Shift, then the cash pack's prompt closes.
@@ -1627,7 +1644,72 @@ scenario("pass_prompts", function()
 		string.format("a reward claimed while a purchase is being confirmed is topped up for it (paid %d, now %d)", annPaid, cash(ann) - annBefore)
 	)
 	Runtime.RemovePlayer(ann)
+
+	-- Abe does the same, and Roblox reports his purchase again while it is
+	-- still being confirmed: his reward is still topped up, and he is thanked
+	-- once.
+	store["Player_2113"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local abe = Runtime.AddPlayer({ Name = "Abe", UserId = 2113 })
+	Runtime.AdvanceUntil(function()
+		return abe:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(40)
+	Runtime.OwnedPasses[2113] = { [TEST_IDS.DoubleCash] = true }
+	finished(abe, "DoubleCash", true)
+	Runtime.Advance(1)
+	local abeBefore = cash(abe)
+	local abeClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(abe)
+	end, 5)
+	local abePaid = cash(abe) - abeBefore
+	Runtime.Advance(0.5)
+	local abeWaited = abe:GetAttribute("Pass_DoubleCash") ~= true
+	finished(abe, "DoubleCash", true)
+	Runtime.Advance(10)
+	expect(abeClaimed and abePaid > 0 and abeWaited, "(Abe's purchase is reported again while it is being confirmed)")
+	expect(
+		abe:GetAttribute("Pass_DoubleCash") == true
+			and notified(abe, "for your daily reward") == 1
+			and cash(abe) - abeBefore >= 2 * abePaid - 1
+			and notified(abe, "Thank you! 2x Cash is now active!") == 1,
+		string.format("a purchase reported twice still tops up a reward claimed meanwhile, once (paid %d, now %d)", abePaid, cash(abe) - abeBefore)
+	)
+	Runtime.RemovePlayer(abe)
 	Runtime.PassOutageUntil = 0
+
+	-- Bo buys 2x Cash just after joining, while Roblox is slow to answer about
+	-- it, and claims his daily reward. Roblox's first answer comes while the
+	-- purchase is being confirmed and is from before it ("not owned"): his
+	-- reward still waits for the purchase, and is topped up once it is
+	-- confirmed (and the late answer isn't taken for a wrong pass Id).
+	store["Player_2114"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local boJoined = Runtime.Now()
+	Runtime.PassHangUntil[TEST_IDS.DoubleCash] = boJoined + 8
+	local bo = Runtime.AddPlayer({ Name = "Bo", UserId = 2114 })
+	Runtime.AdvanceUntil(function()
+		return bo:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(boJoined + 3 - Runtime.Now())
+	finished(bo, "DoubleCash", true)
+	Runtime.Advance(1)
+	local boBefore = cash(bo)
+	local boClaim = Runtime.Spawn(function()
+		return remotes.ClaimDaily.OnServerInvoke(bo)
+	end)
+	Runtime.Advance(boJoined + 9 - Runtime.Now())
+	Runtime.OwnedPasses[2114] = { [TEST_IDS.DoubleCash] = true }
+	local boPaid = cash(bo) - boBefore
+	local boWaited = bo:GetAttribute("Pass_DoubleCash") ~= true
+	Runtime.Advance(10)
+	Runtime.PassHangUntil = {}
+	expect(boClaim.Done and boClaim.Results[1] == true and boClaim.Results[2] and boPaid > 0 and boWaited, "(Roblox's answer from before Bo's purchase comes while it is being confirmed)")
+	expect(
+		bo:GetAttribute("Pass_DoubleCash") == true
+			and notified(bo, "for your daily reward") == 1
+			and cash(bo) - boBefore >= 2 * boPaid - 1,
+		string.format("an answer from before a purchase doesn't cancel the top-up for a reward claimed meanwhile (paid %d, now %d)", boPaid, cash(bo) - boBefore)
+	)
+	Runtime.RemovePlayer(bo)
 
 	noUnexpectedWarnings("pass_prompts", { "Could not check pass" })
 	report("pass_prompts")
@@ -1911,6 +1993,33 @@ scenario("ads", function()
 	readyNow = ben:GetAttribute("AdReadyAt")
 	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts the wait")
 	expect((DataService.Get(ben) :: any).AdReadyAt == readyNow, "in the save too")
+	expect(savedData(4002).Data.AdReadyAt == readyNow, "which is saved with the reward")
+
+	-- The same when that reward arrives before Roblox says how the video ended:
+	-- the wait it started stays, in the save too.
+	Runtime.Advance(cooldown + 10)
+	Runtime.AdResult = "InternalError"
+	Runtime.AdRewarded = true
+	Runtime.AdReceiptFirst = true
+	readyBefore = ben:GetAttribute("AdReadyAt")
+	Runtime.Click(watch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdResult = "ShowCompleted"
+	Runtime.AdRewarded = nil
+	Runtime.AdReceiptFirst = false
+	got = receiptsFor(ben)
+	readyNow = ben:GetAttribute("AdReadyAt")
+	expect(
+		#got == 5
+			and got[5].Decision == Enum.ProductPurchaseDecision.PurchaseGranted
+			and readyNow ~= readyBefore
+			and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30,
+		"a reward that arrives before the video is reported as not completed is granted, and starts the wait"
+	)
+	expect(
+		(DataService.Get(ben) :: any).AdReadyAt == readyNow and savedData(4002).Data.AdReadyAt == readyNow,
+		"which the save keeps when the video's end comes after"
+	)
 
 	-- Buying the same product still thanks and announces it as a purchase.
 	local decision = Runtime.Await(function()
@@ -2708,6 +2817,20 @@ scenario("phone", function()
 		-- the top HUD, also when the toasts are long and wrap.
 		local LONG = "We could not confirm that purchase yet. If it is not active, please rejoin! "
 			.. "Roblox is slow right now: game passes you own will turn on as soon as it answers."
+		-- No menu button is under the notices on screen.
+		local function noticesClearOfMenu(when: string)
+			local clashes = {}
+			for name, rect in noticeRects(phone) do
+				if rect[4] > rect[2] then
+					for buttonName, buttonRect in menuButtonRects(phone, W, H) do
+						if not apart(rect, buttonRect) then
+							table.insert(clashes, buttonName .. "/" .. name)
+						end
+					end
+				end
+			end
+			expect(#clashes == 0, string.format("at %dx%d%s the notices keep clear of the menu (%s)", W, H, when, table.concat(clashes, ", ")))
+		end
 		local function toastsClearOfAnnouncement(when: string)
 			for _, text in { "Toast", LONG } do
 				Runtime.Advance(6)
@@ -2734,42 +2857,141 @@ scenario("phone", function()
 					end
 				end
 				expect(#covered == 0, string.format("at %dx%d%s %s keep off the top HUD (%s)", W, H, when, kind, table.concat(covered, ", ")))
+				noticesClearOfMenu(when .. " with an announcement and " .. kind)
 			end
 		end
 		toastsClearOfAnnouncement("")
 		-- A 2x boost adds its timer to the top HUD, which pushes the rebirth bar
-		-- down: announcements already on screen move down with it.
-		Runtime.Advance(6)
-		Runtime.Await(function()
-			TycoonService.Announce("Someone bought VIP!")
-		end, 5)
-		Runtime.Advance(0.5)
-		Runtime.Await(function()
-			local data = DataService.Get(phone)
-			if data then
-				data.BoostSeconds = 600
-				TycoonService.Refresh(phone)
-			end
-		end, 5)
-		Runtime.Advance(1)
-		local boostPill = gui(phone).HUD.Top:FindFirstChild("Boost")
-		expect(boostPill and boostPill.Visible, string.format("(at %dx%d the boost timer shows)", W, H))
-		local shown = noticeRects(phone).Announcements
-		local covered = {}
-		for hudName, hudRect in topHudRects(phone, W) do
-			if not apart(shown, hudRect) then
-				table.insert(covered, hudName)
-			end
+		-- down: an announcement already on screen moves down with it, and toasts
+		-- already up that no longer fit under it make way (long ones too).
+		local function setBoost(seconds: number)
+			Runtime.Await(function()
+				local data = DataService.Get(phone)
+				if data then
+					data.BoostSeconds = seconds
+					TycoonService.Refresh(phone)
+				end
+			end, 5)
+			Runtime.Advance(1)
 		end
-		expect(shown[4] > shown[2], string.format("(at %dx%d an announcement is up when the boost starts)", W, H))
-		expect(#covered == 0, string.format("at %dx%d an announcement up when a boost starts moves off the top HUD (%s)", W, H, table.concat(covered, ", ")))
+		for _, text in { "Toast", LONG } do
+			setBoost(0)
+			Runtime.Advance(9)
+			Runtime.Await(function()
+				TycoonService.Announce("Someone bought VIP!")
+			end, 5)
+			Runtime.Advance(0.5)
+			Runtime.Await(function()
+				for i = 1, 4 do
+					TycoonService.Notify(phone, text .. " " .. i, "info")
+				end
+			end, 5)
+			Runtime.Advance(0.5)
+			setBoost(600)
+			local kind = if text == LONG then "long toasts" else "toasts"
+			local boostPill = gui(phone).HUD.Top:FindFirstChild("Boost")
+			local rects = noticeRects(phone)
+			expect(
+				boostPill and boostPill.Visible and rects.Announcements[4] > rects.Announcements[2] and rects.Toasts[4] > rects.Toasts[2],
+				string.format("(at %dx%d an announcement and %s are up when the boost timer shows)", W, H, kind)
+			)
+			for name, rect in rects do
+				local covered = {}
+				for hudName, hudRect in topHudRects(phone, W) do
+					if not apart(rect, hudRect) then
+						table.insert(covered, hudName)
+					end
+				end
+				expect(
+					#covered == 0 and rect[1] >= 0 and rect[3] <= W and rect[2] >= inset and rect[4] <= H,
+					string.format(
+						"at %dx%d %s up when a boost starts move off the top HUD (%s), on screen",
+						W,
+						H,
+						if name == "Toasts" then kind else "announcements",
+						table.concat(covered, ", ")
+					)
+				)
+			end
+			expect(apart(rects.Announcements, rects.Toasts), string.format("at %dx%d %s up when a boost starts make way for the announcement", W, H, kind))
+			noticesClearOfMenu(" when a boost starts under " .. kind)
+		end
 		toastsClearOfAnnouncement(" with a boost")
 		checkLayout(8)
+		-- With no announcement or boost timer up, the toasts can stack higher: a
+		-- full stack keeps clear of the menu and the top HUD too.
+		setBoost(0)
+		Runtime.Advance(9)
+		Runtime.Await(function()
+			for i = 1, 4 do
+				TycoonService.Notify(phone, "Toast " .. i, "info")
+			end
+		end, 5)
+		Runtime.Advance(0.5)
+		local stack = noticeRects(phone).Toasts
+		local stacked = 0
+		for _, child in gui(phone).Notifications.Toasts:GetChildren() do
+			if child:IsA("Frame") then
+				stacked += 1
+			end
+		end
+		local stackCovers = {}
+		for hudName, hudRect in topHudRects(phone, W) do
+			if not apart(stack, hudRect) then
+				table.insert(stackCovers, hudName)
+			end
+		end
+		expect(
+			stacked >= 3 and stack[1] >= 0 and stack[3] <= W and stack[2] >= inset and stack[4] <= H and #stackCovers == 0,
+			string.format("at %dx%d a stack of %d toasts is on screen and off the top HUD (%s)", W, H, stacked, table.concat(stackCovers, ", "))
+		)
+		noticesClearOfMenu(string.format(" with %d toasts and no announcement", stacked))
 		local notices = gui(phone).Notifications
 		expect(notices.Toasts.ZIndex > notices.Announcements.ZIndex, "toasts draw over announcements where they meet")
 		Runtime.RemovePlayer(phone)
 		Runtime.Advance(2)
 	end
+
+	-- A computer whose game window is resized: the top HUD scales with the
+	-- screen, and notices already up move with it and stay on screen.
+	W, H = 1280, 720
+	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium, Enum.PreferredInput.KeyboardAndMouse)
+	local resized = join("Resized")
+	for _, size in { { 1920, 1080 }, { 1024, 600 }, { 1280, 720 } } do
+		Runtime.Advance(9)
+		Runtime.Await(function()
+			for _, text in { "Someone bought 2x Cash!", "Someone just reached Rebirth 5!" } do
+				TycoonService.Announce(text)
+			end
+			for i = 1, 4 do
+				TycoonService.Notify(resized, "Toast " .. i, "info")
+			end
+		end, 5)
+		Runtime.Advance(0.5)
+		W, H = size[1], size[2]
+		setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium)
+		local hud = topHudRects(resized, W)
+		for name, rect in noticeRects(resized) do
+			local covered = {}
+			for hudName, hudRect in hud do
+				if not apart(rect, hudRect) then
+					table.insert(covered, hudName)
+				end
+			end
+			expect(
+				rect[4] > rect[2] and rect[1] >= 0 and rect[3] <= W and rect[2] >= inset and rect[4] <= H and #covered == 0,
+				string.format(
+					"when the window is resized to %dx%d the %s already up stay on screen and off the top HUD (%s)",
+					W,
+					H,
+					string.lower(name),
+					table.concat(covered, ", ")
+				)
+			)
+		end
+	end
+	Runtime.RemovePlayer(resized)
+	Runtime.Advance(2)
 	noUnexpectedWarnings("phone")
 	report("phone")
 end)
