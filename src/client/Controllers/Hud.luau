@@ -44,8 +44,13 @@ local MENU_GAP = 12
 local CASH_WIDTH = 340 -- the cash counter, centred at the top
 
 local TOP_Y = 6
+local REBIRTH_Y = 108 -- the rebirth bar's place in the top HUD
+local BOOST_ROW = 38 -- how far the boost timer pushes it down
+-- The rebirth bar opens the Rebirth window, so on a compact screen (a phone)
+-- it is finger-sized.
+local rebirthHeight = 62
 -- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
-local topContentHeight = 170
+local topContentHeight = REBIRTH_Y + rebirthHeight
 
 local function num(name: string): number
 	local v = player:GetAttribute(name)
@@ -72,6 +77,17 @@ local function isSmallTouchScreen(): boolean
 	return ok and small == true
 end
 
+-- Whether the player mainly plays by touch (a phone or a tablet).
+local function usesTouch(): boolean
+	local ok, input = pcall(function()
+		return UserInputService.PreferredInput
+	end)
+	if ok and input ~= nil then
+		return input == Enum.PreferredInput.Touch
+	end
+	return UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+end
+
 -- The menu is as big as its visible buttons, so it can be centred and placed exactly.
 local function sizeMenu()
 	local shown = 0
@@ -95,9 +111,9 @@ end
 local function placeMenu()
 	if isSmallTouchScreen() then
 		-- Two short rows, well above the jump button, if they fit beside the
-		-- cash counter; on narrower phones, rows of three.
-		local camera = Workspace.CurrentCamera
-		local width = if camera then camera.ViewportSize.X else 0
+		-- cash counter; on narrower phones, rows of three. (The width is our
+		-- ScreenGui's: on a phone with a notch that is less than the screen's.)
+		local width = Components.UsableSize().X
 		local s = Components.CurrentScale()
 		local room = width / 2 - (CASH_WIDTH / 2 + 8) * s - 14
 		menuColumns = if (4 * (MENU_CELL + MENU_GAP) - MENU_GAP) * s <= room then 4 else 3
@@ -168,8 +184,7 @@ function Hud.MenuBox(): MenuBox?
 		return nil
 	end
 	local s = Components.CurrentScale()
-	local camera = Workspace.CurrentCamera
-	local width = if camera then camera.ViewportSize.X else 0
+	local width = Components.UsableSize().X
 	return {
 		Left = width + menu.Position.X.Offset - menu.Size.X.Offset * s,
 		Bottom = menu.Position.Y.Offset + menu.Size.Y.Offset * s,
@@ -207,18 +222,24 @@ function Hud.Start()
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = player:WaitForChild("PlayerGui")
 	Hud.Screen = screen
-	Components.WatchViewport()
-	-- Everything scales with the screen, so a new screen size is a new layout.
-	local function watchScreen()
-		local camera = Workspace.CurrentCamera
-		if camera then
-			camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-				layoutChanged:Fire()
-			end)
+	-- Windows are sized for the screen when they are built, so give Roblox a
+	-- few frames to size the new ScreenGui if it hasn't yet.
+	for _ = 1, 10 do
+		if screen.AbsoluteSize.X > 1 and screen.AbsoluteSize.Y > 1 then
+			break
 		end
+		RunService.RenderStepped:Wait()
 	end
-	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchScreen)
-	watchScreen()
+	-- Everything scales with the screen, so a new screen size is a new layout.
+	-- The size to follow is the ScreenGui's, not the camera's viewport: on a
+	-- phone with a notch Roblox keeps the ScreenGui inside the safe area.
+	Components.UseScreen(screen):Connect(function()
+		layoutChanged:Fire()
+	end)
+	if Components.IsCompact() then
+		rebirthHeight = Components.TouchButton
+		topContentHeight = REBIRTH_Y + rebirthHeight
+	end
 
 	-- Top centre: cash + income.
 	local top = Instance.new("Frame")
@@ -278,7 +299,7 @@ function Hud.Start()
 	boostPill.Name = "Boost"
 	boostPill.AnchorPoint = Vector2.new(0.5, 0)
 	boostPill.Position = UDim2.new(0.5, 0, 0, 108)
-	boostPill.Size = UDim2.fromOffset(230, 34)
+	boostPill.Size = UDim2.fromOffset(270, 34)
 	boostPill.BackgroundColor3 = Color3.new(1, 1, 1)
 	boostPill.Visible = false
 	Components.Corner(boostPill, 17)
@@ -288,8 +309,10 @@ function Hud.Start()
 	local boostLabel = Components.Label({
 		Parent = boostPill,
 		Text = "🚀 2x CASH",
-		Size = UDim2.fromScale(1, 1),
+		Size = UDim2.new(1, -20, 0, 34),
+		Position = UDim2.fromOffset(10, 0),
 		TextSize = 22,
+		Fit = true, -- "2x CASH 1h 59m" is long
 	})
 
 	-- Rebirth progress, under the cash (the top-right corner belongs to Roblox's player list).
@@ -298,8 +321,8 @@ function Hud.Start()
 	rebirthBox.AutoButtonColor = false
 	rebirthBox.Text = ""
 	rebirthBox.AnchorPoint = Vector2.new(0.5, 0)
-	rebirthBox.Position = UDim2.new(0.5, 0, 0, 108)
-	rebirthBox.Size = UDim2.fromOffset(270, 62)
+	rebirthBox.Position = UDim2.new(0.5, 0, 0, REBIRTH_Y)
+	rebirthBox.Size = UDim2.fromOffset(270, rebirthHeight)
 	rebirthBox.BackgroundColor3 = Theme.Colors.Outline
 	rebirthBox.BackgroundTransparency = 0.2
 	Components.Corner(rebirthBox, 14)
@@ -315,7 +338,7 @@ function Hud.Start()
 	local barBack = Instance.new("Frame")
 	barBack.Name = "Bar"
 	barBack.Position = UDim2.fromOffset(10, 34)
-	barBack.Size = UDim2.new(1, -20, 0, 18)
+	barBack.Size = UDim2.new(1, -20, 0, rebirthHeight - 44)
 	barBack.BackgroundColor3 = Color3.fromRGB(70, 60, 110)
 	Components.Corner(barBack, 9)
 	barBack.Parent = rebirthBox
@@ -329,7 +352,7 @@ function Hud.Start()
 		Parent = barBack,
 		Text = "0%",
 		Size = UDim2.fromScale(1, 1),
-		TextSize = 17,
+		TextSize = if rebirthHeight > 62 then 20 else 17,
 		ZIndex = 2,
 	})
 
@@ -343,10 +366,7 @@ function Hud.Start()
 	menuLayout.CellPadding = UDim2.fromOffset(MENU_GAP, MENU_GAP)
 	menuLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	menuLayout.Parent = menu
-	local function screenKnown(): boolean
-		local camera = Workspace.CurrentCamera
-		return camera ~= nil and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1
-	end
+	local screenKnown = Components.ScreenKnown
 	placeMenu()
 	if not screenKnown() then
 		-- Right after joining the screen size can still be unknown: decide once it is.
@@ -362,6 +382,9 @@ function Hud.Start()
 	Components.AutoScale(menu)
 
 	Hud.RebirthButton = rebirthBox
+
+	-- Players on a touch screen tap; they don't click.
+	local readyText = if usesTouch() then "REBIRTH READY! (tap)" else "REBIRTH READY! (click)"
 
 	-- Smoothly count the cash display up/down to the real value. This runs
 	-- every frame, so each label is formatted and written only when the number
@@ -401,8 +424,9 @@ function Hud.Start()
 		if boostPill.Visible ~= boosted then
 			boostPill.Visible = boosted
 			-- Make room for the boost timer above the rebirth bar.
-			rebirthBox.Position = UDim2.new(0.5, 0, 0, if boosted then 146 else 108)
-			topContentHeight = if boosted then 208 else 170
+			local y = if boosted then REBIRTH_Y + BOOST_ROW else REBIRTH_Y
+			rebirthBox.Position = UDim2.new(0.5, 0, 0, y)
+			topContentHeight = y + rebirthHeight
 			layoutChanged:Fire()
 		end
 		if boosted and boost ~= drawnBoost then
@@ -422,7 +446,7 @@ function Hud.Start()
 		if percent ~= drawnPercent or price ~= drawnPrice or rebirths ~= drawnRebirths then
 			drawnPercent, drawnPrice, drawnRebirths = percent, price, rebirths
 			if ready then
-				Components.SetText(barText, "REBIRTH READY! (click)")
+				Components.SetText(barText, readyText)
 				Components.SetText(rebirthTitle, "♻️ Rebirth " .. tostring(rebirths + 1))
 			else
 				barFill.BackgroundColor3 = Theme.Colors.Purple

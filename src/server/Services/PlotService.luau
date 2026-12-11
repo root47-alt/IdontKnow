@@ -105,7 +105,8 @@ local function notifyWrongPlot(player: Player, plot: Plot)
 	if own then
 		text ..= " Yours is Factory #" .. tostring(own.Id) .. "."
 	end
-	Net.Event("Notify"):FireClient(player, text, "error")
+	-- (false: the text names a player, so it must not be translated)
+	Net.Event("Notify"):FireClient(player, text, "error", false)
 end
 
 ---------------------------------------------------------------------------

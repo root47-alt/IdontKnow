@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
+local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local UI = script.Parent.Parent:WaitForChild("UI")
@@ -85,7 +86,7 @@ function Shop.Refresh()
 		if reward then
 			local info = card.Info :: Config.ProductInfo
 			if info.IncomeMinutes then
-				local amount = math.max(info.Minimum or 0, incomeNumber * info.IncomeMinutes * 60)
+				local amount = Logic.CashPackAmount(info, incomeNumber)
 				Components.SetText(reward, "Get " .. Format.Money(amount) .. " now!")
 			elseif info.BoostSeconds then
 				Components.SetText(reward, "Lasts " .. Format.Time(info.BoostSeconds))
@@ -118,7 +119,51 @@ local function buy(card: Card)
 	end
 end
 
+-- Where a card's parts go. A standard card is a tall tile: icon, name,
+-- description, then the price button along the bottom. On a compact screen
+-- (see Components.IsCompact) it is a wide row with a finger-sized price button
+-- on the right, so more than one card shows on a short phone screen.
+local function cardLayout()
+	local buy = Components.ButtonHeight(56)
+	if Components.IsCompact() then
+		local textWidth = UDim.new(1, -294) -- between the icon and the button
+		return {
+			Cell = UDim2.new(1, -4, 0, buy + 20),
+			IconSize = UDim2.new(0, 64, 1, 0),
+			IconPosition = UDim2.fromOffset(8, 0),
+			NameSize = UDim2.new(0.5, -147, 0, 30),
+			NamePosition = UDim2.fromOffset(80, 6),
+			TextAlign = Enum.TextXAlignment.Left,
+			DescriptionSize = UDim2.new(textWidth.Scale, textWidth.Offset, 0, 54),
+			DescriptionPosition = UDim2.fromOffset(80, 38),
+			RewardSize = UDim2.new(0.5, -147, 0, 30),
+			RewardPosition = UDim2.new(0.5, -67, 0, 6),
+			RewardAlign = Enum.TextXAlignment.Right,
+			ButtonSize = UDim2.fromOffset(190, buy),
+			ButtonPosition = UDim2.new(1, -10, 0.5, 0),
+			ButtonAnchor = Vector2.new(1, 0.5),
+		}
+	end
+	return {
+		Cell = UDim2.fromOffset(255, 278),
+		IconSize = UDim2.new(1, 0, 0, 56),
+		IconPosition = UDim2.fromOffset(0, 6),
+		NameSize = UDim2.new(1, -16, 0, 30),
+		NamePosition = UDim2.fromOffset(8, 62),
+		TextAlign = Enum.TextXAlignment.Center,
+		DescriptionSize = UDim2.new(1, -20, 0, 68),
+		DescriptionPosition = UDim2.fromOffset(10, 94),
+		RewardSize = UDim2.new(1, -16, 0, 24),
+		RewardPosition = UDim2.new(0, 8, 1, -buy - 34),
+		RewardAlign = Enum.TextXAlignment.Center,
+		ButtonSize = UDim2.new(1, -24, 0, buy),
+		ButtonPosition = UDim2.new(0.5, 0, 1, -10),
+		ButtonAnchor = Vector2.new(0.5, 1),
+	}
+end
+
 local function makeCard(parent: Instance, key: string, info: any, isPass: boolean, order: number)
+	local layout = cardLayout()
 	local frame = Instance.new("Frame")
 	frame.Name = key
 	frame.LayoutOrder = order
@@ -127,23 +172,25 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 	Components.Stroke(frame, 3)
 	frame.Parent = parent
 
-	Components.Label({ Parent = frame, Text = info.Icon, Size = UDim2.new(1, 0, 0, 56), Position = UDim2.fromOffset(0, 6), TextSize = 46 })
+	Components.Label({ Parent = frame, Text = info.Icon, Size = layout.IconSize, Position = layout.IconPosition, TextSize = 46 })
 	Components.Label({
 		Parent = frame,
 		Text = info.Name,
-		Size = UDim2.new(1, -16, 0, 30),
-		Position = UDim2.fromOffset(8, 62),
+		Size = layout.NameSize,
+		Position = layout.NamePosition,
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
+		XAlign = layout.TextAlign,
 		Fit = true,
 	})
 	Components.Label({
 		Parent = frame,
 		Text = info.Description,
-		Size = UDim2.new(1, -20, 0, 68),
-		Position = UDim2.fromOffset(10, 94),
+		Size = layout.DescriptionSize,
+		Position = layout.DescriptionPosition,
 		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
+		XAlign = layout.TextAlign,
 		Wrapped = true,
 		YAlign = Enum.TextYAlignment.Top,
 		Fit = true,
@@ -153,10 +200,11 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 		rewardLabel = Components.Label({
 			Parent = frame,
 			Text = "",
-			Size = UDim2.new(1, -16, 0, 24),
-			Position = UDim2.new(0, 8, 1, -82),
+			Size = layout.RewardSize,
+			Position = layout.RewardPosition,
 			TextSize = 20,
 			Color = Theme.Colors.GreenDark,
+			XAlign = layout.RewardAlign,
 			Fit = true,
 		})
 	end
@@ -164,9 +212,9 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 	local button = Components.Button({
 		Parent = frame,
 		Text = "R$",
-		Size = UDim2.new(1, -24, 0, 48),
-		Position = UDim2.new(0.5, 0, 1, -10),
-		AnchorPoint = Vector2.new(0.5, 1),
+		Size = layout.ButtonSize,
+		Position = layout.ButtonPosition,
+		AnchorPoint = layout.ButtonAnchor,
 		Color = Theme.Colors.Green,
 		TextSize = 26,
 		OnClick = function()
@@ -197,31 +245,26 @@ end
 
 function Shop.Start()
 	local screen = Hud.Screen :: ScreenGui
-	local panel = Components.Panel(screen, "🛒 Shop", Theme.Colors.Gold, Vector2.new(900, 480))
+	local size = Components.WindowSize(Vector2.new(900, 480), Vector2.new(1000, 540))
+	local panel = Components.Panel(screen, "🛒 Shop", Theme.Colors.Gold, size)
 	Shop.Panel = panel
 
+	local tabHeight = Components.ButtonHeight(56)
 	local tabs = Instance.new("Frame")
 	tabs.Name = "Tabs"
 	tabs.BackgroundTransparency = 1
-	tabs.Size = UDim2.new(1, 0, 0, 54)
+	tabs.Size = UDim2.new(1, 0, 0, tabHeight)
 	tabs.Parent = panel.Content
 
+	local cell = cardLayout().Cell
+	local gap = if Components.IsCompact() then 10 else 16
 	local function scroller(name: string): ScrollingFrame
-		local s = Instance.new("ScrollingFrame")
-		s.Name = name
-		s.BackgroundTransparency = 1
-		s.Position = UDim2.fromOffset(0, 64)
-		s.Size = UDim2.new(1, 0, 1, -64)
-		s.ScrollBarThickness = 10
-		s.ScrollBarImageColor3 = Theme.Colors.GrayDark
-		s.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
-		s.AutomaticCanvasSize = Enum.AutomaticSize.Y
-		s.CanvasSize = UDim2.new()
-		s.BorderSizePixel = 0
-		s.Parent = panel.Content
+		local s = Components.Scroller(panel.Content, name)
+		s.Position = UDim2.fromOffset(0, tabHeight + 8)
+		s.Size = UDim2.new(1, 0, 1, -tabHeight - 8)
 		local grid = Instance.new("UIGridLayout")
-		grid.CellSize = UDim2.fromOffset(255, 270)
-		grid.CellPadding = UDim2.fromOffset(16, 16)
+		grid.CellSize = cell
+		grid.CellPadding = UDim2.fromOffset(gap, gap)
 		grid.SortOrder = Enum.SortOrder.LayoutOrder
 		grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 		grid.Parent = s
@@ -280,6 +323,21 @@ function Shop.Start()
 	player:GetAttributeChangedSignal("Income"):Connect(function()
 		if panel.IsOpen() then
 			Shop.Refresh()
+		end
+	end)
+	-- The cash packs are worked out without the 2x boost, and the server says
+	-- the income has changed before it says the boost has: work them out again
+	-- when a boost starts or ends, or they would show double or half.
+	local wasBoosted = player:GetAttribute("BoostSeconds")
+	local boosted = type(wasBoosted) == "number" and wasBoosted > 0
+	player:GetAttributeChangedSignal("BoostSeconds"):Connect(function()
+		local seconds = player:GetAttribute("BoostSeconds")
+		local now = type(seconds) == "number" and seconds > 0
+		if now ~= boosted then
+			boosted = now
+			if panel.IsOpen() then
+				Shop.Refresh()
+			end
 		end
 	end)
 

@@ -181,10 +181,11 @@ SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 
-# Interface layout previews without Studio (also screens_narrow, screens_ads_pc
-# and screens_ads_phone). The preview names anything that sticks out of its window.
+# Interface layout previews without Studio (also screens_narrow, ui_small,
+# screens_ads_pc and screens_ads_phone). The preview names anything that sticks
+# out of its window and, with --min-tap 44, every button too small for a finger.
 lune run tests/playtest.luau screens_pc && lune run tests/playtest.luau screens_phone
-python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.ttf
+python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.ttf --min-tap 44
 ```
 
 - `src/server`: the services that run the game (saving, plots, economy, shop, rewards, leaderboards).

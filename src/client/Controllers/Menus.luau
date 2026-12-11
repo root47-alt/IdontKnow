@@ -52,13 +52,19 @@ local UNLOCKS = {
 ---------------------------------------------------------------------------
 
 local function buildRebirth(screen: ScreenGui)
-	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, Vector2.new(620, 440))
+	-- On a compact screen the same rows sit closer together, in a wider window,
+	-- above a finger-sized button.
+	local small = Components.IsCompact()
+	local size = Components.WindowSize(Vector2.new(620, 440), Vector2.new(760, 402))
+	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, size)
 	local c = panel.Content
+	local rowY = if small then { 0, 40, 74, 122, 162 } else { 0, 44, 82, 142, 190 }
+	local rowHeight = if small then { 40, 32, 44, 36, 52 } else { 44, 36, 54, 40, 64 }
 
 	local title = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 44),
+		Size = UDim2.new(1, 0, 0, rowHeight[1]),
 		TextSize = 36,
 		Color = Theme.Colors.PurpleDark,
 		Fit = true,
@@ -66,8 +72,8 @@ local function buildRebirth(screen: ScreenGui)
 	local mult = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, 0, 0, 36),
-		Position = UDim2.fromOffset(0, 44),
+		Size = UDim2.new(1, 0, 0, rowHeight[2]),
+		Position = UDim2.fromOffset(0, rowY[2]),
 		TextSize = 28,
 		Color = Theme.Colors.GreenDark,
 		Fit = true,
@@ -75,16 +81,16 @@ local function buildRebirth(screen: ScreenGui)
 	local unlock = Components.Label({
 		Parent = c,
 		Text = "",
-		Size = UDim2.new(1, -20, 0, 54),
-		Position = UDim2.fromOffset(10, 82),
+		Size = UDim2.new(1, -20, 0, rowHeight[3]),
+		Position = UDim2.fromOffset(10, rowY[3]),
 		TextSize = 23,
 		Color = Theme.Colors.PinkDark,
 		Wrapped = true,
 		Fit = true,
 	})
 	local barBack = Instance.new("Frame")
-	barBack.Position = UDim2.fromOffset(20, 142)
-	barBack.Size = UDim2.new(1, -40, 0, 40)
+	barBack.Position = UDim2.fromOffset(20, rowY[4])
+	barBack.Size = UDim2.new(1, -40, 0, rowHeight[4])
 	barBack.BackgroundColor3 = Color3.fromRGB(210, 204, 240)
 	Components.Corner(barBack, 20)
 	Components.Stroke(barBack, 3)
@@ -98,8 +104,8 @@ local function buildRebirth(screen: ScreenGui)
 	Components.Label({
 		Parent = c,
 		Text = "Rebirthing resets your cash and machines.\nYou keep your rebirths, game passes, codes and daily streak.",
-		Size = UDim2.new(1, -20, 0, 64),
-		Position = UDim2.fromOffset(10, 190),
+		Size = UDim2.new(1, -20, 0, rowHeight[5]),
+		Position = UDim2.fromOffset(10, rowY[5]),
 		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
 		Wrapped = true,
@@ -110,8 +116,8 @@ local function buildRebirth(screen: ScreenGui)
 	button = Components.Button({
 		Parent = c,
 		Text = "REBIRTH!",
-		Size = UDim2.fromOffset(300, 70),
-		Position = UDim2.new(0.5, 0, 1, -6),
+		Size = UDim2.fromOffset(if small then 360 else 300, Components.ButtonHeight(70)),
+		Position = UDim2.new(0.5, 0, 1, if small then -2 else -6),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Green,
 		TextSize = 36,
@@ -153,19 +159,25 @@ local function buildRebirth(screen: ScreenGui)
 		Hud.SetBadge("Rebirth", progress >= 1)
 	end
 	panel.OnOpen(refresh)
-	player:GetAttributeChangedSignal("Cash"):Connect(function()
+	-- The "!" on the menu button: also right at the start (a player who joins
+	-- with enough cash) and when the price arrives or changes, not only when
+	-- the cash changes.
+	local function update()
 		if panel.IsOpen() then
 			refresh()
 		else
 			local price = num("RebirthPrice")
 			Hud.SetBadge("Rebirth", price > 0 and num("Cash") >= price)
 		end
-	end)
+	end
+	player:GetAttributeChangedSignal("Cash"):Connect(update)
+	player:GetAttributeChangedSignal("RebirthPrice"):Connect(update)
 	player:GetAttributeChangedSignal("Rebirths"):Connect(refresh)
 
 	Hud.AddMenuButton("Rebirth", "♻️", "Rebirth", Theme.Colors.Purple, 2, function()
 		Components.Toggle(panel)
 	end)
+	update()
 	local rebirthButton = Hud.RebirthButton
 	if rebirthButton then
 		rebirthButton.Activated:Connect(function()
@@ -188,7 +200,8 @@ local function describeDaily(index: number): string
 end
 
 local function buildDaily(screen: ScreenGui)
-	local panel = Components.Panel(screen, "📅 Daily Reward", Theme.Colors.Green, Vector2.new(820, 400))
+	local size = Components.WindowSize(Vector2.new(820, 400), Vector2.new(820, 388))
+	local panel = Components.Panel(screen, "📅 Daily Reward", Theme.Colors.Green, size)
 	local c = panel.Content
 
 	local row = Instance.new("Frame")
@@ -243,7 +256,7 @@ local function buildDaily(screen: ScreenGui)
 		Parent = c,
 		Text = "",
 		Size = UDim2.new(1, 0, 0, 36),
-		Position = UDim2.fromOffset(0, 176),
+		Position = UDim2.fromOffset(0, if Components.IsCompact() then 163 else 176),
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
 		Fit = true,
@@ -253,8 +266,8 @@ local function buildDaily(screen: ScreenGui)
 	claim = Components.Button({
 		Parent = c,
 		Text = "CLAIM!",
-		Size = UDim2.fromOffset(300, 64),
-		Position = UDim2.new(0.5, 0, 1, -6),
+		Size = UDim2.fromOffset(if Components.IsCompact() then 360 else 300, Components.ButtonHeight(64)),
+		Position = UDim2.new(0.5, 0, 1, if Components.IsCompact() then -2 else -6),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Green,
 		TextSize = 36,
@@ -352,8 +365,18 @@ local function clock(seconds: number): string
 end
 
 local function buildGifts(screen: ScreenGui)
-	local panel = Components.Panel(screen, "🎁 Free Gifts", Theme.Colors.Gold, Vector2.new(720, 494))
+	-- Standard: tall tiles (icon, reward, button), four in a row. On a compact
+	-- screen: short, wide tiles with the icon beside the reward and a
+	-- finger-sized button, in a list that scrolls if the screen is too short.
+	local small = Components.IsCompact()
+	local size = Components.WindowSize(Vector2.new(720, 518), Vector2.new(980, 410))
+	local panel = Components.Panel(screen, "🎁 Free Gifts", Theme.Colors.Gold, size)
 	local c = panel.Content
+	local openHeight = Components.ButtonHeight(56)
+	local columns = 4
+	local cellGap = 10
+	local cellWidth = if small then math.floor((size.X - Components.PanelChrome().X - 14 - (columns - 1) * cellGap) / columns) else 150
+	local cellHeight = if small then openHeight + 50 else 180
 	Components.Label({
 		Parent = c,
 		Text = "Play to open gifts! New ones every time you join.",
@@ -363,15 +386,13 @@ local function buildGifts(screen: ScreenGui)
 		Wrapped = true,
 		Fit = true,
 	})
-	local grid = Instance.new("Frame")
-	grid.BackgroundTransparency = 1
-	grid.Size = UDim2.new(1, 0, 1, -44)
-	grid.Position = UDim2.fromOffset(0, 44)
-	grid.Parent = c
+	local grid = Components.Scroller(c, "Gifts")
+	grid.Size = UDim2.new(1, 0, 1, -40)
+	grid.Position = UDim2.fromOffset(0, 40)
 	local layout = Instance.new("UIGridLayout")
-	layout.CellSize = UDim2.fromOffset(150, 168)
-	layout.CellPadding = UDim2.fromOffset(10, 10)
-	layout.FillDirectionMaxCells = 4
+	layout.CellSize = UDim2.fromOffset(cellWidth, cellHeight)
+	layout.CellPadding = UDim2.fromOffset(cellGap, cellGap)
+	layout.FillDirectionMaxCells = columns
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = grid
@@ -395,15 +416,15 @@ local function buildGifts(screen: ScreenGui)
 		Components.Label({
 			Parent = tile,
 			Text = if def.BoostSeconds and not def.IncomeMinutes then "⚡" else "🎁",
-			Size = UDim2.new(1, 0, 0, 44),
-			Position = UDim2.fromOffset(0, 4),
-			TextSize = 36,
+			Size = if small then UDim2.fromOffset(40, 40) else UDim2.new(1, 0, 0, 44),
+			Position = UDim2.fromOffset(if small then 4 else 0, if small then 2 else 4),
+			TextSize = if small then 30 else 36,
 		})
 		Components.Label({
 			Parent = tile,
 			Text = describeGift(index),
-			Size = UDim2.new(1, -8, 0, 64),
-			Position = UDim2.fromOffset(4, 48),
+			Size = if small then UDim2.new(1, -52, 0, 40) else UDim2.new(1, -8, 0, 64),
+			Position = if small then UDim2.fromOffset(46, 2) else UDim2.fromOffset(4, 48),
 			TextSize = 18,
 			Color = Theme.Colors.GrayDark,
 			Wrapped = true,
@@ -413,8 +434,8 @@ local function buildGifts(screen: ScreenGui)
 			Parent = tile,
 			Name = "Open",
 			Text = "",
-			Size = UDim2.new(1, -16, 0, 44),
-			Position = UDim2.new(0.5, 0, 1, -8),
+			Size = UDim2.new(1, -16, 0, openHeight),
+			Position = UDim2.new(0.5, 0, 1, if small then -6 else -8),
 			AnchorPoint = Vector2.new(0.5, 1),
 			Color = Theme.Colors.Gray,
 			TextSize = 24,
@@ -520,7 +541,8 @@ local function buildVideo(screen: ScreenGui)
 		return -- no reward set up: no button, and Roblox is never asked for ads
 	end
 	local reward: Config.ProductInfo = found
-	local panel = Components.Panel(screen, "📺 Free Cash", Theme.Colors.Red, Vector2.new(560, 380))
+	local size = Components.WindowSize(Vector2.new(560, 380), Vector2.new(640, 352))
+	local panel = Components.Panel(screen, "📺 Free Cash", Theme.Colors.Red, size)
 	local c = panel.Content
 	Components.Label({
 		Parent = c,
@@ -631,8 +653,8 @@ local function buildVideo(screen: ScreenGui)
 		Parent = c,
 		Name = "Watch",
 		Text = "",
-		Size = UDim2.fromOffset(320, 64),
-		Position = UDim2.new(0.5, 0, 1, -6),
+		Size = UDim2.fromOffset(if Components.IsCompact() then 380 else 320, Components.ButtonHeight(64)),
+		Position = UDim2.new(0.5, 0, 1, if Components.IsCompact() then -2 else -6),
 		AnchorPoint = Vector2.new(0.5, 1),
 		Color = Theme.Colors.Gray,
 		TextSize = 28,
@@ -692,8 +714,12 @@ end
 ---------------------------------------------------------------------------
 
 local function buildCodes(screen: ScreenGui)
-	local panel = Components.Panel(screen, "🎟️ Codes", Theme.Colors.Blue, Vector2.new(580, 340))
+	-- On a compact screen the box and the button share one row, both finger-sized.
+	local small = Components.IsCompact()
+	local size = Components.WindowSize(Vector2.new(580, 340), Vector2.new(760, 268))
+	local panel = Components.Panel(screen, "🎟️ Codes", Theme.Colors.Blue, size)
 	local c = panel.Content
+	local rowHeight = Components.ButtonHeight(64)
 	Components.Label({
 		Parent = c,
 		Text = "Got a code? Type it here!",
@@ -703,8 +729,8 @@ local function buildCodes(screen: ScreenGui)
 	})
 	local box = Instance.new("TextBox")
 	box.Name = "CodeBox"
-	box.Size = UDim2.new(1, -40, 0, 64)
-	box.Position = UDim2.fromOffset(20, 50)
+	box.Size = if small then UDim2.new(1, -296, 0, rowHeight) else UDim2.new(1, -40, 0, rowHeight)
+	box.Position = if small then UDim2.fromOffset(4, 44) else UDim2.fromOffset(20, 50)
 	box.BackgroundColor3 = Color3.new(1, 1, 1)
 	box.Font = Theme.Font
 	box.TextSize = 30
@@ -720,9 +746,9 @@ local function buildCodes(screen: ScreenGui)
 	Components.Button({
 		Parent = c,
 		Text = "REDEEM",
-		Size = UDim2.fromOffset(260, 64),
-		Position = UDim2.new(0.5, 0, 0, 130),
-		AnchorPoint = Vector2.new(0.5, 0),
+		Size = UDim2.fromOffset(if small then 276 else 260, rowHeight),
+		Position = if small then UDim2.new(1, -4, 0, 44) else UDim2.new(0.5, 0, 0, 130),
+		AnchorPoint = Vector2.new(if small then 1 else 0.5, 0),
 		Color = Theme.Colors.Blue,
 		TextSize = 32,
 		OnClick = function()
@@ -775,13 +801,33 @@ local function buildSettings(screen: ScreenGui)
 	local hasGroup = Config.GroupId > 0
 	local hasMusic = Config.Music ~= "" -- no music track set yet: no music switch either
 	local rows = 3 + (if hasMusic then 1 else 0) + (if hasGroup then 1 else 0)
-	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, Vector2.new(540, 136 + rows * 76))
-	local c = panel.Content
-	local list = Instance.new("UIListLayout")
-	list.Padding = UDim.new(0, 12)
-	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Parent = c
+	-- One button under the other, or on a compact screen two finger-sized
+	-- buttons side by side.
+	local small = Components.IsCompact()
+	local rowHeight = Components.ButtonHeight(64)
+	local gridRows = math.ceil(rows / 2)
+	local size = Components.WindowSize(
+		Vector2.new(540, 136 + rows * 76),
+		Vector2.new(860, Components.PanelChrome().Y + gridRows * (rowHeight + 12) - 6)
+	)
+	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, size)
+	local c: GuiObject = panel.Content
+	if small then
+		-- (Longer than the screen is high, the list scrolls.)
+		c = Components.Scroller(c, "List")
+		local grid = Instance.new("UIGridLayout")
+		grid.CellSize = UDim2.new(0.5, -12, 0, rowHeight)
+		grid.CellPadding = UDim2.fromOffset(12, 12)
+		grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		grid.SortOrder = Enum.SortOrder.LayoutOrder
+		grid.Parent = c
+	else
+		local list = Instance.new("UIListLayout")
+		list.Padding = UDim.new(0, 12)
+		list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Parent = c
+	end
 
 	local function toggle(key: string, label: string, order: number)
 		local button: TextButton

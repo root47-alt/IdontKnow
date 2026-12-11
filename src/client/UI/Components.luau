@@ -5,6 +5,7 @@ local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Format = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Format"))
@@ -20,11 +21,29 @@ local MIN_FIT_SCALE = 0.4 -- windows may shrink further so they always fit the s
 local MIN_WINDOW_SCALE = 0.75 -- on phones, windows that fit may be bigger than the HUD
 local MAX_SCALE = 1.4
 
+-- A finger needs a target of about 44 pixels (Apple's and Google's guideline).
+-- Compact windows (see Components.IsCompact) are drawn at MIN_HUD_SCALE or
+-- more, so their controls use these sizes (before scaling): 76 * 0.6 is 45.
+Components.TouchButton = 76
+Components.TouchClose = 80
+
 -- Every live auto-scaled object, with the size it must fit on screen (if any).
 local registered: { [UIScale]: { Fit: Vector2? } } = {}
 
--- Screen space we can draw in: the viewport minus Roblox's top bar.
+-- The game's main ScreenGui (see Components.UseScreen).
+local mainScreen: ScreenGui? = nil
+
+-- Screen space we can draw in. That is the size of our ScreenGui: Roblox keeps
+-- it below its top bar and, on phones with a notch or rounded corners, inside
+-- the safe area, which the camera's viewport knows nothing about. Until the
+-- ScreenGui has a size: the viewport minus Roblox's top bar.
 local function usableSize(): Vector2
+	if mainScreen then
+		local size = mainScreen.AbsoluteSize
+		if size.X > 1 and size.Y > 1 then
+			return size
+		end
+	end
 	local camera = Workspace.CurrentCamera
 	if not camera then
 		return Theme.ReferenceSize
@@ -102,16 +121,59 @@ function Components.Pop(guiObject: GuiObject, from: number, duration: number)
 	}):Play()
 end
 
-function Components.WatchViewport()
-	local function hook()
-		local camera = Workspace.CurrentCamera
-		if camera then
-			camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScales)
-		end
-		updateScales()
+-- Whether the screen's size is known yet (right after joining it can be 1x1).
+function Components.ScreenKnown(): boolean
+	if mainScreen and mainScreen.AbsoluteSize.X > 1 and mainScreen.AbsoluteSize.Y > 1 then
+		return true
 	end
-	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(hook)
-	hook()
+	local camera = Workspace.CurrentCamera
+	return camera ~= nil and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1
+end
+
+-- Names the ScreenGui whose size is the space we can draw in, and keeps every
+-- auto-scaled object right when that changes. Returns the signal to follow.
+function Components.UseScreen(screen: ScreenGui): RBXScriptSignal
+	mainScreen = screen
+	local changed = screen:GetPropertyChangedSignal("AbsoluteSize")
+	changed:Connect(updateScales)
+	updateScales()
+	return changed
+end
+
+-- Compact windows are for small touch screens (phones). A window made for a
+-- computer would be shrunk to fit a phone held sideways (about 300 pixels
+-- high), and its buttons with it, far below what a finger can hit. A compact
+-- window is wide and short instead, with bigger controls, and is drawn at the
+-- HUD's scale or more. Decided once, like the menu's place: windows are built
+-- one way or the other.
+local compact: boolean? = nil
+
+function Components.IsCompact(): boolean
+	if compact == nil then
+		if not Components.ScreenKnown() then
+			-- Right after joining the screen's size can still be unknown.
+			return UserInputService.TouchEnabled
+		end
+		local size = usableSize()
+		compact = UserInputService.TouchEnabled and (size.X < 700 or size.Y < 560)
+	end
+	return compact == true
+end
+
+-- The size (before scaling) of a window: `standard`, or on a compact screen
+-- `small`, cut down to what fits the screen at the HUD's scale.
+function Components.WindowSize(standard: Vector2, small: Vector2): Vector2
+	if not Components.IsCompact() then
+		return standard
+	end
+	local size = usableSize()
+	local s = Components.CurrentScale()
+	return Vector2.new(math.min(small.X, math.floor(size.X * 0.96 / s)), math.min(small.Y, math.floor(size.Y * 0.94 / s)))
+end
+
+-- A button's height: `standard`, or at least a finger's worth on a compact screen.
+function Components.ButtonHeight(standard: number): number
+	return if Components.IsCompact() then math.max(standard, Components.TouchButton) else standard
 end
 
 function Components.Corner(parent: GuiObject, radius: number?): UICorner
@@ -317,6 +379,23 @@ function Components.Button(props: ButtonProps): TextButton
 	return b
 end
 
+-- An area that scrolls up and down when what is in it is taller than it is.
+function Components.Scroller(parent: Instance, name: string): ScrollingFrame
+	local s = Instance.new("ScrollingFrame")
+	s.Name = name
+	s.BackgroundTransparency = 1
+	s.Size = UDim2.fromScale(1, 1)
+	s.ScrollBarThickness = 10
+	s.ScrollBarImageColor3 = Theme.Colors.GrayDark
+	s.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+	s.ScrollingDirection = Enum.ScrollingDirection.Y
+	s.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	s.CanvasSize = UDim2.new()
+	s.BorderSizePixel = 0
+	s.Parent = parent
+	return s
+end
+
 -- Changes a button's colour (e.g. green when affordable, gray when not).
 function Components.Recolor(button: GuiObject, color: Color3)
 	button.BackgroundColor3 = color
@@ -333,12 +412,56 @@ export type Panel = {
 
 local openPanel: Panel? = nil
 
--- A centred window with a coloured header and a close button.
+-- How much bigger a window is than its content: the margins, and the header.
+function Components.PanelChrome(): Vector2
+	return if Components.IsCompact() then Vector2.new(36, 106) else Vector2.new(36, 100)
+end
+
+-- Fires when a window opens or closes.
+local panelChanged = Instance.new("BindableEvent")
+Components.PanelChanged = panelChanged.Event
+
+-- Where the open window is on screen, in pixels from the top left of the space
+-- we can draw in, and where its close button starts. Nil when none is open.
+export type PanelBox = { Left: number, Top: number, Right: number, Bottom: number, HeaderBottom: number, CloseLeft: number }
+
+local PANEL_CENTRE = Vector2.new(0.5, 0.52)
+
+function Components.OpenPanelBox(): PanelBox?
+	local panel = openPanel
+	if not panel then
+		return nil
+	end
+	local frame = panel.Frame
+	local fit = Vector2.new(frame.Size.X.Offset, frame.Size.Y.Offset)
+	local s = scaleFor(fit)
+	local screen = usableSize()
+	local left = screen.X * PANEL_CENTRE.X - fit.X * s / 2
+	local top = screen.Y * PANEL_CENTRE.Y - fit.Y * s / 2
+	local header = frame:FindFirstChild("Header")
+	local close = header and header:FindFirstChild("Close")
+	local headerHeight = if header and header:IsA("GuiObject") then header.Size.Y.Offset else 0
+	local closeWidth = if close and close:IsA("GuiObject") then close.Size.X.Offset + 8 else 0
+	return {
+		Left = left,
+		Top = top,
+		Right = left + fit.X * s,
+		Bottom = top + fit.Y * s,
+		HeaderBottom = top + headerHeight * s,
+		CloseLeft = left + (fit.X - closeWidth) * s,
+	}
+end
+
+-- A centred window with a coloured header and a close button. On a compact
+-- screen the header and the close button are bigger (see Components.IsCompact).
 function Components.Panel(screen: ScreenGui, title: string, color: Color3, size: Vector2): Panel
+	local small = Components.IsCompact()
+	local closeSize = if small then Components.TouchClose else 60
+	local headerHeight = closeSize + (if small then 8 else 12)
 	local holder = Instance.new("Frame")
 	holder.Name = title .. "Panel"
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
-	holder.Position = UDim2.fromScale(0.5, 0.52)
+	holder.Position = UDim2.fromScale(PANEL_CENTRE.X, PANEL_CENTRE.Y)
 	holder.Size = UDim2.fromOffset(size.X, size.Y)
 	holder.BackgroundColor3 = Theme.Colors.Panel
 	holder.Visible = false
@@ -350,7 +473,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 72)
+	header.Size = UDim2.new(1, 0, 0, headerHeight)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
 	header.ZIndex = 21
 	Components.Corner(header, 20)
@@ -370,7 +493,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		Parent = header,
 		Name = "Title",
 		Text = title,
-		Size = UDim2.new(1, -120, 1, 0),
+		Size = UDim2.new(1, -60 - closeSize, 1, 0),
 		Position = UDim2.fromOffset(24, 0),
 		TextSize = 36,
 		XAlign = Enum.TextXAlignment.Left,
@@ -380,8 +503,8 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	local content = Instance.new("Frame")
 	content.Name = "Content"
 	content.BackgroundTransparency = 1
-	content.Position = UDim2.fromOffset(18, 84)
-	content.Size = UDim2.new(1, -36, 1, -100)
+	content.Position = UDim2.fromOffset(18, headerHeight + (if small then 8 else 12))
+	content.Size = UDim2.new(1, -36, 1, -Components.PanelChrome().Y)
 	content.ZIndex = 21
 	content.Parent = holder
 
@@ -395,6 +518,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		holder.Visible = false
 		if openPanel == panel then
 			openPanel = nil
+			panelChanged:Fire()
 		end
 	end
 
@@ -408,14 +532,15 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		if onOpen then
 			onOpen()
 		end
+		panelChanged:Fire()
 	end
 
 	Components.Button({
 		Parent = header,
 		Name = "Close",
 		Text = "X",
-		Size = UDim2.fromOffset(60, 60),
-		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.fromOffset(closeSize, closeSize),
+		Position = UDim2.new(1, -(headerHeight - closeSize) / 2 - 2, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Color = Theme.Colors.Red,
 		TextSize = 30,

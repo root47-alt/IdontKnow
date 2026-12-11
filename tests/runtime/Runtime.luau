@@ -901,7 +901,52 @@ local function setIf(inst: any, prop: string, value: any)
 	end)
 end
 
+-- Roblox sizes a ScreenGui to the screen below its top bar and, on a phone
+-- with a notch or rounded corners, inside the safe area. Runtime.SafeInsets
+-- (pixels cut off the left, right and bottom) makes the simulated screen such
+-- a phone. The camera's ViewportSize stays the whole screen, as in Roblox.
+Runtime.SafeInsets = { Left = 0, Right = 0, Bottom = 0 }
+local TOP_BAR = 58
+local screenGuis: { any } = {}
+
+local function screenGuiSize(): any
+	local size = Runtime.ViewportSize
+	if game then
+		local okCamera, camera = pcall(function()
+			return game:GetService("Workspace").CurrentCamera
+		end)
+		if okCamera and camera then
+			size = camera.ViewportSize
+		end
+	end
+	local insets = Runtime.SafeInsets
+	return Vector2.new(math.max(0, size.X - insets.Left - insets.Right), math.max(0, size.Y - TOP_BAR - insets.Bottom))
+end
+
+-- Keeps every ScreenGui's AbsoluteSize right when the screen changes.
+local function syncScreenGuis()
+	local size = screenGuiSize()
+	local i = 1
+	while i <= #screenGuis do
+		local screen = screenGuis[i]
+		local alive = pcall(function()
+			if screen.AbsoluteSize ~= size then
+				screen.AbsoluteSize = size
+			end
+		end)
+		if alive then
+			i += 1
+		else
+			table.remove(screenGuis, i)
+		end
+	end
+end
+
 local function prime(inst: any)
+	if inst:IsA("ScreenGui") then
+		setIf(inst, "AbsoluteSize", screenGuiSize())
+		table.insert(screenGuis, inst)
+	end
 	if inst:IsA("BasePart") then
 		setIf(inst, "Position", inst.CFrame.Position)
 	end
@@ -2536,6 +2581,7 @@ local function runFrame(dt: number)
 	frameCount += 1
 	followPlayer()
 	syncFresh()
+	syncScreenGuis()
 	pollWatchers()
 	runService.Stepped:Fire(now, dt)
 	runService.PreSimulation:Fire(dt)

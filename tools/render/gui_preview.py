@@ -8,6 +8,9 @@ AnchorPoint, UIScale (nested), UIListLayout, UIGridLayout, UIPadding, UICorner,
 UIStroke, UIGradient, ZIndex (sibling order), ClipsDescendants and the top bar
 inset. Emoji are drawn as dots (no colour emoji font here). On phone-sized
 snapshots, the movement thumbstick and jump button areas are outlined.
+
+With --min-tap 44 it also lists every button and text box that is smaller than
+44 pixels on screen (too small for a finger).
 """
 
 import argparse
@@ -21,6 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("files", nargs="+")
 parser.add_argument("--font", required=True)
 parser.add_argument("--out", default="build/screens")
+parser.add_argument("--min-tap", type=float, default=0, help="list buttons smaller than this many pixels")
 args = parser.parse_args()
 
 _font_cache = {}
@@ -111,6 +115,7 @@ class Renderer:
         self.img = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 255))
         self.overflow = []
         self.panels = []
+        self.buttons = []
 
     def backdrop(self):
         d = ImageDraw.Draw(self.img)
@@ -214,6 +219,8 @@ class Renderer:
         m = mods(node)
         self.draw_box(layer, node, rect, k, m)
         x, y, w, h = rect
+        if node.get("class") in ("TextButton", "ImageButton", "TextBox"):
+            self.buttons.append((node.get("name"), clean(node.get("text") or "")[:20], w, h))
         # Everything in a window must stay inside it (except inside something
         # that clips, such as a scrolling list).
         is_panel = node.get("name", "").endswith("Panel") and node.get("class") == "Frame"
@@ -323,3 +330,7 @@ for path in args.files:
     out = os.path.join(args.out, os.path.splitext(os.path.basename(path))[0] + ".png")
     img.convert("RGB").save(out)
     print(out, "; ".join(r.overflow[:6]))
+    if args.min_tap > 0:
+        for name, text, w, h in r.buttons:
+            if min(w, h) < args.min_tap - 0.5:
+                print(f"   small: {name} '{text}' is {w:.0f}x{h:.0f}px")

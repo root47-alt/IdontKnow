@@ -22,6 +22,7 @@ local Notify = {}
 
 local screen: ScreenGui
 local toastList: Frame
+local toastLayout: UIListLayout
 local announceList: Frame
 local toastCount = 0
 
@@ -54,6 +55,10 @@ local function fadeOutAndDestroy(frame: Frame, delaySeconds: number)
 end
 
 -- Announcements go just under the top HUD and toasts at the bottom, centred.
+-- On a compact screen (a phone) an open window fills the screen, and toasts at
+-- the bottom would cover its bottom row: its buttons, mostly. While a window is
+-- open there, toasts go on the window's title bar instead, left of its close
+-- button, and announcements wait out of sight.
 -- On phones the menu sits top right. Toasts stack up from the bottom and can
 -- grow tall, so there they always keep clear of it; announcements do when it
 -- reaches down beside them. A list keeping clear of the menu stays centred
@@ -87,17 +92,43 @@ local function placeList(list: Frame, width: number, height: number, y: UDim, av
 	list.Size = UDim2.fromOffset(w, height)
 end
 
+local TITLE_BAR_INSET = 6 -- between a toast on a window's title bar and the bar's edges
+
+-- The open window that toasts must keep off (compact screens only).
+local function windowUnderToasts(): Components.PanelBox?
+	return if Components.IsCompact() then Components.OpenPanelBox() else nil
+end
+
 local function placeNotices()
 	local top = Hud.TopBottom() + 8
 	local box = Hud.MenuBox()
 	placeList(announceList, ANNOUNCE_WIDTH, 200, UDim.new(0, top), box ~= nil and box.Bottom > top)
-	placeList(toastList, TOAST_WIDTH, 300, UDim.new(1, -24), box ~= nil)
+	local window = windowUnderToasts()
+	announceList.Visible = window == nil
+	if window then
+		local s = Components.CurrentScale()
+		local inset = TITLE_BAR_INSET * s
+		local left, right = window.Left + inset, window.CloseLeft - inset
+		toastList.AnchorPoint = Vector2.new(0.5, 0)
+		toastLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+		toastList.Position = UDim2.fromOffset((left + right) / 2, math.max(0, window.Top + inset))
+		toastList.Size = UDim2.fromOffset(math.min(TOAST_WIDTH, math.max(200, (right - left) / s)), 300)
+	else
+		toastList.AnchorPoint = Vector2.new(0.5, 1)
+		toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+		placeList(toastList, TOAST_WIDTH, 300, UDim.new(1, -24), box ~= nil)
+	end
 end
 
 -- How tall the toast stack can be (before scaling): from its bottom margin up
 -- to the top HUD, or to the announcements on screen under it. On short phone
 -- screens older toasts make way so the stack stays off those.
 local function toastRoom(): number
+	local window = windowUnderToasts()
+	if window then
+		-- On a window's title bar: what fits on the bar (the newest toast always shows).
+		return (window.HeaderBottom - window.Top) / Components.CurrentScale() - 2 * TITLE_BAR_INSET
+	end
 	local room = (Components.UsableSize().Y - 24 - (Hud.TopBottom() + 8)) / Components.CurrentScale()
 	local announcements = 0
 	for _, child in announceList:GetChildren() do
@@ -377,7 +408,7 @@ function Notify.Start()
 	-- Drawn over announcements where they meet on short screens: a toast is
 	-- the player's own news.
 	toastList.ZIndex = 2
-	local toastLayout = Instance.new("UIListLayout")
+	toastLayout = Instance.new("UIListLayout")
 	toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 	toastLayout.Padding = UDim.new(0, TOAST_GAP)
@@ -398,6 +429,10 @@ function Notify.Start()
 	-- Notices already up move when the menu, the top HUD or the screen size
 	-- changes (a boost timer appearing, say), and toasts that no longer fit go.
 	Hud.LayoutChanged:Connect(function()
+		placeNotices()
+		fitToasts()
+	end)
+	Components.PanelChanged:Connect(function()
 		placeNotices()
 		fitToasts()
 	end)

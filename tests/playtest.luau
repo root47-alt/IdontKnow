@@ -42,6 +42,7 @@ local EXTRA = {
 	screens_ads_pc = true,
 	screens_ads_phone = true,
 	perf_visuals = true, -- prints measurements only
+	ui_small = true,
 }
 
 local function expect(condition: any, message: string)
@@ -5105,6 +5106,14 @@ scenario("phone", function()
 	local function join(name: string): any
 		local player = Runtime.AddPlayer({ Name = name, Client = true })
 		Runtime.Advance(8)
+		-- The daily reward window pops up on joining. These checks are about the
+		-- screen with no window open (on a phone, toasts move while one is: see
+		-- phone_windows), so close it.
+		local daily = panel(player, "Daily")
+		if daily and daily.Visible then
+			Runtime.Click(daily:FindFirstChild("Close", true))
+			Runtime.Advance(0.3)
+		end
 		return player
 	end
 
@@ -5425,6 +5434,51 @@ scenario("phone", function()
 	report("phone")
 end)
 
+-- A finger needs about 44 pixels (Apple's and Google's guideline).
+local MIN_TAP = 44
+
+-- How big a GUI object is on screen, in pixels, and the scale it is drawn at:
+-- worked out down from its ScreenGui the way Roblox does it (UDim2 sizes,
+-- UIPadding, grid cells and the game's AutoScale), as
+-- tools/render/gui_preview.py draws it. (The stand-in lays nothing out.)
+local function guiBox(inst: any): (number, number, number)
+	if inst:IsA("ScreenGui") then
+		return inst.AbsoluteSize.X, inst.AbsoluteSize.Y, 1
+	end
+	local parent = inst.Parent
+	local pw, ph, k = guiBox(parent)
+	local pad = parent:FindFirstChildOfClass("UIPadding")
+	if pad then
+		pw -= (pad.PaddingLeft.Offset + pad.PaddingRight.Offset) * k
+		ph -= (pad.PaddingTop.Offset + pad.PaddingBottom.Offset) * k
+	end
+	local grid = parent:FindFirstChildOfClass("UIGridLayout")
+	local size = if grid then grid.CellSize else inst.Size
+	local scale = inst:FindFirstChild("AutoScale")
+	local s = if scale then scale.Scale else 1
+	return (size.X.Scale * pw + size.X.Offset * k) * s, (size.Y.Scale * ph + size.Y.Offset * k) * s, k * s
+end
+
+-- The buttons and text boxes showing under `root` that are too small for a finger.
+local function smallControls(root: any): { string }
+	local small = {}
+	local function visit(inst: any)
+		for _, child in inst:GetChildren() do
+			if child:IsA("GuiObject") and child.Visible then
+				if child:IsA("GuiButton") or child:IsA("TextBox") then
+					local w, h = guiBox(child)
+					if math.min(w, h) < MIN_TAP - 0.5 then
+						table.insert(small, string.format("%s '%s' %.0fx%.0f", child.Name, child.Text, w, h))
+					end
+				end
+				visit(child)
+			end
+		end
+	end
+	visit(root)
+	return small
+end
+
 ---------------------------------------------------------------------------
 -- UI snapshots: the player's whole interface as JSON, drawn into a picture by
 -- tools/render/gui_preview.py (layout check without Roblox Studio).
@@ -5534,6 +5588,17 @@ end
 local function snapshotTour(prefix: string)
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)
+	-- On a phone, every button in each picture must be big enough for a finger
+	-- (from here on, dumpGui checks that too).
+	local phone = Runtime.TouchDevice and Runtime.ViewportSize.Y < 500
+	local save = dumpGui
+	local function dumpGui(player: any, name: string)
+		save(player, name)
+		if phone then
+			local small = smallControls(gui(player).HUD)
+			expect(#small == 0, string.format("%s: every button is at least %d px (%s)", name, MIN_TAP, table.concat(small, ", ")))
+		end
+	end
 	touchButton(alice, "A_Dropper1")
 	Runtime.Advance(6.5) -- the daily window pops up on join
 	dumpGui(alice, prefix .. "_daily")
@@ -5575,6 +5640,313 @@ local function snapshotTour(prefix: string)
 	Runtime.Advance(1.2)
 	dumpGui(alice, prefix .. "_gifts")
 end
+
+---------------------------------------------------------------------------
+-- Tap targets, windows and toasts on phones; small interface fixes
+---------------------------------------------------------------------------
+
+-- Where the open window is in its ScreenGui ({x0, y0, x1, y1}), where its
+-- title bar ends and where its close button starts.
+local function windowRect(window: any): ({ number }, number, number)
+	local sw, sh = guiBox(window.Parent)
+	local w, h, k = guiBox(window)
+	local x = window.Position.X.Scale * sw - window.AnchorPoint.X * w
+	local y = window.Position.Y.Scale * sh - window.AnchorPoint.Y * h
+	local header = window.Header
+	local close = header.Close
+	local closeRight = x + w + close.Position.X.Offset * k
+	return { x, y, x + w, y + h }, y + header.Size.Y.Offset * k, closeRight - close.Size.X.Offset * k
+end
+
+-- Where the toasts on screen are in their ScreenGui ({x0, y0, x1, y1}), and how many.
+local function toastRect(player: any): ({ number }, number)
+	local list = gui(player).Notifications.Toasts
+	local sw, sh = guiBox(list.Parent)
+	local s = list.AutoScale.Scale
+	local height, count = 0, 0
+	for _, child in list:GetChildren() do
+		if child:IsA("Frame") then
+			height += child.Size.Y.Offset + (if count > 0 then 8 else 0)
+			count += 1
+		end
+	end
+	local w, h = list.Size.X.Offset * s, height * s
+	local x = list.Position.X.Scale * sw + list.Position.X.Offset - list.AnchorPoint.X * w
+	local y = list.Position.Y.Scale * sh + list.Position.Y.Offset - list.AnchorPoint.Y * h
+	return { x, y, x + w, y + h }, count
+end
+
+-- Opens each window on a phone and checks that it fits the screen and that
+-- every button in it is big enough for a finger. Returns the Codes window, open.
+local function checkPhoneWindows(player: any, label: string, withVideo: boolean): any
+	local hud = gui(player).HUD
+	local sw, sh = guiBox(hud)
+	local small = smallControls(hud.Menu)
+	for _, name in smallControls(hud.Top) do
+		table.insert(small, name)
+	end
+	expect(#small == 0, string.format("%s: the HUD's buttons are at least %d px (%s)", label, MIN_TAP, table.concat(small, ", ")))
+	local keys = { "Daily", "Shop", "Products", "Rebirth", "Gifts", "Settings", "Codes" }
+	if withVideo then
+		table.insert(keys, 1, "Video")
+	end
+	local window
+	for _, key in keys do
+		if key == "Products" then
+			Runtime.Click(findText(panel(player, "Shop"), "Cash & Boosts", "TextButton"))
+		else
+			window = panel(player, if key == "Video" then "Free Cash" else key)
+			if not (window and window.Visible) then
+				Runtime.Click(menuButton(player, key))
+			end
+		end
+		Runtime.Advance(0.5)
+		local w, h, k = guiBox(window)
+		expect(
+			window.Visible and w <= sw * 0.96 + 0.5 and h <= sh * 0.94 + 0.5 and k >= 0.6,
+			string.format("%s: the %s window fits the screen (%.0fx%.0f of %.0fx%.0f at scale %.2f)", label, key, w, h, sw, sh, k)
+		)
+		small = smallControls(window)
+		expect(#small == 0, string.format("%s: the %s window's buttons are at least %d px (%s)", label, key, MIN_TAP, table.concat(small, ", ")))
+	end
+	return window
+end
+
+-- Phones, from the smallest up, and one with a notch: every window fits, with
+-- buttons a finger can hit, and toasts keep off an open window's buttons.
+scenario("phone_windows", function()
+	start({ TestIds = true, Viewport = roblox.Vector2.new(568, 320), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	Runtime.AdAvailability = "IsAvailable"
+	local game = Runtime.Game()
+	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local function apart(a: { number }, b: { number }): boolean
+		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
+	end
+	-- { width, height, safe-area insets (left and right, bottom) }
+	for _, device in { { 568, 320, 0, 0 }, { 667, 375, 0, 0 }, { 780, 360, 0, 0 }, { 932, 430, 0, 0 }, { 844, 390, 47, 21 } } do
+		local W, H, side, bottom = device[1], device[2], device[3], device[4]
+		local label = string.format("at %dx%d%s", W, H, if side > 0 then " with a notch" else "")
+		game.Workspace.CurrentCamera.ViewportSize = roblox.Vector2.new(W, H)
+		Runtime.SafeInsets = { Left = side, Right = side, Bottom = bottom }
+		local phone = Runtime.AddPlayer({ Name = "Phone" .. W, Client = true })
+		Runtime.Advance(8)
+		local hud = gui(phone).HUD
+		local sw, sh = guiBox(hud)
+		expect(sw == W - 2 * side and sh == H - 58 - bottom, string.format("(%s the interface has %dx%d pixels)", label, sw, sh))
+		-- The menu is inside the safe area, and the game knows where it is.
+		local mx, my, mw, mh = menuRect(phone, sw, H - bottom)
+		expect(mx >= 0 and mx + mw <= sw and my + mh <= H - bottom, string.format("%s the menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh))
+		Runtime.AdvanceUntil(function()
+			local video = menuButton(phone, "Video")
+			return video ~= nil and video.Visible
+		end, 90)
+		local codes = checkPhoneWindows(phone, label, true)
+
+		-- A toast while a window is open sits on the window's title bar, left of
+		-- its close button: not on the window's buttons. Announcements wait.
+		local notices = gui(phone).Notifications
+		Runtime.Click(findText(codes, "REDEEM", "TextButton")) -- (no code typed: nothing happens)
+		codes:FindFirstChild("CodeBox", true).Text = "NOSUCHCODE"
+		Runtime.Click(findText(codes, "REDEEM", "TextButton"))
+		Runtime.Advance(1)
+		local rect, count = toastRect(phone)
+		local window, titleBottom, closeLeft = windowRect(codes)
+		expect(
+			count == 1 and rect[1] >= window[1] and rect[3] <= closeLeft and rect[2] >= window[2] and rect[4] <= titleBottom + 0.5,
+			string.format(
+				"%s a toast over an open window stays on its title bar (%d toasts at %.0f,%.0f-%.0f,%.0f; bar %.0f,%.0f-%.0f,%.0f)",
+				label,
+				count,
+				rect[1],
+				rect[2],
+				rect[3],
+				rect[4],
+				window[1],
+				window[2],
+				closeLeft,
+				titleBottom
+			)
+		)
+		expect(not notices.Announcements.Visible, label .. " announcements wait while a window is open")
+		-- When the window closes, toasts already up go back to the bottom.
+		Runtime.Click(codes.Header.Close)
+		Runtime.Advance(0.3)
+		rect, count = toastRect(phone)
+		expect(
+			count == 1 and not codes.Visible and rect[4] > sh / 2 and rect[4] <= sh and rect[1] >= 0 and rect[3] <= sw,
+			string.format("%s the toast goes back to the bottom when the window closes (%.0f-%.0f of %.0f)", label, rect[2], rect[4], sh)
+		)
+		expect(notices.Announcements.Visible, label .. " and announcements show again")
+		-- A stack of toasts up when a window opens moves out of its way too.
+		Runtime.Advance(8)
+		Runtime.Await(function()
+			for i = 1, 3 do
+				TycoonService.Notify(phone, "Toast " .. i, "info")
+			end
+		end, 5)
+		Runtime.Advance(0.5)
+		Runtime.Click(menuButton(phone, "Shop"))
+		Runtime.Advance(0.5)
+		rect, count = toastRect(phone)
+		local shop = panel(phone, "Shop")
+		window, titleBottom, closeLeft = windowRect(shop)
+		local content = { window[1], titleBottom + 0.5, window[3], window[4] }
+		expect(
+			count >= 1 and apart(rect, content) and rect[3] <= closeLeft,
+			string.format("%s toasts up when a window opens move off its buttons (%d left, down to %.0f; bar ends %.0f)", label, count, rect[4], titleBottom)
+		)
+		Runtime.Click(shop.Header.Close)
+
+		-- A message that waits for the player (Notify.Popup) has a finger-sized button too.
+		Runtime.Await(function()
+			TycoonService.Notify(phone, "Something to read.", "alert")
+		end, 5)
+		Runtime.Advance(0.6)
+		local popup = notices:FindFirstChild("Popup")
+		local small = smallControls(notices)
+		expect(popup ~= nil and #small == 0, string.format("%s a pop-up's button is at least %d px (%s)", label, MIN_TAP, table.concat(small, ", ")))
+		if popup then
+			Runtime.Click(popup:FindFirstChildWhichIsA("GuiButton"))
+			Runtime.Advance(0.3)
+		end
+
+		-- With enough cash to rebirth, the bar under the cash says how a phone
+		-- player opens the window: by tapping.
+		Runtime.Await(function()
+			DataService.Get(phone).Cash = 10_000_000
+			TycoonService.Refresh(phone)
+		end, 5)
+		Runtime.Advance(1)
+		expect(findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil, label .. " the rebirth bar says to tap, not click")
+		Runtime.RemovePlayer(phone)
+		Runtime.Advance(2)
+	end
+	noUnexpectedWarnings("phone_windows")
+	report("phone_windows")
+end)
+
+-- Small interface fixes, on a computer.
+scenario("ui_fixes", function()
+	start({ Viewport = roblox.Vector2.new(1280, 720) })
+	local game = Runtime.Game()
+	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	-- A player who joins with enough cash to rebirth sees the "!" on the
+	-- Rebirth button at once (here her save has loaded before her interface starts).
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	Runtime.DataStores.Stores[SAVE_STORE]["Player_5001"] = { Data = { Cash = 400_000, Owned = { A_Dropper1 = true } } }
+	local rita = Runtime.AddPlayer({ Name = "Rita", UserId = 5001 })
+	Runtime.AdvanceUntil(function()
+		return rita:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(2)
+	local cashBefore = cash(rita)
+	Runtime.StartClient(rita)
+	Runtime.Advance(3)
+	local rebirthButton = menuButton(rita, "Rebirth")
+	expect(
+		cashBefore >= rita:GetAttribute("RebirthPrice") and rebirthButton ~= nil and rebirthButton.Badge.Visible,
+		string.format("a player who joins with enough cash sees the rebirth badge (cash %d, price %d)", cashBefore, rita:GetAttribute("RebirthPrice"))
+	)
+	local hud = gui(rita).HUD
+	expect(findText(hud.Top, "REBIRTH READY! %(click%)", nil) ~= nil, "on a computer the rebirth bar says to click")
+	-- The badge follows the price too: it goes when the price rises past her cash.
+	Runtime.Await(function()
+		DataService.Get(rita).Rebirths = 3
+		TycoonService.Refresh(rita)
+	end, 5)
+	Runtime.Advance(1)
+	expect(
+		cash(rita) < rita:GetAttribute("RebirthPrice") and not rebirthButton.Badge.Visible,
+		string.format("the badge goes when the rebirth price rises past the cash (price %.0f)", rita:GetAttribute("RebirthPrice"))
+	)
+
+	-- The shop's cash packs keep their amounts when a 2x boost starts and when
+	-- it ends (they are worked out without the boost).
+	local daily = panel(rita, "Daily")
+	Runtime.Advance(4)
+	if daily.Visible then
+		Runtime.Click(daily.Header.Close)
+	end
+	Runtime.Click(menuButton(rita, "Shop"))
+	Runtime.Advance(0.5)
+	local shop = panel(rita, "Shop")
+	Runtime.Click(findText(shop, "Cash & Boosts", "TextButton"))
+	Runtime.Advance(0.5)
+	local function packs(): string
+		local texts = {}
+		for _, d in shop:GetDescendants() do
+			if d:IsA("TextLabel") and string.find(d.Text, "^Get ") then
+				table.insert(texts, d.Text)
+			end
+		end
+		table.sort(texts)
+		return table.concat(texts, " | ")
+	end
+	-- (With an income high enough that no pack is at its minimum.)
+	Runtime.Await(function()
+		DataService.Get(rita).Rebirths = 40
+		TycoonService.Refresh(rita)
+	end, 5)
+	Runtime.Advance(1)
+	local plain = packs()
+	local income = rita:GetAttribute("Income")
+	-- The client hears of the new income first and of the boost after it.
+	local function boostArrives(seconds: number)
+		Runtime.Await(function()
+			DataService.Get(rita).BoostSeconds = seconds
+		end, 5)
+		rita:SetAttribute("Income", if seconds > 0 then income * 2 else income)
+		Runtime.Advance(0.1)
+		rita:SetAttribute("BoostSeconds", seconds)
+		Runtime.Advance(0.4)
+	end
+	boostArrives(20)
+	expect(
+		string.find(plain, "Get $", 1, true) ~= nil and string.find(plain, "Get $1K now!", 1, true) == nil and packs() == plain,
+		string.format("cash packs show the same amounts when a boost starts ('%s', were '%s')", packs(), plain)
+	)
+	boostArrives(0)
+	expect(packs() == plain, string.format("and when it ends ('%s')", packs()))
+	-- The boost timer's text fits its pill, also at its longest.
+	Runtime.Await(function()
+		DataService.Get(rita).BoostSeconds = 2 * 3600 - 1
+		TycoonService.Refresh(rita)
+	end, 5)
+	Runtime.Advance(1)
+	local boostPill = hud.Top.Boost
+	local boostLabel = boostPill:FindFirstChildOfClass("TextLabel")
+	local textService = game:GetService("TextService")
+	local needs = textService:GetTextSize(boostLabel.Text, boostLabel:GetAttribute("FitMaxTextSize") or 0, boostLabel.Font, roblox.Vector2.new(10000, 100)).X
+	local room = boostPill.Size.X.Offset + boostLabel.Size.X.Offset
+	expect(
+		boostPill.Visible and string.find(boostLabel.Text, "1h 59m", 1, true) ~= nil and needs > 0 and needs <= room,
+		string.format("the boost timer's text fits its pill ('%s' needs %d of %d)", boostLabel.Text, needs, room)
+	)
+
+	-- A toast that names a player is not translated.
+	local bob = Runtime.AddPlayer({ Name = "Bob" })
+	Runtime.Advance(3)
+	Runtime.Touch(button(rita, "A_Dropper2").Pad, bob)
+	Runtime.Advance(1)
+	local wrongPlot = nil
+	for _, entry in remotesTo(bob, "Notify") do
+		if string.find(tostring(entry.Args[1]), "belongs to Rita", 1, true) then
+			wrongPlot = entry
+		end
+	end
+	expect(wrongPlot ~= nil and wrongPlot.Args[3] == false, "the toast that names a factory's owner is sent as not to be translated")
+	noUnexpectedWarnings("ui_fixes")
+	report("ui_fixes")
+end)
+
+-- The smallest phone (568x320, an iPhone SE 1st generation): the same tour.
+scenario("ui_small", function()
+	start({ Viewport = roblox.Vector2.new(568, 320), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	snapshotTour("small")
+	report("ui_small")
+end)
 
 scenario("screens_pc", function()
 	start({ Viewport = roblox.Vector2.new(1280, 720) })
