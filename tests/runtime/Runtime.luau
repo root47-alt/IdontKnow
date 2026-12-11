@@ -2512,8 +2512,29 @@ end
 
 local nextFrame = 0
 
+-- Roblox's default camera stays with the local player's character, and the
+-- client only animates what is near the camera. A test that places the camera
+-- itself turns this off.
+Runtime.CameraFollowsPlayer = true
+
+local function followPlayer()
+	local player = Runtime.ClientPlayer
+	if not Runtime.CameraFollowsPlayer or not player then
+		return
+	end
+	pcall(function()
+		local camera = game:GetService("Workspace").CurrentCamera
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if camera and root then
+			camera.CFrame = CFrame.new(root.CFrame.Position + Vector3.new(0, 8, 14))
+		end
+	end)
+end
+
 local function runFrame(dt: number)
 	frameCount += 1
+	followPlayer()
 	syncFresh()
 	pollWatchers()
 	runService.Stepped:Fire(now, dt)

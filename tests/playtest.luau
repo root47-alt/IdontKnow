@@ -41,6 +41,7 @@ local EXTRA = {
 	screens_narrow = true,
 	screens_ads_pc = true,
 	screens_ads_phone = true,
+	perf_visuals = true, -- prints measurements only
 }
 
 local function expect(condition: any, message: string)
@@ -4250,6 +4251,397 @@ scenario("nostore", function()
 	)
 	noUnexpectedWarnings("nostore", { "DataStores unavailable" })
 	report("nostore")
+end)
+
+-- The client's visuals: slime for machines whose parts arrive late, no slime or
+-- popups where nobody can see them, none left over after a rebirth, and a HUD
+-- that only rewrites its labels when something changed.
+scenario("perf", function()
+	local game = start()
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local PlotService = Runtime.Require(services.PlotService)
+	local Catalog = Runtime.Require(game.ReplicatedStorage.Shared.Catalog)
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	local ws = game.Workspace
+	local plot = plotOf(alice)
+	local origin = plot:FindFirstChild("Origin").CFrame
+	local camera = ws.CurrentCamera
+	Runtime.CameraFollowsPlayer = false
+	local home = roblox.CFrame.new(origin.Position + roblox.Vector3.new(0, 20, 0))
+	local hub = roblox.CFrame.new(0, 20, 0)
+	camera.CFrame = home
+
+	local function slime(): (number, number, number)
+		local drops = ws:FindFirstChild("SlimeDrops")
+		local riding, pooled, lowest = 0, 0, 0
+		for _, blob in (if drops then drops:GetChildren() else {}) do
+			local y = blob.CFrame.Position.Y
+			lowest = math.min(lowest, y)
+			if y > -300 then
+				riding += 1
+			else
+				pooled += 1
+			end
+		end
+		return riding, pooled, lowest
+	end
+	-- Counts the "+$" popups built while fn runs: all of them, and those over a seller.
+	local function popupsDuring(fn: () -> ()): (number, number)
+		local sellPoints = {}
+		for _, d in plot.Items:GetDescendants() do
+			if d:IsA("Attachment") and d.Name == "SellPoint" then
+				table.insert(sellPoints, d.WorldPosition)
+			end
+		end
+		local all, selling = 0, 0
+		local conn = ws.Terrain.DescendantAdded:Connect(function(d)
+			if d:IsA("BillboardGui") then
+				all += 1
+				local at = d.Parent.WorldPosition
+				for _, point in sellPoints do
+					if (at - (point + roblox.Vector3.new(0, 7, 0))).Magnitude < 1 then
+						selling += 1
+					end
+				end
+			end
+		end)
+		fn()
+		Runtime.Advance(0.1)
+		conn:Disconnect()
+		return all, selling
+	end
+
+	-- 1. On Roblox a model can arrive before its parts. The dropper's model
+	-- shows up empty, its parts follow, and the part's attachments come last.
+	expect(slime() == 0, "no slime before the first dropper")
+	local model = game.ServerStorage.Templates:FindFirstChild("A_Dropper1"):Clone()
+	model:PivotTo(origin)
+	model:SetAttribute("Fresh", true)
+	local lateParts, lateAttachments = model:GetChildren(), {}
+	local wanted = {}
+	for _, part in lateParts do
+		wanted[part] = { CFrame = part.CFrame, Transparency = part.Transparency, CanCollide = part.CanCollide }
+		for _, a in part:GetChildren() do
+			if a:IsA("Attachment") then
+				table.insert(lateAttachments, { Attachment = a, Parent = part })
+				a.Parent = nil
+			end
+		end
+		part.Parent = nil
+	end
+	expect(#lateParts > 5 and #lateAttachments > 0, "the dropper template has parts and a drop point")
+	model.Parent = plot.Items
+	Runtime.Advance(0.2)
+	for _, part in lateParts do
+		part.Parent = model
+	end
+	Runtime.Advance(0.05)
+	local hidden = 0
+	for _, part in lateParts do
+		if part.Transparency == 1 then
+			hidden += 1
+		end
+	end
+	expect(hidden == #lateParts, "parts that arrive late are animated in too (hidden " .. hidden .. " of " .. #lateParts .. ")")
+	Runtime.Advance(0.2)
+	for _, entry in lateAttachments do
+		entry.Attachment.Parent = entry.Parent
+	end
+	Runtime.Advance(20)
+	local riding = slime()
+	expect(riding >= 2, "a dropper whose parts arrived late still drops slime (" .. riding .. " blobs riding)")
+	local settled = true
+	for part, was in wanted do
+		if
+			(part.CFrame.Position - was.CFrame.Position).Magnitude > 0.01
+			or part.Transparency ~= was.Transparency
+			or part.CanCollide ~= was.CanCollide
+		then
+			settled = false
+		end
+	end
+	expect(settled, "the late parts end up where they belong, visible and solid")
+	local dropPoint = model:FindFirstChild("DropPoint", true).WorldPosition
+	local drops = ws.SlimeDrops
+	local aligned = true
+	for _, blob in drops:GetChildren() do
+		local p = blob.CFrame.Position
+		if p.Y > -300 and math.abs(origin:PointToObjectSpace(p).Z - origin:PointToObjectSpace(dropPoint).Z) > 0.1 then
+			aligned = false
+		end
+	end
+	expect(aligned, "the slime rides the belt under the dropper")
+
+	-- A buy button whose pad arrives after the button itself gets its colour too.
+	local lateButton = roblox.Instance.new("Model")
+	lateButton.Name = "LateButton"
+	lateButton:SetAttribute("Price", 5000)
+	lateButton.Parent = plot.Buttons
+	Runtime.Advance(0.2)
+	local pad = roblox.Instance.new("Part")
+	pad.Name = "Pad"
+	pad.Anchored = true
+	pad.Color = roblox.Color3.fromRGB(80, 230, 120)
+	pad.Parent = lateButton
+	Runtime.Advance(0.2)
+	expect(pad.Color.G < 0.5, "a button whose pad arrives late is still coloured as too expensive")
+	lateButton:Destroy()
+
+	-- 2. A full factory: fewer lights and shadows for phones to draw.
+	local data = DataService.Get(alice)
+	data.Rebirths = 3
+	for _, item in Catalog.Items do
+		data.Owned[item.Id] = true
+	end
+	PlotService.Rebuild(alice, data)
+	TycoonService.Refresh(alice)
+	Runtime.Advance(1)
+	local lights, parts, casters = 0, 0, 0
+	for _, d in plot:GetDescendants() do
+		if d:IsA("Light") then
+			lights += 1
+		elseif d:IsA("BasePart") then
+			parts += 1
+			if d.CastShadow then
+				casters += 1
+			end
+		end
+	end
+	expect(lights <= 20, "a full factory has at most 20 lights (" .. lights .. ")")
+	expect(casters <= parts / 2, string.format("most parts of a full factory cast no shadow (%d of %d do)", casters, parts))
+	local bigCast = true
+	for _, name in { "Seller", "Housing", "Belt", "Pillar" } do
+		local part = plot.Items:FindFirstChild(name, true)
+		if not part or not part.CastShadow then
+			bigCast = false
+		end
+	end
+	expect(bigCast, "the big parts of a machine still cast shadows")
+
+	-- 3. Slime and popups are only made where the camera can see them.
+	Runtime.Advance(25)
+	local nearby = slime()
+	expect(nearby >= 20, "a full factory's slime is animated for a player standing in it (" .. nearby .. " blobs)")
+	local all, selling = popupsDuring(function()
+		Runtime.Advance(10)
+	end)
+	expect(selling >= 9 and all > selling, string.format("its sellers and generators show cash popups (%d, %d over sellers)", all, selling))
+	-- Buying things must not make the droppers pause or lose a popup's cash:
+	-- something on the plot changes twice a second here.
+	local before = slime()
+	local _, sellingWhileBuilding = popupsDuring(function()
+		for _ = 1, 20 do
+			local extra = roblox.Instance.new("Folder")
+			extra.Name = "JustBought"
+			extra.Parent = plot.Items
+			Runtime.Advance(0.25)
+			extra:Destroy()
+			Runtime.Advance(0.25)
+		end
+	end)
+	local after = slime()
+	expect(after >= before * 0.8, string.format("droppers keep their rhythm while the plot changes (%d blobs, then %d)", before, after))
+	expect(sellingWhileBuilding >= 9, "sellers keep showing what they sold while the plot changes (" .. sellingWhileBuilding .. " popups)")
+
+	camera.CFrame = hub
+	Runtime.Advance(15)
+	local fromHub, pooled, lowest = slime()
+	expect(fromHub == 0, "no slime is animated for a player at the hub (" .. fromHub .. " blobs)")
+	expect(pooled > 0 and lowest > -500, "unused blobs wait above the height where Roblox deletes fallen parts (lowest " .. lowest .. ")")
+	local unseen = popupsDuring(function()
+		Runtime.Advance(10)
+	end)
+	expect(unseen == 0, "no cash popups are built where the camera cannot see them (" .. unseen .. ")")
+
+	-- 4. The HUD writes a label only when its number changed.
+	local ctx = Runtime.Clients[alice]
+	local Components = Runtime.Require(alice.PlayerScripts.Client.UI.Components, ctx)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format, ctx)
+	local writes = 0
+	local realSetText = Components.SetText
+	Components.SetText = function(...)
+		writes += 1
+		return realSetText(...)
+	end
+	local frames = 300
+	Runtime.Advance(frames * Runtime.FrameTime)
+	expect(writes < frames, string.format("the HUD rewrites less than one label a frame (%d in %d frames)", writes, frames))
+	Components.SetText = realSetText
+	local amount = alice.PlayerGui.HUD.Top.Cash:FindFirstChild("Amount", true)
+	local seen, count = {}, 0
+	data.Cash += 5e6
+	TycoonService.Refresh(alice)
+	for _ = 1, 60 do
+		Runtime.Advance(Runtime.FrameTime)
+		if not seen[amount.Text] then
+			seen[amount.Text] = true
+			count += 1
+		end
+	end
+	Runtime.Advance(3)
+	expect(count >= 5, "the cash display still counts up to a new amount (" .. count .. " steps)")
+	local shown = Format.Money(cash(alice))
+	Runtime.Advance(Runtime.FrameTime)
+	expect(amount.Text == shown or amount.Text == Format.Money(cash(alice)), "and ends on the real amount (" .. amount.Text .. ")")
+
+	-- 5. A rebirth empties the factory: the old slime must not keep selling.
+	camera.CFrame = home
+	Runtime.Advance(20)
+	expect(slime() >= 20, "slime is animated again when the player comes back")
+	data.Cash = 1e13
+	TycoonService.Refresh(alice)
+	local ok = Runtime.Await(function()
+		return game.ReplicatedStorage.Remotes.RequestRebirth:InvokeServer()
+	end, 10, ctx)
+	expect(ok == true and alice:GetAttribute("Income") == 0, "Alice rebirths and earns nothing yet")
+	Runtime.Advance(0.3)
+	local left = slime()
+	expect(left == 0, "the old factory's slime is gone right after a rebirth (" .. left .. " blobs left)")
+	local _, sellingAfter = popupsDuring(function()
+		Runtime.Advance(12)
+	end)
+	expect(sellingAfter == 0, "nothing is shown as sold while the new factory earns nothing (" .. sellingAfter .. " popups)")
+	report("perf")
+end)
+
+-- Measures what the client's visuals cost with eight maxed factories: how many
+-- slime blobs it animates, how many "+$" popups it builds, how much text the
+-- HUD rebuilds and how many lights and shadow casters a plot has. It only
+-- prints numbers (the build skips it); `perf` has the checks.
+scenario("perf_visuals", function()
+	local game = start()
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local PlotService = Runtime.Require(services.PlotService)
+	local Catalog = Runtime.Require(game.ReplicatedStorage.Shared.Catalog)
+	local players = {}
+	for i = 1, 8 do
+		table.insert(players, Runtime.AddPlayer({ Name = "P" .. i, UserId = 5000 + i, Client = i == 1 }))
+		Runtime.Advance(0.3)
+	end
+	Runtime.Advance(8)
+	local ws = game.Workspace
+	local me = players[1]
+	local function maxOut(p: any, turbo: boolean)
+		local data = DataService.Get(p)
+		data.Rebirths = 3
+		for _, item in Catalog.Items do
+			data.Owned[item.Id] = true
+		end
+		PlotService.Rebuild(p, data)
+		TycoonService.SetPass(p, "TurboDroppers", turbo)
+		TycoonService.Refresh(p)
+	end
+	for _, p in players do
+		maxOut(p, false)
+	end
+	Runtime.Advance(1)
+
+	-- What the renderer has to light and shadow.
+	local function lighting(root: any): string
+		local lights, parts, casters = 0, 0, 0
+		for _, d in root:GetDescendants() do
+			if d:IsA("Light") then
+				lights += 1
+			elseif d:IsA("BasePart") then
+				parts += 1
+				if d.CastShadow then
+					casters += 1
+				end
+			end
+		end
+		return string.format("lights=%d parts=%d shadow casters=%d", lights, parts, casters)
+	end
+	print("  one maxed plot:   " .. lighting(plotOf(me)))
+	print("  whole workspace:  " .. lighting(ws))
+
+	local function blobCounts(): string
+		local slime = ws:FindFirstChild("SlimeDrops")
+		local per: { [string]: number } = {}
+		local total, pooled = 0, 0
+		for _, c in (if slime then slime:GetChildren() else {}) do
+			if c.CFrame.Position.Y > -300 then
+				total += 1
+				local best, bestD = "", math.huge
+				for _, pl in ws.Plots:GetChildren() do
+					local d = (pl:FindFirstChild("Origin").CFrame.Position - c.CFrame.Position).Magnitude
+					if d < bestD then
+						best, bestD = pl.Name, d
+					end
+				end
+				per[best] = (per[best] or 0) + 1
+			else
+				pooled += 1
+			end
+		end
+		local out = {}
+		for i = 1, 8 do
+			table.insert(out, tostring(per["Plot" .. i] or 0))
+		end
+		return string.format("moving=%d pooled=%d per plot 1..8: %s", total, pooled, table.concat(out, " "))
+	end
+
+	-- HUD work: how often the client formats money and writes label text.
+	local ctx = Runtime.Clients[me]
+	local client = me.PlayerScripts.Client
+	local Components = Runtime.Require(client.UI.Components, ctx)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format, ctx)
+	local setTexts, formats = 0, 0
+	local realSetText, realMoney = Components.SetText, Format.Money
+	Components.SetText = function(...)
+		setTexts += 1
+		return realSetText(...)
+	end
+	Format.Money = function(...)
+		formats += 1
+		return realMoney(...)
+	end
+
+	local camera = ws.CurrentCamera
+	Runtime.CameraFollowsPlayer = false
+	local home = plotOf(me):FindFirstChild("Origin").Position
+	local function measure(label: string, position: any, seconds: number)
+		camera.CFrame = roblox.CFrame.new(position)
+		Runtime.Advance(40) -- let the belts fill up (or empty)
+		local popups, instances = 0, 0
+		local conn = ws.Terrain.DescendantAdded:Connect(function(d)
+			instances += 1
+			if d:IsA("BillboardGui") then
+				popups += 1
+			end
+		end)
+		setTexts, formats = 0, 0
+		local frames = math.floor(seconds / Runtime.FrameTime + 0.5)
+		local t0 = os.clock()
+		Runtime.Advance(seconds)
+		local real = os.clock() - t0
+		conn:Disconnect()
+		print(string.format("  camera %-22s %s", label, blobCounts()))
+		print(
+			string.format(
+				"      per minute: popups=%d popup instances=%d | per frame: SetText=%.2f Format.Money=%.2f | %.1fs real for %ds",
+				popups * 60 / seconds,
+				instances * 60 / seconds,
+				setTexts / frames,
+				formats / frames,
+				real,
+				seconds
+			)
+		)
+	end
+	print("  P1 owns " .. plotOf(me).Name)
+	measure("at the hub", roblox.Vector3.new(0, 20, 0), 30)
+	measure("in P1's factory", home + roblox.Vector3.new(0, 20, 0), 30)
+	for _, p in players do
+		TycoonService.SetPass(p, "TurboDroppers", true)
+	end
+	measure("at the hub, all Turbo", roblox.Vector3.new(0, 20, 0), 30)
+	measure("in P1's factory, Turbo", home + roblox.Vector3.new(0, 20, 0), 30)
+	report("perf_visuals")
 end)
 
 scenario("studio", function()

@@ -84,6 +84,24 @@ export type PartProps = {
 	CanQuery: boolean?,
 }
 
+-- Whether a part's shadow is worth drawing. Every shadow caster costs phones
+-- frame time, and most parts here are detail whose shadow nobody would miss:
+-- glowing parts (Neon), sticks (legs, rails, posts, trims) and thin plates
+-- (floor tiles, stripes, feet, caps). The bodies, pillars, walls and tanks that
+-- give a machine its shape keep theirs, and so does glass (a window that stops
+-- casting would let sunlight into a room). Pass CastShadow to override.
+function B.castsShadow(size: any, material: any): boolean
+	if material == Enum.Material.Neon then
+		return false
+	elseif material == Enum.Material.Glass then
+		return true
+	end
+	local dims = { size.X, size.Y, size.Z }
+	table.sort(dims)
+	-- Thinner than 0.6 studs, or no wider than 1.2 studs across.
+	return dims[1] > 0.55 and dims[2] > 1.25
+end
+
 -- Every part is anchored, smooth and (by default) collidable.
 function B.part(parent: any, props: PartProps): any
 	local p = Instance.new(props.Class or "Part")
@@ -109,6 +127,8 @@ function B.part(parent: any, props: PartProps): any
 	end
 	if props.CastShadow ~= nil then
 		p.CastShadow = props.CastShadow
+	else
+		p.CastShadow = B.castsShadow(p.Size, p.Material)
 	end
 	if props.CanTouch ~= nil then
 		p.CanTouch = props.CanTouch

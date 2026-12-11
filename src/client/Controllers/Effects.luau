@@ -9,6 +9,11 @@ local Effects = {}
 local FONT = Enum.Font.FredokaOne
 local active = 0
 local MAX_ACTIVE = 40
+-- Floating text can't be seen from further than this (its BillboardGui's
+-- MaxDistance), so beyond it, plus a little room for a moving camera, it isn't
+-- built at all.
+local TEXT_MAX_DISTANCE = 80
+local TEXT_BUILD_DISTANCE = TEXT_MAX_DISTANCE + 10
 
 local function anchorAt(position: Vector3): Attachment
 	local a = Instance.new("Attachment")
@@ -21,12 +26,16 @@ function Effects.FloatText(position: Vector3, text: string, color: Color3?, size
 	if active >= MAX_ACTIVE then
 		return
 	end
+	local camera = Workspace.CurrentCamera
+	if camera and (camera.CFrame.Position - position).Magnitude > TEXT_BUILD_DISTANCE then
+		return
+	end
 	active += 1
 	local anchor = anchorAt(position)
 	local gui = Instance.new("BillboardGui")
 	gui.Size = UDim2.fromScale(size or 6, (size or 6) * 0.35)
 	gui.LightInfluence = 0
-	gui.MaxDistance = 80
+	gui.MaxDistance = TEXT_MAX_DISTANCE
 	gui.Adornee = anchor
 	gui.Parent = anchor
 	local label = Instance.new("TextLabel")

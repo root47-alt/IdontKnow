@@ -163,6 +163,7 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	rim.Anchored = true
 	rim.CanCollide = false
 	rim.CanQuery = false
+	rim.CastShadow = false -- (a flat disc on the ground: nothing to shade)
 	rim.Parent = model
 
 	local pad = Instance.new("Part")
@@ -174,6 +175,7 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	pad.Material = Enum.Material.Neon
 	pad.Anchored = true
 	pad.CanCollide = false
+	pad.CastShadow = false
 	pad.Parent = model
 
 	local anchor = Instance.new("Attachment")

@@ -58,49 +58,77 @@ local function isWideAndFlat(part: BasePart): boolean
 end
 
 local BUILD_TIME = 0.35
+-- How long after a bought item appears its parts may still be arriving. On
+-- Roblox a model can replicate before its parts do; those are animated as well.
+local LATE_PART_TIME = 3
+
+-- Hides one part of a new item and brings it in after delayTime. Parts drop
+-- into place when `drop` is set; otherwise they fade in where they stand.
+local function animatePart(part: BasePart, delayTime: number, drop: boolean)
+	local targetCF = part.CFrame
+	local targetT = part.Transparency
+	local collide = part.CanCollide
+	if drop then
+		part.CFrame = targetCF + Vector3.new(0, 4, 0)
+	end
+	-- No collisions while animating, so nothing shoves the player around.
+	part.CanCollide = false
+	part.Transparency = 1
+	task.delay(delayTime, function()
+		local info = TweenInfo.new(BUILD_TIME, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		local goal: { [string]: any } = { Transparency = targetT }
+		if drop then
+			goal.CFrame = targetCF
+		end
+		TweenService:Create(part, info, goal):Play()
+		task.delay(BUILD_TIME + 0.05, function()
+			if part.Parent then
+				part.CFrame = targetCF
+				part.Transparency = targetT
+				part.CanCollide = collide
+			end
+		end)
+	end)
+end
 
 local function animateBuild(model: Instance)
-	local parts: { BasePart } = {}
+	local count = 0
+	local center: Vector3? = nil
+	local sparkled = false
+	local function sparkleSoon()
+		if sparkled then
+			return
+		end
+		sparkled = true
+		task.delay(0.3, function()
+			if center then
+				Effects.Sparkle(center, Color3.fromRGB(150, 255, 140), 40)
+			end
+		end)
+	end
+	local function add(part: BasePart, late: boolean)
+		count += 1
+		local position = part.Position
+		center = if center then center:Lerp(position, 1 / count) else position
+		-- Parts holding attachments stay put (the slime visuals read them). So
+		-- do late parts: their attachments may not have arrived yet.
+		local drop = not late and not part:FindFirstChildOfClass("Attachment") and not isWideAndFlat(part)
+		animatePart(part, if late then 0 else math.min(0.6, count * 0.015), drop)
+		sparkleSoon()
+	end
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
-			table.insert(parts, d)
+			add(d, false)
 		end
 	end
-	local center: Vector3? = nil
-	for i, part in parts do
-		local targetCF = part.CFrame
-		local targetT = part.Transparency
-		local collide = part.CanCollide
-		-- Parts holding attachments stay put (the slime visuals read them).
-		local drop = not part:FindFirstChildOfClass("Attachment") and not isWideAndFlat(part)
-		if drop then
-			part.CFrame = targetCF + Vector3.new(0, 4, 0)
+	local connection = model.DescendantAdded:Connect(function(d)
+		if d:IsA("BasePart") then
+			add(d, true)
 		end
-		-- No collisions while animating, so nothing shoves the player around.
-		part.CanCollide = false
-		part.Transparency = 1
-		local delayTime = math.min(0.6, i * 0.015)
-		task.delay(delayTime, function()
-			local info = TweenInfo.new(BUILD_TIME, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-			local goal: { [string]: any } = { Transparency = targetT }
-			if drop then
-				goal.CFrame = targetCF
-			end
-			TweenService:Create(part, info, goal):Play()
-			task.delay(BUILD_TIME + 0.05, function()
-				if part.Parent then
-					part.CFrame = targetCF
-					part.CanCollide = collide
-				end
-			end)
-		end)
-		center = if center then center:Lerp(targetCF.Position, 1 / i) else targetCF.Position
-	end
-	if center then
-		task.delay(0.3, function()
-			Effects.Sparkle(center :: Vector3, Color3.fromRGB(150, 255, 140), 40)
-		end)
-	end
+	end)
+	task.delay(LATE_PART_TIME, function()
+		connection:Disconnect()
+	end)
 end
 
 ---------------------------------------------------------------------------
@@ -153,17 +181,35 @@ local function colorButtons()
 	end
 	local cash = num(player, "Cash")
 	for _, button in buttons:GetChildren() do
-		local price = num(button, "Price")
-		local affordable = cash >= price
-		local pad = button:FindFirstChild("Pad")
-		if pad and pad:IsA("BasePart") then
-			pad.Color = if affordable then AFFORD else TOO_EXPENSIVE
-		end
-		local priceLabel = button:FindFirstChild("Price", true)
-		if priceLabel and priceLabel:IsA("TextLabel") then
-			priceLabel.TextColor3 = if affordable then Color3.fromRGB(120, 255, 140) else Color3.fromRGB(255, 120, 120)
+		local price = button:GetAttribute("Price")
+		-- A button whose price hasn't arrived yet is left as it is, instead of
+		-- being shown as affordable.
+		if type(price) == "number" then
+			local affordable = cash >= price
+			local pad = button:FindFirstChild("Pad")
+			if pad and pad:IsA("BasePart") then
+				pad.Color = if affordable then AFFORD else TOO_EXPENSIVE
+			end
+			local priceLabel = button:FindFirstChild("Price", true)
+			if priceLabel and priceLabel:IsA("TextLabel") then
+				priceLabel.TextColor3 = if affordable then Color3.fromRGB(120, 255, 140) else Color3.fromRGB(255, 120, 120)
+			end
 		end
 	end
+end
+
+-- Colours the buttons once, a moment later, however many times it is asked to
+-- in the meantime (a new button's pad and price label can each arrive on their own).
+local colorQueued = false
+local function colorButtonsSoon()
+	if colorQueued then
+		return
+	end
+	colorQueued = true
+	task.defer(function()
+		colorQueued = false
+		colorButtons()
+	end)
 end
 
 local beam: Beam? = nil
@@ -309,9 +355,9 @@ function PlotVisuals.Start()
 		local buttons = plot and plot:WaitForChild("Buttons", 10)
 		if buttons and buttons ~= hookedButtons then
 			hookedButtons = buttons
-			buttons.ChildAdded:Connect(function()
-				task.defer(colorButtons)
-			end)
+			-- Not only new buttons: on Roblox a button's pad, price label and
+			-- price can arrive after the button itself.
+			buttons.DescendantAdded:Connect(colorButtonsSoon)
 			colorButtons()
 		end
 	end

@@ -363,9 +363,20 @@ function Hud.Start()
 
 	Hud.RebirthButton = rebirthBox
 
-	-- Smoothly count the cash display up/down to the real value.
+	-- Smoothly count the cash display up/down to the real value. This runs
+	-- every frame, so each label is formatted and written only when the number
+	-- behind it has changed: on most frames nothing has.
 	local shownCash = num("Cash")
 	local pulse = 0
+	local drawnCash: number? = nil
+	local drawnIncome: number? = nil
+	local drawnBoost: number? = nil
+	-- The rebirth bar shows cash against the price; -1 stands for "ready".
+	local drawnPercent: number? = nil
+	local drawnPrice: number? = nil
+	local drawnRebirths: number? = nil
+	local drawnBarCash: number? = nil
+	local drawnBarPrice: number? = nil
 	RunService.RenderStepped:Connect(function(dt)
 		local target = num("Cash")
 		local diff = target - shownCash
@@ -374,10 +385,16 @@ function Hud.Start()
 		else
 			shownCash += diff * math.min(1, dt * 10)
 		end
-		Components.SetText(cashLabel, Format.Money(shownCash))
+		if shownCash ~= drawnCash then
+			drawnCash = shownCash
+			Components.SetText(cashLabel, Format.Money(shownCash))
+		end
 
 		local income = num("Income")
-		Components.SetText(incomeLabel, "+" .. Format.Money(income) .. "/s")
+		if income ~= drawnIncome then
+			drawnIncome = income
+			Components.SetText(incomeLabel, "+" .. Format.Money(income) .. "/s")
+		end
 
 		local boost = num("BoostSeconds")
 		local boosted = boost > 0
@@ -388,23 +405,36 @@ function Hud.Start()
 			topContentHeight = if boosted then 208 else 170
 			layoutChanged:Fire()
 		end
-		if boosted then
+		if boosted and boost ~= drawnBoost then
+			drawnBoost = boost
 			Components.SetText(boostLabel, "🚀 2x CASH " .. Format.Time(boost))
 		end
 
 		local price = num("RebirthPrice")
 		local progress = if price > 0 then math.clamp(target / price, 0, 1) else 0
-		barFill.Size = UDim2.fromScale(progress, 1)
-		if progress >= 1 then
+		local ready = progress >= 1
+		local percent = if ready then -1 else math.floor(progress * 100)
+		local rebirths = num("Rebirths")
+		if target ~= drawnBarCash or price ~= drawnBarPrice then
+			drawnBarCash, drawnBarPrice = target, price
+			barFill.Size = UDim2.fromScale(progress, 1)
+		end
+		if percent ~= drawnPercent or price ~= drawnPrice or rebirths ~= drawnRebirths then
+			drawnPercent, drawnPrice, drawnRebirths = percent, price, rebirths
+			if ready then
+				Components.SetText(barText, "REBIRTH READY! (click)")
+				Components.SetText(rebirthTitle, "♻️ Rebirth " .. tostring(rebirths + 1))
+			else
+				barFill.BackgroundColor3 = Theme.Colors.Purple
+				Components.SetText(barText, string.format("%d%%  (%s)", percent, Format.Money(price)))
+				Components.SetText(rebirthTitle, "♻️ Next rebirth")
+			end
+		end
+		if ready then
+			-- The full bar pulses between gold and green until it is clicked.
 			pulse += dt * 4
 			local glow = (math.sin(pulse) + 1) / 2
 			barFill.BackgroundColor3 = Theme.Colors.Gold:Lerp(Theme.Colors.Green, glow)
-			Components.SetText(barText, "REBIRTH READY! (click)")
-			Components.SetText(rebirthTitle, "♻️ Rebirth " .. tostring(num("Rebirths") + 1))
-		else
-			barFill.BackgroundColor3 = Theme.Colors.Purple
-			Components.SetText(barText, string.format("%d%%  (%s)", math.floor(progress * 100), Format.Money(price)))
-			Components.SetText(rebirthTitle, "♻️ Next rebirth")
 		end
 	end)
 

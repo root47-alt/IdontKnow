@@ -6,6 +6,10 @@
 	change colour as they pass upgraders and pop into the seller. The real
 	money is calculated on the server; this just makes it look alive.
 	Only plots near the camera are animated, and parts are pooled.
+
+	A plot is read again whenever anything under its Items folder changes:
+	on Roblox a model's parts and attachments can arrive after the model
+	itself, so a new dropper may have no DropPoint yet when it first shows up.
 ]]
 
 local Players = game:GetService("Players")
@@ -21,16 +25,27 @@ local player = Players.LocalPlayer
 
 local Drops = {}
 
-local VIEW_DISTANCE = 260
+-- How far the camera may be from a plot's nearest edge for its slime to be
+-- animated. The hub's centre is about 145 studs from every plot, so nothing is
+-- animated for a player standing there, where the blobs are too small to see.
+-- It must stay above the camera's furthest zoom (80 studs), or a player's own
+-- slime could stop while they look at their factory from just outside it.
+local VIEW_DISTANCE = 100
 local MAX_BLOBS = 350
 local FALL_TIME = 0.35
 local BLOB_SIZE = 1.6
-local HIDDEN = CFrame.new(0, -5000, 0)
+-- Where pooled blobs wait: out of sight under the map, but well above
+-- Workspace.FallenPartsDestroyHeight (-500 unless a place changes it).
+local HIDDEN = CFrame.new(0, -400, 0)
+-- Bought items drop into place for about a second (see PlotVisuals), so a plot
+-- that changed is read once more after that, when everything has settled.
+local SETTLE_TIME = 1.5
 
 type Upgrader = { Distance: number, Color: Color3, Multiplier: number }
 
 type Line = {
 	Key: string,
+	Item: Instance,
 	Start: Vector3,
 	Direction: Vector3,
 	Length: number,
@@ -41,6 +56,7 @@ type Line = {
 }
 
 type Dropper = {
+	Item: Instance,
 	DropPoint: Vector3,
 	Line: string,
 	Interval: number,
@@ -51,10 +67,18 @@ type Dropper = {
 
 type PlotState = {
 	Model: Model,
-	Center: Vector3,
+	-- The plot's ground, for measuring how far away the camera is.
+	Ground: CFrame,
+	HalfSize: Vector3,
 	Lines: { [string]: Line },
 	Droppers: { Dropper },
 	Dirty: boolean,
+	-- When to read the plot once more after a change (nil: nothing pending).
+	SettleAt: number?,
+	-- Lines whose machine was removed since the last rebuild (a rebirth, or the
+	-- owner leaving): the slime riding them goes too, even if the same line is
+	-- already back.
+	Cleared: { [string]: boolean },
 }
 
 type Blob = {
@@ -117,14 +141,39 @@ local function num(instance: Instance, name: string, default: number): number
 	return if type(v) == "number" then v else default
 end
 
+-- Removes every blob on the plot's given line (or on all its lines).
+local function releaseBlobs(state: PlotState, lineKey: string?)
+	local i = 1
+	while i <= #blobs do
+		local blob = blobs[i]
+		if blob.Plot == state and (lineKey == nil or blob.Line.Key == lineKey) then
+			releasePart(blob.Part)
+			blobs[i] = blobs[#blobs]
+			blobs[#blobs] = nil
+		else
+			i += 1
+		end
+	end
+end
+
 local function rebuild(state: PlotState)
 	state.Dirty = false
+	local oldLines, oldDroppers = state.Lines, state.Droppers
+	local cleared = state.Cleared
+	state.Cleared = {}
 	local lines: { [string]: Line } = {}
 	local droppers: { Dropper } = {}
 	local items = state.Model:FindFirstChild("Items")
 	if not items then
 		state.Lines, state.Droppers = lines, droppers
+		releaseBlobs(state)
 		return
+	end
+	-- A dropper that is still there keeps its rhythm, so buying something
+	-- doesn't make every dropper on the plot pause.
+	local nextAt: { [Instance]: number } = {}
+	for _, dropper in oldDroppers do
+		nextAt[dropper.Item] = dropper.NextAt
 	end
 	-- Lines first.
 	for _, item in items:GetChildren() do
@@ -134,15 +183,18 @@ local function rebuild(state: PlotState)
 			local sell = attachmentPosition(item, "SellPoint")
 			if type(key) == "string" and start and sell then
 				local offset = sell - start
+				-- Slime sold since the last "+$" popup still counts.
+				local old = if cleared[key] then nil else oldLines[key]
 				lines[key] = {
 					Key = key,
+					Item = item,
 					Start = start,
 					Direction = offset.Unit,
 					Length = offset.Magnitude,
 					Speed = num(item, "Speed", 9),
 					SellPoint = sell,
 					Upgraders = {},
-					Sold = 0,
+					Sold = if old then old.Sold else 0,
 				}
 			end
 		end
@@ -166,12 +218,13 @@ local function rebuild(state: PlotState)
 			local color = item:GetAttribute("SlimeColor")
 			if point then
 				table.insert(droppers, {
+					Item = item,
 					DropPoint = point,
 					Line = key :: string,
 					Interval = num(item, "Interval", 2),
 					Value = num(item, "Value", 1),
 					Color = if typeof(color) == "Color3" then color else Color3.fromRGB(124, 252, 90),
-					NextAt = os.clock() + math.random() * 1.5,
+					NextAt = nextAt[item] or os.clock() + math.random() * 1.5,
 				})
 			end
 		end
@@ -184,12 +237,14 @@ local function rebuild(state: PlotState)
 	state.Lines, state.Droppers = lines, droppers
 
 	-- Blobs already riding this plot's belts: move them onto the rebuilt line,
-	-- or remove them if their belt is gone (e.g. after a rebirth).
+	-- or remove them if their belt is gone or was replaced (after a rebirth the
+	-- starter belt is back at once, but the old factory's slime must not keep
+	-- "selling" on it).
 	local i = 1
 	while i <= #blobs do
 		local blob = blobs[i]
 		if blob.Plot == state then
-			local line = lines[blob.Line.Key]
+			local line = if cleared[blob.Line.Key] then nil else lines[blob.Line.Key]
 			if line then
 				blob.Line = line
 				local nextUpgrader = 1
@@ -246,6 +301,16 @@ local function spawnBlob(state: PlotState, dropper: Dropper)
 	})
 end
 
+-- Distance from a point to the nearest edge of the plot's ground (0 inside).
+local function distanceToPlot(state: PlotState, point: Vector3): number
+	local p = state.Ground:PointToObjectSpace(point)
+	local half = state.HalfSize
+	local dx = math.max(math.abs(p.X) - half.X, 0)
+	local dy = math.max(math.abs(p.Y) - half.Y, 0)
+	local dz = math.max(math.abs(p.Z) - half.Z, 0)
+	return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
 local function onHeartbeat(dt: number)
 	local camera = Workspace.CurrentCamera
 	if not camera then
@@ -255,10 +320,14 @@ local function onHeartbeat(dt: number)
 	local now = os.clock()
 
 	for _, state in plots do
+		if state.SettleAt and now >= state.SettleAt then
+			state.SettleAt = nil
+			state.Dirty = true
+		end
 		if state.Dirty then
 			rebuild(state)
 		end
-		if (state.Center - camPos).Magnitude < VIEW_DISTANCE then
+		if distanceToPlot(state, camPos) < VIEW_DISTANCE then
 			local owner = ownerOf(state)
 			local turbo = owner ~= nil and owner:GetAttribute("Pass_TurboDroppers") == true
 			for _, dropper in state.Droppers do
@@ -352,25 +421,44 @@ function Drops.Start()
 	local plotFolder = Workspace:WaitForChild("Plots")
 	for _, model in plotFolder:GetChildren() do
 		if model:IsA("Model") then
-			local base = model:FindFirstChild("Origin") or model:FindFirstChild("Base")
-			local center = if base and base:IsA("BasePart") then base.Position else model:GetPivot().Position
+			local base = model:FindFirstChild("Base")
 			local state: PlotState = {
 				Model = model,
-				Center = center,
+				Ground = if base and base:IsA("BasePart") then base.CFrame else model:GetPivot(),
+				HalfSize = if base and base:IsA("BasePart") then base.Size / 2 else Vector3.zero,
 				Lines = {},
 				Droppers = {},
 				Dirty = true,
+				SettleAt = nil,
+				Cleared = {},
 			}
 			table.insert(plots, state)
 			local items = model:WaitForChild("Items", 10)
 			if items then
-				items.ChildAdded:Connect(function()
+				-- Any change, however deep: parts and attachments can arrive
+				-- after their model. The rebuild itself runs once, on the next frame.
+				local function changed()
 					state.Dirty = true
-				end)
-				items.ChildRemoved:Connect(function()
-					state.Dirty = true
+					state.SettleAt = os.clock() + SETTLE_TIME
+				end
+				items.DescendantAdded:Connect(changed)
+				items.DescendantRemoving:Connect(changed)
+				items.ChildRemoved:Connect(function(child)
+					for key, line in state.Lines do
+						if line.Item == child then
+							state.Cleared[key] = true
+						end
+					end
+					changed()
 				end)
 			end
+			-- A rebirth empties the factory: its slime goes with it.
+			model:GetAttributeChangedSignal("Rebirths"):Connect(function()
+				for key in state.Lines do
+					state.Cleared[key] = true
+				end
+				state.Dirty = true
+			end)
 		end
 	end
 

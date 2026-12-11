@@ -127,7 +127,8 @@ local function buildDropper(item: any): any
 		CanCollide = false,
 	})
 	B.cylinder(m, at(x, 18.5, z), 0.6, 4.6, P.Dark, { Name = "TankCap" })
-	B.light(tank, slime, 10, 0.8)
+	-- No PointLight here (or on an upgrader's field): a full factory has 18 of
+	-- these machines, and the Neon slime already glows through the bloom.
 	B.attachment(housing, "DropPoint", Vector3.new(x, 7.2, z))
 
 	m:SetAttribute("Slot", x)
@@ -162,7 +163,6 @@ local function buildUpgrader(item: any): any
 		CanCollide = false,
 		CastShadow = false,
 	})
-	B.light(field, glow, 12, 1.2)
 	B.surfaceText(top, Enum.NormalId.Back, "x" .. tostring(item.Multiplier), P.Dark, {
 		PixelsPerStud = 40,
 		Padding = 0.12,
