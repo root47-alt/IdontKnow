@@ -110,6 +110,7 @@ class Renderer:
         self.data = data
         self.img = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 255))
         self.overflow = []
+        self.panels = []
 
     def backdrop(self):
         d = ImageDraw.Draw(self.img)
@@ -213,6 +214,18 @@ class Renderer:
         m = mods(node)
         self.draw_box(layer, node, rect, k, m)
         x, y, w, h = rect
+        # Everything in a window must stay inside it (except inside something
+        # that clips, such as a scrolling list).
+        is_panel = node.get("name", "").endswith("Panel") and node.get("class") == "Frame"
+        if self.panels and self.panels[-1][1] is not None and not is_panel:
+            name, (px, py, pw, ph) = self.panels[-1]
+            out = max(px - x, py - y, (x + w) - (px + pw), (y + h) - (py + ph))
+            if out > 2:
+                self.overflow.append(f"{node['name']} sticks out of {name} by {out:.0f}px")
+        pushed = False
+        if is_panel or (node.get("clips") and self.panels):
+            self.panels.append((node["name"], rect if is_panel else None))
+            pushed = True
         pad = m.get("padding", [0, 0, 0, 0])
         cx, cy = x + pad[0] * k, y + pad[2] * k
         cw, ch = w - (pad[0] + pad[1]) * k, h - (pad[2] + pad[3]) * k
@@ -283,6 +296,8 @@ class Renderer:
             mask = Image.new("L", layer.size, 0)
             ImageDraw.Draw(mask).rectangle((x, y, x + w, y + h), fill=255)
             layer.paste(target, (0, 0), Image.composite(target, Image.new("RGBA", layer.size), mask).getchannel("A"))
+        if pushed:
+            self.panels.pop()
 
     def run(self):
         self.backdrop()

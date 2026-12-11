@@ -80,6 +80,13 @@ and never gets an item twice for one payment.
 You also earn **Premium Payouts** automatically when Roblox Premium members play,
 and Premium members get +10% cash in game (a reason for them to stay).
 
+**Video ads (optional):** players can choose to watch a short video ad for a
+free Bucket of Cash (once every 10 minutes), and Roblox pays you for every ad
+watched to the end. The 📺 button is already in the game. It stays hidden until
+Roblox serves your game ads, which takes about 2,000 visitors a month and a
+switch in the Creator Dashboard (see LAUNCH_CHECKLIST.md, step 3b). Roblox
+never shows it to players it doesn't show ads to, such as under-13s.
+
 ## Change things
 
 Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared → Config):
@@ -91,7 +98,7 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
   Members get +10% cash and a "Join our group" button appears in Settings.
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
-  `Config.Gifts` and `Config.Offline`. Machine prices are in `Shared → Catalog`.
+  `Config.Gifts`, `Config.Offline` and `Config.Ads`. Machine prices are in `Shared → Catalog`.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
 
 ## How a session plays
@@ -121,13 +128,14 @@ doesn't run on the machine I work on. Every build:
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 9 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 10 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, and with a mistyped pass
-  ID), badges (including a mistyped or disabled one), a full server with a
-  9th player waiting for a plot, and phone and tablet screens (with and
-  without a keyboard).
+  ID), badges (including a mistyped or disabled one), video ads (watched,
+  closed early, unavailable, or the player leaving mid-video), a full server
+  with a 9th player waiting for a plot, and phone and tablet screens (with
+  and without a keyboard).
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows
@@ -135,7 +143,8 @@ that were too small on phones.
 
 What only Studio or real players can confirm: how it *feels* (movement,
 camera, sounds), how the interface looks on real phones and tablets, real
-purchase prompts once your IDs are in, and performance on low-end devices.
+purchase prompts once your IDs are in, real video ads once Roblox serves them
+to your game, and performance on low-end devices.
 Please do one solo test and one multi-player test in Studio before going public.
 
 ## For developers
@@ -149,7 +158,8 @@ SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 
-# Interface layout previews (PC and phone) without Studio:
+# Interface layout previews without Studio (also screens_narrow, screens_ads_pc
+# and screens_ads_phone). The preview names anything that sticks out of its window.
 lune run tests/playtest.luau screens_pc && lune run tests/playtest.luau screens_phone
 python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.ttf
 ```

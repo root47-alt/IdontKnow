@@ -166,6 +166,25 @@ Config.Products = {
 	} :: ProductInfo,
 }
 
+-- Rewarded video ads (optional, and free to use). Players can choose to watch
+-- a short video ad for a free reward, and Roblox pays you for every ad watched
+-- to the end. Roblox only serves them once your game qualifies (public, about
+-- 2,000+ visitors a month, Maturity & Compliance questionnaire done) and you
+-- turn them on in the Creator Dashboard: your game → Monetization → Ads →
+-- Settings → Rewarded Video → Serving enabled. Until then the button stays
+-- hidden, and players Roblox doesn't show ads to (for example under-13s)
+-- never see it.
+Config.Ads = {
+	-- The developer product a watched ad gives. Roblox requires one that is also
+	-- sold in the shop, and its Id above must be set.
+	Reward = "CashSmall",
+	-- How long a player waits between ad rewards.
+	CooldownSeconds = 10 * 60,
+	-- Optional: a Placement ID from Monetization → Ads → Placements, to see
+	-- this button's results on their own in the Creator Dashboard.
+	PlacementId = 0,
+}
+
 -- Badges (optional). Create them on the Creator Dashboard (each game can
 -- create 5 badges a day for free), using these names and descriptions and the
 -- pictures in store/badges, then paste their IDs here. A badge left at 0 is

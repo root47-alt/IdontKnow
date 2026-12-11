@@ -43,6 +43,9 @@
         },
         "RedeemCode": {
           "$className": "RemoteFunction"
+        },
+        "WatchAd": {
+          "$className": "RemoteFunction"
         }
       }
     },

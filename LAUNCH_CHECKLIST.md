@@ -63,6 +63,30 @@ from it. Nothing here costs money unless it says so.
 Roblox also pays **Premium Payouts** automatically, based on how long Premium
 members play, so keeping players around earns money even without purchases.
 
+## 3b. Turn on video ads (once you have about 2,000 visitors a month)
+
+Players can choose to watch a short video ad for a free Bucket of Cash, and
+Roblox pays you for every ad watched to the end. The button is already in the
+game. It stays hidden until Roblox has an ad to show, and it never shows to
+players Roblox doesn't show ads to (for example under-13s).
+
+- [ ] Roblox serves these ads only to qualifying games and creators. The game
+      must be public, average about **2,000 unique visitors a month**, and
+      have its maturity questionnaire approved. Your account must be 13+,
+      ID-verified, with 2-step verification on. Roblox's rules change; see
+      Creator Hub docs → *Rewarded video ads*.
+- [ ] Make sure the **Bucket of Cash** product's ID is in Config (step 3).
+      Roblox gives a product the game also sells as the ad's reward.
+- [ ] Creator Dashboard → your game → **Monetization → Ads → Settings** →
+      *Rewarded Video* → turn on **Serving enabled**.
+- [ ] Optional: **Monetization → Ads → Placements** → *Create placement*, then
+      paste its Placement ID into Config → `Ads.PlacementId` to see the
+      button's results on their own.
+- [ ] Optional: tune it in Config → `Ads`. You can pick another product as the
+      reward, or change the wait between videos (10 minutes to start).
+      *Exclude your most likely purchasers* in the same settings page keeps
+      ads away from players who tend to buy.
+
 ## 4. Get the first players (week 1)
 
 Roblox mostly recommends games that keep players playing and coming back, so

@@ -35,7 +35,13 @@ local function scenario(name: string, fn: () -> ())
 end
 
 -- Scenarios that only produce files (not part of the normal run).
-local EXTRA = { screens_pc = true, screens_phone = true }
+local EXTRA = {
+	screens_pc = true,
+	screens_phone = true,
+	screens_narrow = true,
+	screens_ads_pc = true,
+	screens_ads_phone = true,
+}
 
 local function expect(condition: any, message: string)
 	checks += 1
@@ -489,6 +495,16 @@ scenario("basic", function()
 	Runtime.Advance(0.5)
 	expect(#Runtime.Prompts == promptCount and toastShown(alice, "Invites aren't available"), "where invites can't be sent, the player is told")
 	Runtime.CanInvite = true
+
+	-- Video ads need their reward product's Id, so as shipped there's no video
+	-- button and Roblox is never asked for ads.
+	expect(menuButton(alice, "Video") == nil, "no video button until its reward product is set up")
+	expect(#Runtime.AdAvailabilityCalls == 0, "and Roblox isn't asked for ads")
+	local watched = Runtime.Spawn(function()
+		return Runtime.Game().ReplicatedStorage.Remotes.WatchAd.OnServerInvoke(alice)
+	end)
+	Runtime.Advance(0.5)
+	expect(watched.Done and watched.Results[2] == false and #Runtime.AdShows == 0, "and the server plays none")
 
 	-- A second player can't use Alice's factory.
 	local bob = Runtime.AddPlayer({ Name = "Bob" })
@@ -1079,6 +1095,28 @@ scenario("monetization", function()
 	Runtime.PassErrors = {}
 	Runtime.PassOutageUntil = 0
 
+	-- Mia joins while Roblox can't check passes at all, and once it can again
+	-- it hangs on every pass but the 2x Cash she owns. The later checks ask
+	-- about each pass on its own, so 2x Cash still turns on at the next one.
+	local miaJoined = Runtime.Now()
+	Runtime.PassOutageUntil = miaJoined + 40
+	for _, key in { "AutoCollect", "TurboDroppers", "VIP", "NightShift" } do
+		Runtime.PassHangUntil[TEST_IDS[key]] = miaJoined + 600
+	end
+	Runtime.OwnedPasses[2015] = { [TEST_IDS.DoubleCash] = true }
+	local mia = Runtime.AddPlayer({ Name = "Mia", UserId = 2015 })
+	Runtime.AdvanceUntil(function()
+		return mia:GetAttribute("Pass_DoubleCash") == true
+	end, 120)
+	expect(notified(mia, "Roblox is slow") == 1, "(Mia is told Roblox is slow)")
+	expect(
+		mia:GetAttribute("Pass_DoubleCash") == true and Runtime.Now() - miaJoined <= 75,
+		string.format("a pass Roblox answers about turns on even while it hangs on others (after %ds)", Runtime.Now() - miaJoined)
+	)
+	Runtime.RemovePlayer(mia)
+	Runtime.PassHangUntil = {}
+	Runtime.PassOutageUntil = 0
+
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
 	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.VIP, true)
@@ -1220,6 +1258,246 @@ scenario("badges", function()
 		"Could not award badge FirstRebirth (id 303)",
 	})
 	report("badges")
+end)
+
+scenario("ads", function()
+	-- Rewarded video ads. Roblox decides who sees ads: the button shows once it
+	-- has an ad for the player, and a watched ad's reward comes as a receipt.
+	start({ TestIds = true })
+	local game = Runtime.Game()
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local cooldown = Config.Ads.CooldownSeconds
+	local watchAd = game.ReplicatedStorage.Remotes.WatchAd
+	local market = game:GetService("MarketplaceService")
+	local function checksFor(player: any): number
+		local count = 0
+		for _, call in Runtime.AdAvailabilityCalls do
+			if call.Player == player then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function showsFor(player: any): number
+		local count = 0
+		for _, show in Runtime.AdShows do
+			if show.Player == player then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function receiptsFor(player: any): { any }
+		local list = {}
+		for _, r in Runtime.AdReceipts do
+			if r.UserId == player.UserId then
+				table.insert(list, r)
+			end
+		end
+		return list
+	end
+	local function caption(player: any): string
+		local video = menuButton(player, "Video")
+		local label = video and video:FindFirstChild("Caption")
+		return label and label.Text or ""
+	end
+	local function shown(player: any): boolean
+		local video = menuButton(player, "Video")
+		return video ~= nil and video.Visible
+	end
+	-- Asks the server to play an ad straight from the player's client, like an
+	-- exploit would, without the button.
+	local function invoke(player: any): { Done: boolean, Results: any }
+		return Runtime.Spawn(function()
+			return watchAd:InvokeServer()
+		end, Runtime.Clients[player])
+	end
+
+	-- A player Roblox doesn't show ads to never sees the button, and Roblox
+	-- isn't asked again.
+	Runtime.AdAvailability = "IsAvailable"
+	Runtime.AdAvailabilityFor[4001] = "PlayerIneligible"
+	local amy = Runtime.AddPlayer({ Name = "Amy", UserId = 4001, Client = true })
+	Runtime.Advance(8)
+	expect(menuButton(amy, "Video") ~= nil and not shown(amy), "the video button starts hidden")
+	expect(checksFor(amy) == 0, "Roblox isn't asked about ads in the first seconds of a visit")
+	Runtime.Advance(300)
+	expect(not shown(amy), "a player Roblox shows no ads to never sees the video button")
+	expect(checksFor(amy) == 1, "Roblox is asked about ads for them once (" .. checksFor(amy) .. ")")
+	Runtime.RemovePlayer(amy)
+	Runtime.Advance(2)
+
+	-- A player Roblox has an ad for.
+	local ben = Runtime.AddPlayer({ Name = "Ben", UserId = 4002, Client = true })
+	Runtime.Advance(8)
+	expect(not shown(ben), "the button waits a little before it shows")
+	Runtime.Advance(42)
+	expect(shown(ben), "the video button shows once Roblox has an ad")
+	expect(caption(ben) == "Free!", "its caption says Free! (" .. caption(ben) .. ")")
+	local video = menuButton(ben, "Video")
+	local badge = video and video:FindFirstChild("Badge")
+	expect(badge and badge.Visible, "and it has a badge")
+	Runtime.Click(video)
+	Runtime.Advance(0.5)
+	local adPanel = panel(ben, "Free Cash")
+	expect(adPanel and adPanel.Visible, "it opens the Free Cash window")
+	local rewardLabel = adPanel and adPanel:FindFirstChild("Reward", true)
+	expect(rewardLabel and string.find(rewardLabel.Text, "^%+%$"), "the window says what the reward is")
+	local watch = adPanel and adPanel:FindFirstChild("Watch", true)
+	expect(watch and string.find(watch.Text, "Watch video", 1, true), "and has a Watch video button")
+	local before = cash(ben)
+	local checks = checksFor(ben)
+	Runtime.Click(watch)
+	Runtime.Advance(1)
+	expect(checksFor(ben) == checks + 1, "Roblox is asked again right before the video plays")
+	expect(showsFor(ben) == 1, "the video plays")
+	local show = Runtime.AdShows[#Runtime.AdShows]
+	expect(show and show.ProductId == 201 and show.PlacementId == nil, "with the reward product and no placement")
+	expect(watch and string.find(watch.Text, "Playing", 1, true), "the button says the video is playing")
+	Runtime.Advance(Runtime.AdSeconds + 2)
+	local got = receiptsFor(ben)
+	expect(#got == 1 and got[1].Decision == Enum.ProductPurchaseDecision.PurchaseGranted, "the reward is granted")
+	expect(cash(ben) >= before + 1000, "a watched video pays the Bucket of Cash")
+	expect(notified(ben, "Thanks for watching! You got") == 1, "and thanks the player once")
+	expect(notified(ben, "Thank you!") == 0, "not as if it was bought")
+	local announced = 0
+	for _, entry in remotesTo(ben, "Announce") do
+		if string.find(tostring(entry.Args[1]), "Bucket", 1, true) then
+			announced += 1
+		end
+	end
+	expect(announced == 0, "a free reward isn't announced to the server")
+	local saved = savedData(4002)
+	expect(saved and table.find(saved.Data.Receipts, got[1] and got[1].PurchaseId), "the reward is saved")
+	expect(saved and saved.Data.Stats.RobuxSpent == 0, "no Robux is counted as spent")
+
+	-- Then a wait before the next one.
+	local readyAt = ben:GetAttribute("AdReadyAt")
+	local serverNow = Runtime.Epoch + Runtime.Now()
+	expect(
+		type(readyAt) == "number" and math.abs(readyAt - (serverNow + cooldown)) < Runtime.AdSeconds + 5,
+		"the next video is a cooldown away"
+	)
+	Runtime.Advance(1.5)
+	expect(string.find(caption(ben), "^%d+:%d%d$") ~= nil, "the button counts down (" .. caption(ben) .. ")")
+	expect(watch and string.find(watch.Text, "Next in", 1, true), "and so does the window")
+	local cheat = invoke(ben)
+	Runtime.Advance(2)
+	expect(cheat.Done and cheat.Results[2] == false, "the server refuses another video during the wait")
+	expect(showsFor(ben) == 1, "and plays none")
+	local checksBefore = checksFor(ben)
+	Runtime.Advance(cooldown - 30)
+	expect(checksFor(ben) == checksBefore, "Roblox isn't asked about ads during the wait")
+	Runtime.Advance(40)
+	expect(checksFor(ben) > checksBefore, "Roblox is asked again when the wait is over")
+	expect(caption(ben) == "Free!", "and the button is ready again (" .. caption(ben) .. ")")
+
+	-- A video closed before the end gives nothing, and no wait.
+	Runtime.AdResult = "ShowInterrupted"
+	before = cash(ben)
+	Runtime.Click(watch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	expect(showsFor(ben) == 2, "the second video plays")
+	expect(#receiptsFor(ben) == 1 and cash(ben) == before, "a video closed early pays nothing")
+	expect(toastShown(ben, "before the end"), "and the player is told why")
+	expect(caption(ben) == "Free!", "and can try again straight away")
+
+	-- Two requests at once play one video.
+	Runtime.AdResult = "ShowCompleted"
+	local first, second = invoke(ben), invoke(ben)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	expect(showsFor(ben) == 3, "two requests at once play one video (" .. showsFor(ben) .. ")")
+	expect(first.Done and second.Done, "both requests are answered")
+	local answers = { first.Results and first.Results[2], second.Results and second.Results[2] }
+	expect(table.find(answers, true) and table.find(answers, false), "one plays, the other is refused")
+	expect(#receiptsFor(ben) == 2, "the played one is rewarded")
+
+	-- The reward can also arrive before Roblox says the video ended.
+	Runtime.Advance(cooldown + 10)
+	Runtime.AdReceiptFirst = true
+	local readyBefore = ben:GetAttribute("AdReadyAt")
+	local thanked = notified(ben, "Thanks for watching! You got")
+	Runtime.Click(watch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdReceiptFirst = false
+	expect(#receiptsFor(ben) == 3, "a reward that arrives first is granted")
+	expect(notified(ben, "Thanks for watching! You got") == thanked + 1, "and thanked once")
+	local readyNow = ben:GetAttribute("AdReadyAt")
+	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts one wait")
+
+	-- Buying the same product still thanks and announces it as a purchase.
+	local decision = Runtime.Await(function()
+		return market.ProcessReceipt({
+			PlayerId = 4002,
+			ProductId = 201,
+			PurchaseId = "bought-bucket",
+			CurrencySpent = 25,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+			ProductPurchaseChannel = Enum.ProductPurchaseChannel.InExperience,
+		})
+	end, 30)
+	Runtime.Advance(0.5)
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "a bought Bucket of Cash is granted")
+	expect(notified(ben, "Thank you! You got") == 1, "and thanked as a purchase")
+	local purchaseAnnounced = 0
+	for _, entry in remotesTo(ben, "Announce") do
+		if string.find(tostring(entry.Args[1]), "bought Bucket", 1, true) then
+			purchaseAnnounced += 1
+		end
+	end
+	expect(purchaseAnnounced == 1, "and announced")
+	-- Whatever price Roblox reports with an ad's reward, it isn't Robux spent.
+	local spent = savedData(4002).Data.Stats.RobuxSpent
+	decision = Runtime.Await(function()
+		return market.ProcessReceipt({
+			PlayerId = 4002,
+			ProductId = 201,
+			PurchaseId = "ad-with-a-price",
+			CurrencySpent = 25,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+			ProductPurchaseChannel = Enum.ProductPurchaseChannel.AdReward,
+		})
+	end, 30)
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "an ad reward reporting a price is granted")
+	expect(savedData(4002).Data.Stats.RobuxSpent == spent, "and not counted as Robux spent")
+
+	-- Leaving while a video plays.
+	Runtime.AdAvailabilityFor[4003] = "IsAvailable"
+	local cara = Runtime.AddPlayer({ Name = "Cara", UserId = 4003, Client = true })
+	Runtime.Advance(55)
+	local caraWatch = panel(cara, "Free Cash")
+	caraWatch = caraWatch and caraWatch:FindFirstChild("Watch", true)
+	Runtime.Click(menuButton(cara, "Video"))
+	Runtime.Advance(0.5)
+	Runtime.Click(caraWatch)
+	Runtime.Advance(5)
+	expect(showsFor(cara) == 1, "Cara's video plays")
+	Runtime.RemovePlayer(cara)
+	Runtime.Advance(Runtime.AdSeconds + 5)
+	expect(#receiptsFor(cara) == 0, "leaving during a video ends it without a reward")
+
+	-- Roblox with no ad to show at first, then one.
+	Runtime.AdAvailabilityFor[4004] = "NoFill"
+	local dan = Runtime.AddPlayer({ Name = "Dan", UserId = 4004, Client = true })
+	Runtime.Advance(60)
+	expect(not shown(dan) and checksFor(dan) == 1, "no ad yet: no button")
+	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
+	Runtime.Advance(125)
+	expect(shown(dan) and checksFor(dan) == 2, "the button shows once Roblox has an ad (" .. checksFor(dan) .. " checks)")
+
+	-- Roblox's ad check failing outright.
+	Runtime.AdAvailabilityError = "HTTP 500 (Internal Server Error)"
+	local eve = Runtime.AddPlayer({ Name = "Eve", UserId = 4005, Client = true })
+	Runtime.Advance(60)
+	expect(not shown(eve), "a failing ad check shows no button")
+	Runtime.AdAvailabilityError = nil
+	Runtime.Advance(125)
+	expect(shown(eve), "and the button shows once the check works")
+
+	noUnexpectedWarnings("ads")
+	report("ads")
 end)
 
 scenario("datastores", function()
@@ -1397,6 +1675,51 @@ local function menuRect(player: any, W: number, H: number): (number, number, num
 	return mx, my, mw, mh
 end
 
+-- Where each visible menu button is on screen ({x0, y0, x1, y1}).
+local function menuButtonRects(player: any, W: number, H: number): { [string]: { number } }
+	local menuFrame = gui(player).HUD.Menu
+	local layout = menuFrame:FindFirstChildOfClass("UIGridLayout")
+	local menuScale = menuFrame:FindFirstChild("AutoScale")
+	local s = if menuScale then menuScale.Scale else 1
+	local mx, my = menuRect(player, W, H)
+	local cell, gap = layout.CellSize.X.Offset * s, layout.CellPadding.X.Offset * s
+	local buttons = {}
+	for _, child in menuFrame:GetChildren() do
+		if child:IsA("GuiButton") and child.Visible then
+			table.insert(buttons, child)
+		end
+	end
+	table.sort(buttons, function(a, b)
+		return a.LayoutOrder < b.LayoutOrder
+	end)
+	local rects = {}
+	for i, b in buttons do
+		local row, col = (i - 1) // layout.FillDirectionMaxCells, (i - 1) % layout.FillDirectionMaxCells
+		local x, y = mx + col * (cell + gap), my + row * (cell + gap)
+		rects[b.Name] = { x, y, x + cell, y + cell }
+	end
+	return rects
+end
+
+-- Where the cash counter, income and rebirth bar are on screen ({x0, y0, x1, y1}).
+local function topHudRects(player: any, W: number): { [string]: { number } }
+	local inset = 58
+	local top = gui(player).HUD.Top
+	local topScale = top:FindFirstChild("AutoScale")
+	local s = if topScale then topScale.Scale else 1
+	local left = top.Position.X.Scale * W + top.Position.X.Offset - top.AnchorPoint.X * top.Size.X.Offset * s
+	local upper = inset + top.Position.Y.Offset
+	local rects = {}
+	for _, name in { "Cash", "Income", "RebirthProgress" } do
+		local c = top[name]
+		local w, h = c.Size.X.Offset * s, c.Size.Y.Offset * s
+		local x = left + (c.Position.X.Scale * top.Size.X.Offset + c.Position.X.Offset) * s - c.AnchorPoint.X * w
+		local y = upper + (c.Position.Y.Scale * top.Size.Y.Offset + c.Position.Y.Offset) * s - c.AnchorPoint.Y * h
+		rects[name] = { x, y, x + w, y + h }
+	end
+	return rects
+end
+
 -- Switches the simulated screen (as when a window is resized).
 local function setScreen(size: any, displaySize: any)
 	local game = Runtime.Game()
@@ -1498,6 +1821,39 @@ scenario("phone", function()
 	local keyboardTablet = join("KeyboardTablet")
 	mx, my, mw, mh = menuRect(keyboardTablet, W, H)
 	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a tablet used with a keyboard the menu is on the left (%d,%d %dx%d)", mx, my, mw, mh))
+	Runtime.RemovePlayer(keyboardTablet)
+	Runtime.Advance(2)
+
+	-- Narrower phones (an iPhone 8 or SE, a small Android, an iPhone SE 1st
+	-- generation): every menu button stays clear of the cash counter, the
+	-- income, the rebirth bar, the jump button and the thumbstick area.
+	local function apart(a: { number }, b: { number }): boolean
+		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
+	end
+	for _, size in { { 667, 375 }, { 640, 360 }, { 568, 320 } } do
+		W, H = size[1], size[2]
+		useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
+		local phone = join("Phone" .. W)
+		local buttons = menuButtonRects(phone, W, H)
+		local hudRects = topHudRects(phone, W)
+		hudRects.Jump = { W - 95, H - 90, W - 25, H - 20 }
+		hudRects.Thumbstick = { 0, H / 3, 0.4 * W, H }
+		local clashes = {}
+		local count = 0
+		for buttonName, rect in buttons do
+			count += 1
+			expect(rect[1] >= 0 and rect[2] >= inset and rect[3] <= W and rect[4] <= H, string.format("at %dx%d the %s button is on screen", W, H, buttonName))
+			for hudName, hudRect in hudRects do
+				if not apart(rect, hudRect) then
+					table.insert(clashes, buttonName .. "/" .. hudName)
+				end
+			end
+		end
+		expect(count == 7, string.format("at %dx%d all 7 menu buttons are shown (%d)", W, H, count))
+		expect(#clashes == 0, string.format("at %dx%d the menu covers nothing else (%s)", W, H, table.concat(clashes, ", ")))
+		Runtime.RemovePlayer(phone)
+		Runtime.Advance(2)
+	end
 	noUnexpectedWarnings("phone")
 	report("phone")
 end)
@@ -1663,6 +2019,52 @@ scenario("screens_phone", function()
 	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
 	snapshotTour("phone")
 	report("screens_phone")
+end)
+
+-- A narrow phone (640x360), where the menu has rows of three.
+scenario("screens_narrow", function()
+	start({ Viewport = roblox.Vector2.new(640, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(6.5)
+	local daily = panel(alice, "Daily")
+	if daily and daily.Visible then
+		Runtime.Click(daily:FindFirstChild("Close", true))
+	end
+	Runtime.Advance(4)
+	dumpGui(alice, "narrow_hud")
+	report("screens_narrow")
+end)
+
+-- The video ad button and window (they need product Ids and an ad to show).
+local function adsTour(prefix: string)
+	Runtime.AdAvailability = "IsAvailable"
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(6.5)
+	local daily = panel(alice, "Daily")
+	if daily and daily.Visible then
+		Runtime.Click(daily:FindFirstChild("Close", true))
+	end
+	Runtime.Advance(45)
+	dumpGui(alice, prefix .. "_ads_hud")
+	Runtime.Click(menuButton(alice, "Video"))
+	Runtime.Advance(0.6)
+	dumpGui(alice, prefix .. "_ads")
+end
+
+scenario("screens_ads_pc", function()
+	start({ Viewport = roblox.Vector2.new(1280, 720), TestIds = true })
+	adsTour("pc")
+	report("screens_ads_pc")
+end)
+
+scenario("screens_ads_phone", function()
+	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true, TestIds = true })
+	adsTour("phone")
+	report("screens_ads_phone")
 end)
 
 ---------------------------------------------------------------------------

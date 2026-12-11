@@ -1,6 +1,7 @@
 --!strict
--- Rebirth, Daily Reward, Free Gifts, Codes and Settings windows.
+-- Rebirth, Daily Reward, Free Gifts, Free Cash (video ads), Codes and Settings windows.
 
+local AdService = game:GetService("AdService")
 local GroupService = game:GetService("GroupService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -351,7 +352,7 @@ local function clock(seconds: number): string
 end
 
 local function buildGifts(screen: ScreenGui)
-	local panel = Components.Panel(screen, "🎁 Free Gifts", Theme.Colors.Gold, Vector2.new(720, 470))
+	local panel = Components.Panel(screen, "🎁 Free Gifts", Theme.Colors.Gold, Vector2.new(720, 494))
 	local c = panel.Content
 	Components.Label({
 		Parent = c,
@@ -479,6 +480,210 @@ local function buildGifts(screen: ScreenGui)
 			task.wait(1)
 			refresh() -- also keeps the menu button's countdown going while the window is closed
 		end
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Free Cash: a reward for watching a short video ad (see AdRewardService)
+---------------------------------------------------------------------------
+
+local AD_FIRST_CHECK = 45 -- seconds into a visit before the button can first show
+local AD_RETRY = 120 -- seconds between checks while Roblox has no ad to show
+
+-- What Roblox says about showing this player a video ad now: "ready",
+-- "later" (none to show just now) or "never" (Roblox doesn't show ads to this
+-- player, on this device or in this game).
+local function adAvailability(): string
+	local ok, result = pcall(function()
+		return AdService:GetAdAvailabilityNowAsync(Enum.AdFormat.RewardedVideo)
+	end)
+	if not ok or type(result) ~= "table" then
+		return "later"
+	end
+	local answer = result.AdAvailabilityResult
+	if answer == Enum.AdAvailabilityResult.IsAvailable then
+		return "ready"
+	elseif
+		answer == Enum.AdAvailabilityResult.PlayerIneligible
+		or answer == Enum.AdAvailabilityResult.DeviceIneligible
+		or answer == Enum.AdAvailabilityResult.PublisherIneligible
+		or answer == Enum.AdAvailabilityResult.ExperienceIneligible
+	then
+		return "never"
+	end
+	return "later"
+end
+
+local function buildVideo(screen: ScreenGui)
+	local found = (Config.Products :: any)[Config.Ads.Reward] :: Config.ProductInfo?
+	if not found or found.Id == 0 then
+		return -- no reward set up: no button, and Roblox is never asked for ads
+	end
+	local reward: Config.ProductInfo = found
+	local panel = Components.Panel(screen, "📺 Free Cash", Theme.Colors.Red, Vector2.new(560, 380))
+	local c = panel.Content
+	Components.Label({
+		Parent = c,
+		Text = "Watch a short video ad and get:",
+		Size = UDim2.new(1, 0, 0, 34),
+		TextSize = 24,
+		Color = Theme.Colors.TextDark,
+		Fit = true,
+	})
+	local amount = Components.Label({
+		Parent = c,
+		Name = "Reward",
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 62),
+		Position = UDim2.fromOffset(0, 38),
+		TextSize = 54,
+		Color = Theme.Colors.Money,
+		Fit = true,
+	})
+	Components.TextStroke(amount)
+	local every = "One free video every " .. incomeText(Config.Ads.CooldownSeconds / 60) .. "."
+	Components.Label({
+		Parent = c,
+		Text = if reward.IncomeMinutes
+			then "That's " .. incomeText(reward.IncomeMinutes) .. " of your cash!\n" .. every
+			else every,
+		Size = UDim2.new(1, 0, 0, 56),
+		Position = UDim2.fromOffset(0, 104),
+		TextSize = 20,
+		Color = Theme.Colors.GrayDark,
+		Wrapped = true,
+		Fit = true,
+	})
+
+	-- "unknown" until Roblox first answers, then what it said last. The button
+	-- shows once Roblox has had an ad for this player, and stays (with a
+	-- countdown between videos) unless Roblox says it won't show them ads.
+	local availability = "unknown"
+	local everReady = false
+	local checking = false
+	local busy = false
+	local readyAt = 0 -- server time of the next ad reward (the "AdReadyAt" attribute)
+	local nextCheck = AD_FIRST_CHECK -- os.clock() of the next availability check
+
+	local function waitLeft(): number
+		return math.max(0, readyAt - Workspace:GetServerTimeNow())
+	end
+
+	local watch: TextButton
+	local function rewardText(): string
+		local parts = {}
+		if reward.IncomeMinutes or reward.Minimum then
+			local income = num("Income")
+			if num("BoostSeconds") > 0 then
+				income /= 2
+			end
+			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, income)))
+		end
+		if reward.BoostSeconds then
+			table.insert(parts, incomeText(reward.BoostSeconds / 60) .. " of 2x cash")
+		end
+		return table.concat(parts, " + ")
+	end
+
+	local function refresh()
+		local shown = everReady and availability ~= "never"
+		Hud.ShowMenuButton("Video", shown)
+		if not shown and panel.IsOpen() then
+			panel.Close()
+		end
+		local wait = waitLeft()
+		local ready = availability == "ready" and wait <= 0 and not busy
+		Hud.SetBadge("Video", ready)
+		Hud.SetCaption("Video", if wait > 0 then clock(wait) elseif ready then "Free!" else "Video")
+		if busy then
+			watch.Text = "Playing..."
+		elseif wait > 0 then
+			watch.Text = "Next in " .. clock(wait)
+		elseif ready then
+			watch.Text = "▶ Watch video"
+		else
+			watch.Text = "No video right now"
+		end
+		Components.Recolor(watch, if ready then Theme.Colors.Green else Theme.Colors.Gray)
+		amount.Text = rewardText()
+	end
+
+	local function heard(answer: string)
+		availability = answer
+		if answer == "ready" then
+			everReady = true
+		end
+		nextCheck = os.clock() + AD_RETRY
+	end
+
+	-- Asks Roblox whether it has an ad for this player, and when to ask again.
+	local function check()
+		if checking or availability == "never" then
+			return
+		end
+		checking = true
+		heard(adAvailability())
+		checking = false
+		refresh()
+	end
+
+	watch = Components.Button({
+		Parent = c,
+		Name = "Watch",
+		Text = "",
+		Size = UDim2.fromOffset(320, 64),
+		Position = UDim2.new(0.5, 0, 1, -6),
+		AnchorPoint = Vector2.new(0.5, 1),
+		Color = Theme.Colors.Gray,
+		TextSize = 28,
+		OnClick = function()
+			if busy or checking or waitLeft() > 0 or availability ~= "ready" then
+				return
+			end
+			-- Roblox's answer is good for one ad only, so ask again right before playing.
+			busy = true
+			refresh()
+			heard(adAvailability())
+			if availability ~= "ready" then
+				busy = false
+				refresh()
+				Notify.Toast("No video is ready right now. Try again in a little while!", "info")
+				return
+			end
+			local ok, message = ask("WatchAd")
+			busy = false
+			if ok then
+				-- Roblox has a new ad to find before this one could show again.
+				availability = "later"
+				nextCheck = os.clock() + 5
+			end
+			refresh()
+			if message ~= "" then
+				Notify.Toast(message, if ok then "reward" else "info")
+			end
+		end,
+	})
+
+	player:GetAttributeChangedSignal("AdReadyAt"):Connect(function()
+		readyAt = num("AdReadyAt")
+		refresh()
+	end)
+	panel.OnOpen(refresh)
+	Hud.AddMenuButton("Video", "📺", "Video", Theme.Colors.Red, 8, function()
+		Components.Toggle(panel)
+	end)
+	readyAt = num("AdReadyAt")
+	nextCheck = os.clock() + AD_FIRST_CHECK
+	refresh()
+	task.spawn(function()
+		while availability ~= "never" do
+			task.wait(1)
+			if not busy and waitLeft() <= 0 and os.clock() >= nextCheck then
+				check()
+			end
+			refresh()
+		end
+		refresh()
 	end)
 end
 
@@ -689,6 +894,7 @@ function Menus.Start()
 	buildCodes(screen)
 	buildSettings(screen)
 	buildInvite()
+	buildVideo(screen)
 end
 
 return Menus

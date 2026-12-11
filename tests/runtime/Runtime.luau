@@ -1825,6 +1825,103 @@ roblox.implementMethod("SocialService", "PromptGameInvite", function(_service, p
 	table.insert(Runtime.Prompts, { Kind = "Invite", Player = player, Id = 0, Message = options and options.PromptMessage })
 end)
 
+---------------------------------------------------------------------------
+-- AdService (rewarded video ads)
+---------------------------------------------------------------------------
+
+-- What GetAdAvailabilityNowAsync answers (an Enum.AdAvailabilityResult name;
+-- AdAvailabilityFor[userId] for one player), or an error it throws instead.
+Runtime.AdAvailability = "ExperienceIneligible"
+Runtime.AdAvailabilityFor = {} :: { [number]: string }
+Runtime.AdAvailabilityError = nil :: string?
+Runtime.AdAvailabilityCalls = {} :: { { Time: number, Player: any } }
+-- How a shown ad ends (an Enum.ShowAdResult name), and how long it plays.
+Runtime.AdResult = "ShowCompleted"
+Runtime.AdSeconds = 15
+-- When an ad is watched to the end, Roblox sends its reward as a developer
+-- product receipt: after ShowRewardedVideoAdAsync returns, or (with
+-- AdReceiptFirst) just before.
+Runtime.AdReceiptFirst = false
+Runtime.AdShows = {} :: { { Time: number, Player: any, ProductId: number, PlacementId: number? } }
+-- What ProcessReceipt answered for each ad reward.
+Runtime.AdReceipts = {} :: { { Time: number, UserId: number, ProductId: number, PurchaseId: string, Decision: any } }
+local adRewardCount = 0
+
+roblox.implementMethod("AdService", "GetAdAvailabilityNowAsync", function(_service, adFormat)
+	requireKind("client", "GetAdAvailabilityNowAsync")
+	if adFormat ~= Enum.AdFormat.RewardedVideo then
+		error("GetAdAvailabilityNowAsync expects an Enum.AdFormat", 2)
+	end
+	local player = (Runtime.Current :: Context).Player
+	table.insert(Runtime.AdAvailabilityCalls, { Time = now, Player = player })
+	taskLib.wait(0.2)
+	if Runtime.AdAvailabilityError then
+		error(Runtime.AdAvailabilityError, 2)
+	end
+	local answer = Runtime.AdAvailabilityFor[player.UserId] or Runtime.AdAvailability
+	return { AdAvailabilityResult = (Enum.AdAvailabilityResult :: any)[answer] }
+end)
+
+roblox.implementMethod("AdService", "CreateAdRewardFromDevProductId", function(_service, productId)
+	if type(productId) ~= "number" or productId <= 0 or productId % 1 ~= 0 then
+		error("CreateAdRewardFromDevProductId: invalid developer product id " .. tostring(productId), 2)
+	end
+	return { DevProductId = productId }
+end)
+
+roblox.implementMethod("AdService", "ShowRewardedVideoAdAsync", function(_service, player, reward, placementId)
+	requireKind("server", "ShowRewardedVideoAdAsync")
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		error("ShowRewardedVideoAdAsync expects a Player", 2)
+	end
+	if type(reward) ~= "table" or type(reward.DevProductId) ~= "number" then
+		error("ShowRewardedVideoAdAsync expects an AdReward", 2)
+	end
+	if placementId ~= nil and (type(placementId) ~= "number" or placementId <= 0) then
+		error("ShowRewardedVideoAdAsync: invalid placement id " .. tostring(placementId), 2)
+	end
+	local productId: number = reward.DevProductId
+	table.insert(Runtime.AdShows, { Time = now, Player = player, ProductId = productId, PlacementId = placementId })
+	taskLib.wait(Runtime.AdSeconds)
+	local game = Runtime.Game()
+	if player.Parent ~= game:GetService("Players") then
+		return Enum.ShowAdResult.ShowInterrupted
+	end
+	local result = (Enum.ShowAdResult :: any)[Runtime.AdResult]
+	if result == Enum.ShowAdResult.ShowCompleted then
+		adRewardCount += 1
+		local purchaseId = "ad-reward-" .. adRewardCount
+		local userId = player.UserId
+		local thread = newThread(function()
+			local process = getCallback(game:GetService("MarketplaceService"), "ProcessReceipt")
+			local decision = if process
+				then process({
+					PlayerId = userId,
+					ProductId = productId,
+					PurchaseId = purchaseId,
+					CurrencySpent = 0,
+					CurrencyType = Enum.CurrencyType.Robux,
+					PlaceIdWherePurchased = 0,
+					ProductPurchaseChannel = Enum.ProductPurchaseChannel.AdReward,
+				})
+				else nil
+			table.insert(Runtime.AdReceipts, {
+				Time = now,
+				UserId = userId,
+				ProductId = productId,
+				PurchaseId = purchaseId,
+				Decision = decision,
+			})
+		end, serverContext)
+		if Runtime.AdReceiptFirst then
+			taskLib.spawn(thread)
+		else
+			taskLib.defer(thread)
+		end
+	end
+	return result
+end)
+
 roblox.implementMethod("GroupService", "PromptJoinAsync", function(_service, groupId)
 	requireKind("client", "PromptJoinAsync")
 	table.insert(Runtime.Prompts, { Kind = "JoinGroup", Player = (Runtime.Current :: Context).Player, Id = groupId })

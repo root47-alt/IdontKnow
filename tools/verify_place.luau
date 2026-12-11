@@ -63,6 +63,7 @@ for _, name in {
 	"BonusService",
 	"LeaderboardService",
 	"AchievementService",
+	"AdRewardService",
 } do
 	child(services, name, "ModuleScript")
 end

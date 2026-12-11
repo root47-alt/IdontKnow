@@ -25,12 +25,13 @@ Hud.Screen = nil :: ScreenGui?
 local menu: Frame
 local menuLayout: UIGridLayout
 local menuColumns = 2
-local menuButtons = 0
+local menuButtons: { [string]: GuiObject } = {}
 local badges: { [string]: Frame } = {}
 local captions: { [string]: TextLabel } = {}
 
 local MENU_CELL = 84
 local MENU_GAP = 12
+local CASH_WIDTH = 340 -- the cash counter, centred at the top
 
 local TOP_Y = 6
 -- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
@@ -61,9 +62,15 @@ local function isSmallTouchScreen(): boolean
 	return ok and small == true
 end
 
--- The menu is as big as its buttons, so it can be centred and placed exactly.
+-- The menu is as big as its visible buttons, so it can be centred and placed exactly.
 local function sizeMenu()
-	local rows = math.max(1, math.ceil(menuButtons / menuColumns))
+	local shown = 0
+	for _, button in menuButtons do
+		if button.Visible then
+			shown += 1
+		end
+	end
+	local rows = math.max(1, math.ceil(shown / menuColumns))
 	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
 	menuLayout.FillDirectionMaxCells = menuColumns
 end
@@ -76,8 +83,13 @@ end
 -- Roblox lays its player list out once per session, so this runs once too.
 local function placeMenu()
 	if isSmallTouchScreen() then
-		-- Two short rows, well above the jump button.
-		menuColumns = 4
+		-- Two short rows, well above the jump button, if they fit beside the
+		-- cash counter; on narrower phones, rows of three.
+		local camera = Workspace.CurrentCamera
+		local width = if camera then camera.ViewportSize.X else 0
+		local s = Components.CurrentScale()
+		local room = width / 2 - (CASH_WIDTH / 2 + 8) * s - 14
+		menuColumns = if (4 * (MENU_CELL + MENU_GAP) - MENU_GAP) * s <= room then 4 else 3
 		menu.AnchorPoint = Vector2.new(1, 0)
 		menu.Position = UDim2.new(1, -14, 0, 8)
 	else
@@ -99,7 +111,7 @@ function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Co
 		OnClick = onClick,
 	})
 	button.LayoutOrder = order
-	menuButtons += 1
+	menuButtons[key] = button
 	sizeMenu()
 	Components.Label({
 		Parent = button,
@@ -144,6 +156,15 @@ function Hud.SetCaption(key: string, text: string)
 	end
 end
 
+-- Shows or hides a menu button; the menu grows or shrinks to fit.
+function Hud.ShowMenuButton(key: string, visible: boolean)
+	local button = menuButtons[key]
+	if button and button.Visible ~= visible then
+		button.Visible = visible
+		sizeMenu()
+	end
+end
+
 function Hud.SetBadge(key: string, visible: boolean)
 	local badge = badges[key]
 	if badge then
@@ -174,7 +195,7 @@ function Hud.Start()
 	cashPill.Name = "Cash"
 	cashPill.AnchorPoint = Vector2.new(0.5, 0)
 	cashPill.Position = UDim2.fromScale(0.5, 0)
-	cashPill.Size = UDim2.fromOffset(340, 66)
+	cashPill.Size = UDim2.fromOffset(CASH_WIDTH, 66)
 	cashPill.BackgroundColor3 = Color3.new(1, 1, 1)
 	Components.Corner(cashPill, 33)
 	Components.Stroke(cashPill, 4)

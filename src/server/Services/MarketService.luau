@@ -11,6 +11,9 @@
 	earnings) depend on the passes the player owns. They wait a moment for
 	Roblox to say which ones (never more than PASS_WAIT_SECONDS), then pay with
 	what it has confirmed; a pass it confirms later tops them up.
+
+	A rewarded video ad's reward (see AdRewardService) comes through
+	ProcessReceipt too, as a developer product, and is granted the same way.
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -23,6 +26,7 @@ local Format = require(Shared:WaitForChild("Format"))
 local Logic = require(Shared:WaitForChild("Logic"))
 
 local Services = script.Parent
+local AdRewardService = require(Services:WaitForChild("AdRewardService"))
 local DataService = require(Services:WaitForChild("DataService"))
 local TycoonService = require(Services:WaitForChild("TycoonService"))
 
@@ -288,6 +292,10 @@ local function checkPasses(player: Player)
 	end
 	-- Keep checking for as long as the player stays, so passes they paid for
 	-- still turn on this session (and rewards paid meanwhile are topped up).
+	-- Each pass is asked about on its own, so one that Roblox is slow to answer
+	-- doesn't hold up the others; a pass still waiting for an answer isn't
+	-- asked about again until it gets one.
+	local asking: { [string]: boolean } = {}
 	local round = 0
 	while next(unknown) ~= nil do
 		round += 1
@@ -295,19 +303,21 @@ local function checkPasses(player: Player)
 		if player.Parent ~= Players then
 			return
 		end
-		local late: { [string]: boolean } = {}
 		for key, passId in table.clone(unknown) do
-			local ok, owns = pcall(function()
-				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+			if asking[key] then
+				continue
+			end
+			asking[key] = true
+			task.spawn(function()
+				local ok, owns = pcall(function()
+					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+				end)
+				asking[key] = nil
+				if ok and player.Parent == Players and passAnswered(player, key, owns == true, true) then
+					settleTopUps(player, { [key] = owns == true })
+				end
 			end)
-			if player.Parent ~= Players then
-				return
-			end
-			if ok and passAnswered(player, key, owns == true, true) then
-				late[key] = owns == true
-			end
 		end
-		settleTopUps(player, late)
 	end
 end
 
@@ -442,6 +452,8 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	local purchaseId = tostring(receipt.PurchaseId)
 	local productKey = productKeyById[receipt.ProductId]
 	local product = if productKey then (Config.Products :: any)[productKey] :: Config.ProductInfo else nil
+	-- The reward for watching a video ad, not a purchase.
+	local fromAd = receipt.ProductPurchaseChannel == Enum.ProductPurchaseChannel.AdReward
 
 	-- Cash packs are worth minutes of income, which depends on the player's
 	-- passes: give Roblox a moment to say which ones they own (a pass it is
@@ -454,7 +466,8 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			toldOnTheWay[player] = told
 			if not told[purchaseId] then
 				told[purchaseId] = true
-				TycoonService.Notify(player, "Thanks! Your " .. product.Name .. " will arrive in a few seconds.", "info")
+				local thanks = if fromAd then "Thanks for watching!" else "Thanks!"
+				TycoonService.Notify(player, thanks .. " Your " .. product.Name .. " will arrive in a few seconds.", "info")
 			end
 		end
 		if not MarketService.WaitForPassChecks(player, tellBuyer) or DataService.Get(player) ~= data then
@@ -472,6 +485,9 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			unsavedReceipts[purchaseId] = nil
 		end
 		forgetTold(player, purchaseId)
+		if fromAd then
+			AdRewardService.Rewarded(player)
+		end
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
@@ -482,7 +498,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 
 	local what = grantProduct(player, data, basis, productKey)
 	Logic.RecordReceipt(data, purchaseId)
-	if type(receipt.CurrencySpent) == "number" then
+	if not fromAd and type(receipt.CurrencySpent) == "number" then
 		data.Stats.RobuxSpent += receipt.CurrencySpent
 	end
 	unsavedReceipts[purchaseId] = player.UserId
@@ -496,8 +512,13 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	unsavedReceipts[purchaseId] = nil
 	forgetTold(player, purchaseId)
 
-	TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")
-	TycoonService.Announce(string.format("%s %s bought %s!", product.Icon, player.DisplayName, product.Name))
+	if fromAd then
+		AdRewardService.Rewarded(player)
+		TycoonService.Notify(player, "Thanks for watching! You got " .. what .. "!", "reward")
+	else
+		TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")
+		TycoonService.Announce(string.format("%s %s bought %s!", product.Icon, player.DisplayName, product.Name))
+	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
