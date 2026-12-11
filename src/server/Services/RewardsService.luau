@@ -17,6 +17,7 @@ local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
 local Codes = require(Services.Parent:WaitForChild("Codes"))
+local Analytics = require(Services:WaitForChild("Analytics"))
 local DataService = require(Services:WaitForChild("DataService"))
 local MarketService = require(Services:WaitForChild("MarketService"))
 local TycoonService = require(Services:WaitForChild("TycoonService"))
@@ -72,7 +73,15 @@ end
 
 -- A reward worth minutes of income was paid before Roblox said which passes
 -- the player owns: pay the difference if it turns out they own income passes.
-local function topUpReward(player: Player, data: Logic.PlayerData, reward: Logic.Reward, label: string)
+-- (`transaction` and `sku`: how the reward was reported to Analytics.)
+local function topUpReward(
+	player: Player,
+	data: Logic.PlayerData,
+	reward: Logic.Reward,
+	label: string,
+	transaction: Analytics.Transaction,
+	sku: string
+)
 	local minutes = reward.IncomeMinutes
 	if not minutes or reward.Cash <= 0 then
 		return
@@ -86,6 +95,7 @@ local function topUpReward(player: Player, data: Logic.PlayerData, reward: Logic
 			return Logic.IncomeReward(income, minutes, minimum)
 		end,
 		Label = label,
+		Report = { Transaction = transaction, Sku = sku },
 	})
 end
 
@@ -114,7 +124,8 @@ local function onClaimDaily(player: Player): (boolean, string)
 	if not reward then
 		return false, reason or "Not ready yet."
 	end
-	topUpReward(player, data, reward, "your daily reward")
+	Analytics.DailyReward(player, data, reward.Cash)
+	topUpReward(player, data, reward, "your daily reward", "TimedReward", "DailyReward")
 	TycoonService.Refresh(player)
 	return true, "Day " .. tostring(data.DailyStreak) .. " reward: " .. describe(reward) .. "!"
 end
@@ -152,7 +163,8 @@ local function onClaimGift(player: Player, index: unknown): (boolean, string)
 	if not reward then
 		return false, reason or "That gift isn't open yet."
 	end
-	topUpReward(player, data, reward, "your free gift")
+	Analytics.FreeGift(player, data, index :: any, reward.Cash)
+	topUpReward(player, data, reward, "your free gift", "TimedReward", "FreeGift")
 	TycoonService.Refresh(player)
 	return true, "Free gift: " .. describe(reward) .. "!"
 end
@@ -170,7 +182,9 @@ local function onRedeemCode(player: Player, code: unknown): (boolean, string)
 	if not reward then
 		return false, reason or "That code is not valid."
 	end
-	topUpReward(player, data, reward, "your code reward")
+	local name = Logic.NormalizeCode(code) or "?"
+	Analytics.CodeRedeemed(player, data, name, reward.Cash)
+	topUpReward(player, data, reward, "your code reward", "Code", name)
 	TycoonService.Refresh(player)
 	return true, "Code redeemed: " .. describe(reward) .. "!"
 end

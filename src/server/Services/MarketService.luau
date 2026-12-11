@@ -28,6 +28,7 @@ local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
 local AdRewardService = require(Services:WaitForChild("AdRewardService"))
+local Analytics = require(Services:WaitForChild("Analytics"))
 local DataService = require(Services:WaitForChild("DataService"))
 local TycoonService = require(Services:WaitForChild("TycoonService"))
 
@@ -44,6 +45,9 @@ export type TopUpRequest = {
 	AmountFor: (income: number, owns: (TycoonService.PassKey) -> boolean) -> number,
 	ToBank: boolean?, -- paid onto the plot (like offline earnings) instead of into Cash
 	Label: string, -- "your daily reward"
+	-- How the reward was reported to Analytics: the difference is reported the
+	-- same way. (Not for ToBank: cash on the plot is reported when collected.)
+	Report: { Transaction: Analytics.Transaction, Sku: string }?,
 }
 
 type TopUp = {
@@ -196,6 +200,10 @@ local function settleTopUps(player: Player, answers: { [string]: boolean })
 					data.TotalEarned += extra
 				else
 					Logic.AddCash(data, extra)
+					local report = t.Request.Report
+					if report then
+						Analytics.Earned(player, data, report.Transaction, report.Sku, extra)
+					end
 				end
 				paidAny = true
 				announceTopUp(player, t, extra)
@@ -486,14 +494,23 @@ function MarketService.TopUpLater(player: Player, request: TopUpRequest)
 end
 
 -- Grants a product. Cash packs are worked out from `basis` (the factory as it
--- was when the purchase came in). Must not yield.
-local function grantProduct(player: Player, data: Logic.PlayerData, basis: Logic.PlayerData, productKey: string): string
+-- was when the purchase came in). `fromAd`: the reward for watching a video ad.
+-- Must not yield.
+local function grantProduct(
+	player: Player,
+	data: Logic.PlayerData,
+	basis: Logic.PlayerData,
+	productKey: string,
+	fromAd: boolean
+): string
 	local product = (Config.Products :: any)[productKey] :: Config.ProductInfo
 	local parts = {}
 	if product.IncomeMinutes or product.Minimum then
 		local amount = Logic.CashPackAmount(product, Logic.RewardIncome(basis, TycoonService.GetContext(player)))
 		Logic.AddCash(data, amount)
 		table.insert(parts, Format.Money(amount))
+		local transaction: Analytics.Transaction = if fromAd then "AdReward" else "IAP"
+		Analytics.Earned(player, data, transaction, productKey, amount)
 		if product.IncomeMinutes then
 			MarketService.TopUpLater(player, {
 				Passes = MarketService.IncomePasses,
@@ -503,6 +520,7 @@ local function grantProduct(player: Player, data: Logic.PlayerData, basis: Logic
 					return Logic.CashPackAmount(product, income)
 				end,
 				Label = "your " .. product.Name,
+				Report = { Transaction = transaction, Sku = productKey },
 			})
 		end
 	end
@@ -579,7 +597,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	local what = grantProduct(player, data, basis, productKey)
+	local what = grantProduct(player, data, basis, productKey, fromAd)
 	Logic.RecordReceipt(data, purchaseId)
 	if fromAd then
 		-- Before the save, so the wait is saved with the reward.

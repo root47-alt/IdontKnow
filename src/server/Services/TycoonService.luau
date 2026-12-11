@@ -17,6 +17,7 @@ local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
+local Analytics = require(Services:WaitForChild("Analytics"))
 local DataService = require(Services:WaitForChild("DataService"))
 local PlotService = require(Services:WaitForChild("PlotService"))
 
@@ -173,6 +174,7 @@ function TycoonService.Refresh(player: Player)
 	local rebirthValue, cashValue = ensureLeaderstats(player)
 	rebirthValue.Value = data.Rebirths
 	cashValue.Value = Format.Money(data.Cash)
+	Analytics.Updated(player, data)
 end
 
 function TycoonService.SetPass(player: Player, key: PassKey, owned: boolean)
@@ -207,6 +209,7 @@ local function onButtonTouched(player: Player, itemId: string)
 	end
 	local ok, reason = Logic.TryPurchase(data, itemId)
 	if ok then
+		Analytics.ItemBought(player, data, itemId)
 		PlotService.BuildItem(player, itemId)
 		PlotService.RefreshButtons(player, data)
 		Net.Event("ItemBuilt"):FireClient(player, itemId)
@@ -226,6 +229,9 @@ local function onCollectTouched(player: Player)
 		return
 	end
 	local amount = Logic.Collect(data)
+	if amount > 0 then
+		Analytics.Collected(player, data, amount, false)
+	end
 	if amount >= 1 then
 		Net.Event("CashPopup"):FireClient(player, amount)
 		TycoonService.Refresh(player)
@@ -240,10 +246,12 @@ local function onRebirth(player: Player): (boolean, string)
 	if not data then
 		return false, "Your save is still loading."
 	end
+	local wallet = data.Cash
 	local ok, reason = Logic.Rebirth(data)
 	if not ok then
 		return false, reason or "You can't rebirth yet."
 	end
+	Analytics.Rebirthed(player, data, wallet)
 	PlotService.Rebuild(player, data)
 	TycoonService.Refresh(player)
 	updateNameTag(player)
@@ -355,7 +363,11 @@ function TycoonService.Start()
 					-- One player's problem must never stop everyone's income.
 					local ok, err = pcall(function()
 						local ctx = TycoonService.GetContext(player)
+						local before = data.Cash
 						Logic.Tick(data, ctx, dt, TycoonService.HasPass(player, "AutoCollect"))
+						if data.Cash > before then
+							Analytics.Collected(player, data, data.Cash - before, true)
+						end
 						TycoonService.Refresh(player)
 					end)
 					if not ok then

@@ -5,6 +5,7 @@ local Services = script.Parent:WaitForChild("Services")
 
 local order = {
 	"DataService",
+	"Analytics",
 	"PlotService",
 	"TycoonService",
 	"MarketService",

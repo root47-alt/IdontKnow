@@ -224,6 +224,58 @@ local function warningsWith(text: string): number
 	return count
 end
 
+-- The analytics events the game reported for a player with `method`.
+local function analyticsFor(player: any, method: string): { any }
+	local list = {}
+	for _, e in Runtime.AnalyticsLog do
+		if e.UserId == player.UserId and e.Method == method then
+			table.insert(list, e)
+		end
+	end
+	return list
+end
+
+-- The onboarding funnel steps reported for a player, in order.
+local function funnelOf(player: any): string
+	local steps = {}
+	for _, e in analyticsFor(player, "LogOnboardingFunnelStepEvent") do
+		table.insert(steps, e.Args[1] .. " " .. e.Args[2])
+	end
+	return table.concat(steps, ", ")
+end
+
+-- Cash reported coming in and going out for a player, by "+Transaction/Sku"
+-- (in) or "-Transaction/Sku" (out), and the totals in and out.
+local function cashFlowsOf(player: any): ({ [string]: number }, number, number)
+	local flows: { [string]: number } = {}
+	local earned, spent = 0, 0
+	for _, e in analyticsFor(player, "LogEconomyEvent") do
+		local flowType, currency, amount, _balance, transaction, sku = table.unpack(e.Args)
+		assert(currency == "Cash", "unexpected currency " .. tostring(currency))
+		local key = (if flowType == "Source" then "+" else "-") .. transaction .. "/" .. tostring(sku)
+		flows[key] = (flows[key] or 0) + amount
+		if flowType == "Source" then
+			earned += amount
+		else
+			spent += amount
+		end
+	end
+	return flows, earned, spent
+end
+
+-- The custom events named `name` reported for a player: "Rebirth 2 = 31"
+-- (custom field, then value), in order.
+local function customEventsOf(player: any, name: string): { string }
+	local list = {}
+	for _, e in analyticsFor(player, "LogCustomEvent") do
+		if e.Args[1] == name then
+			local field = e.Fields and e.Fields.CustomField01 or "?"
+			table.insert(list, field .. " = " .. tostring(e.Args[2]))
+		end
+	end
+	return list
+end
+
 -- Buys the cheapest button the player can afford. Returns the item id.
 local function buyCheapest(player: any): string?
 	local plot = plotOf(player)
@@ -268,7 +320,40 @@ local function report(name: string)
 		print("  warning: " .. w)
 	end
 	expect(#errors == 0, name .. ": scripts raised " .. #errors .. " error(s)")
-	print(string.format("  %s", Runtime.Stats()))
+	-- Analytics stays inside what Roblox takes and shows: past the limits it
+	-- drops events, or lumps them together as "Other".
+	local seen: { [string]: { [string]: boolean } } = { Currency = {}, Transaction = {}, Sku = {}, Event = {}, Field = {} }
+	local counts: { [string]: number } = { Currency = 0, Transaction = 0, Sku = 0, Event = 0, Field = 0 }
+	local function note(kind: string, value: any)
+		if value ~= nil and not seen[kind][value] then
+			seen[kind][value] = true
+			counts[kind] += 1
+		end
+	end
+	for _, e in Runtime.AnalyticsLog do
+		if e.Method == "LogEconomyEvent" then
+			note("Currency", e.Args[2])
+			note("Transaction", e.Args[5])
+			note("Sku", e.Args[6])
+		elseif e.Method == "LogCustomEvent" then
+			note("Event", e.Args[1])
+			note("Field", e.Args[1] .. "/" .. (e.Fields and e.Fields.CustomField01 or ""))
+		end
+	end
+	expect(Runtime.AnalyticsOverLimit == 0, name .. ": analytics keeps under 120 + 20 x players events a minute")
+	expect(
+		counts.Currency <= 5 and counts.Transaction <= 20 and counts.Sku <= 100 and counts.Event <= 100 and counts.Field <= 8000,
+		string.format(
+			"%s: analytics keeps to 5 currencies (%d), 20 transaction types (%d), 100 SKUs (%d), 100 custom events (%d), 8000 field values (%d)",
+			name,
+			counts.Currency,
+			counts.Transaction,
+			counts.Sku,
+			counts.Event,
+			counts.Field
+		)
+	)
+	print(string.format("  %s, %d analytics events", Runtime.Stats(), #Runtime.AnalyticsLog))
 end
 
 local function noUnexpectedWarnings(name: string, allowed: { string }?)
@@ -543,8 +628,35 @@ scenario("basic", function()
 	local rebirthsBefore = alice:GetAttribute("Rebirths")
 	local ownedCount = #plotOf(alice).Items:GetChildren()
 	local plot = plotOf(alice)
+	local aliceCash = cash(alice)
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(3)
+
+	-- Everything she did reached Roblox's analytics.
+	local aliceFunnel = funnelOf(alice)
+	expect(
+		aliceFunnel == "1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader, 6 Opened conveyor 2",
+		"a new player's first steps are reported once each: " .. aliceFunnel
+	)
+	expect(funnelOf(bob) == "1 Joined", "and so is someone who only joins")
+	local flows, earned, spent = cashFlowsOf(alice)
+	expect(
+		math.abs(earned - spent - aliceCash) < 1,
+		string.format("every dollar in and out is reported: %d in - %d out = %d left (%d)", earned, spent, earned - spent, aliceCash)
+	)
+	expect(
+		(flows["+TimedReward/DailyReward"] or 0) >= Config.Daily.Rewards[1].Minimum
+			and (flows["+TimedReward/FreeGift"] or 0) >= Config.Gifts[1].Minimum
+			and (flows["+Code/SLIME"] or 0) >= 250,
+		"the daily reward, free gifts and code are reported as cash in"
+	)
+	local giftEvents = customEventsOf(alice, "FreeGift")
+	expect(
+		table.concat(customEventsOf(alice, "DailyReward"), ", ") == "Day 1 = 1"
+			and table.concat(customEventsOf(alice, "CodeRedeemed"), ", ") == "SLIME = 1"
+			and giftEvents[1] == "Gift 1 = 1",
+		"and as events, the code once though she tried it twice: " .. table.concat(giftEvents, ", ")
+	)
 	local saved = savedData(aliceId)
 	expect(saved and saved.Data and saved.Data.Owned.B_Line, "leaving saves the factory")
 	expect(saved and saved.Lock == nil, "leaving releases the session lock")
@@ -568,6 +680,7 @@ scenario("basic", function()
 	expect(Runtime.Shutdown(30), "BindToClose finishes in time")
 	expect(savedData(bobId) and savedData(bobId).Lock == nil, "shutdown saves and unlocks every player")
 	expect(savedData(aliceId).Data.Stats.Joins == 2, "join counter is saved")
+	expect(funnelOf(again) == aliceFunnel, "coming back isn't reported as a new player")
 	expect(#Runtime.BadgeCalls == 0, "badges left at id 0 never call Roblox")
 	noUnexpectedWarnings("basic")
 	report("basic")
@@ -577,9 +690,12 @@ scenario("progression", function()
 	-- A full playthrough to Rebirth 3 using nothing but buttons and the UI.
 	start({ FrameTime = 0.25 })
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	local joined = Runtime.Now()
 	Runtime.Advance(8)
 	touchButton(alice, "A_Dropper1")
 	local started = Runtime.Now()
+	local wallets = 0 -- the cash each rebirth took
+	local played = {} -- minutes from joining to each rebirth
 	for r = 1, 3 do
 		local price = alice:GetAttribute("RebirthPrice")
 		local reached = playUntil(alice, function()
@@ -587,6 +703,8 @@ scenario("progression", function()
 		end, 60 * 60)
 		expect(reached, string.format("can buy everything and afford rebirth %d within an hour", r))
 		print(string.format("  rebirth %d reached after %.1f min", r, (Runtime.Now() - started) / 60))
+		wallets += cash(alice)
+		table.insert(played, (Runtime.Now() - joined) / 60)
 		local rebirthPanel = panel(alice, "Rebirth")
 		Runtime.Click(menuButton(alice, "Rebirth"))
 		Runtime.Advance(0.5)
@@ -613,6 +731,55 @@ scenario("progression", function()
 	expect(hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"), "late items are built")
 	local slime = Runtime.Game().Workspace:FindFirstChild("SlimeDrops")
 	expect(slime and #slime:GetChildren() > 0, "the client shows slime blobs on the conveyors")
+
+	-- What she did reached Roblox's analytics.
+	local left = cash(alice)
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	local funnel = funnelOf(alice)
+	expect(
+		funnel
+			== "1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader, 6 Opened conveyor 2, 7 Can rebirth, 8 Rebirthed",
+		"the onboarding funnel has every step, once each, in order: " .. funnel
+	)
+	local flows, earned, spent = cashFlowsOf(alice)
+	expect(
+		math.abs(earned - spent - left) < 1,
+		string.format("every dollar in and out is reported: %d in - %d out = %d left (%d)", earned, spent, earned - spent, left)
+	)
+	expect(
+		flows["-Shop/A_Dropper2"] == 4 * 15
+			and flows["-Shop/B_Line"] == 4 * 1_200
+			and flows["-Shop/C_Line"] == 3 * 250_000
+			and flows["-Shop/SlimeRocket"] == 4_000_000
+			and flows["-Shop/A_Dropper1"] == nil,
+		"items are reported at their prices, each time bought (and free ones not at all)"
+	)
+	expect(
+		math.abs((flows["-Rebirth/Rebirth"] or 0) - wallets) < 1,
+		string.format("rebirths are reported taking all the cash (%d of %d)", flows["-Rebirth/Rebirth"] or 0, wallets)
+	)
+	expect((flows["+Gameplay/Collect"] or 0) > 0 and flows["+Gameplay/AutoCollect"] == nil, "collected cash is reported as income")
+	-- Each report says how much cash the player had after it.
+	local balancesOk, collects = true, 0
+	for _, e in analyticsFor(alice, "LogEconomyEvent") do
+		local balance, transaction, sku = e.Args[4], e.Args[5], e.Args[6]
+		balancesOk = balancesOk and balance % 1 == 0
+		if transaction == "Rebirth" then
+			balancesOk = balancesOk and balance == 0
+		elseif sku == "Collect" then
+			collects += 1
+			balancesOk = balancesOk and balance >= 1
+		end
+	end
+	expect(balancesOk and collects > 0, "the cash left after each is reported: none after a rebirth, some after collecting")
+	local rebirths = customEventsOf(alice, "Rebirth")
+	local minutesOk = #rebirths == 3
+	for i, text in rebirths do
+		local value = tonumber(string.match(text, "^Rebirth " .. i .. " = (%d+)$"))
+		minutesOk = minutesOk and value ~= nil and math.abs(value - played[i]) <= 1
+	end
+	expect(minutesOk, "each rebirth is reported with its level and the minutes played: " .. table.concat(rebirths, ", "))
 	noUnexpectedWarnings("progression")
 	report("progression")
 end)
@@ -940,6 +1107,14 @@ scenario("monetization", function()
 
 	Runtime.Advance(11 * 60, 0.5)
 	expect(frank:GetAttribute("Pass_TurboDroppers") ~= true, "(no answer from Roblox for 11 minutes)")
+	local kateFlows = cashFlowsOf(kate)
+	expect(
+		kateFlows["-Rebirth/Rebirth"] == Logic.RebirthPrice(2)
+			and kateFlows["+IAP/CashSmall"] == kateWorth
+			and table.concat(customEventsOf(kate, "Rebirth"), ", ") == "Rebirth 3 = 0"
+			and funnelOf(kate) == "",
+		"analytics: a rebirth reports the cash it took, a cash pack what it paid, and an old player isn't a new one"
+	)
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(70)
 	expect(frank:GetAttribute("Pass_TurboDroppers") == true, "passes still turn on after a long outage")
@@ -1210,6 +1385,12 @@ scenario("monetization", function()
 	)
 	Runtime.RemovePlayer(pia)
 	Runtime.PassOutageUntil = 0
+	Runtime.Advance(0.5)
+	local piaFlows = cashFlowsOf(pia)
+	expect(
+		piaFlows["+TimedReward/FreeGift"] == piaFull and table.concat(customEventsOf(pia, "FreeGift"), ", ") == "Gift 1 = 1",
+		string.format("analytics: a gift and its top-up are reported as one amount (%s)", tostring(piaFlows["+TimedReward/FreeGift"]))
+	)
 
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
@@ -1233,8 +1414,17 @@ scenario("monetization", function()
 	-- The shop sells nothing until the buyer's save has loaded. (Alice leaves
 	-- first: simulated clients share one world, and each client clears the
 	-- slime-drop folder when it starts.)
+	local aliceCash = cash(alice)
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(2)
+	local aliceFlows, aliceIn, aliceOut = cashFlowsOf(alice)
+	expect(
+		math.abs(aliceIn - aliceOut - aliceCash) < 1
+			and (aliceFlows["+Gameplay/AutoCollect"] or 0) > 0
+			and (aliceFlows["+IAP/CashSmall"] or 0) >= 2 * Config.Products.CashSmall.Minimum
+			and aliceFlows["+Gameplay/Collect"] == nil,
+		string.format("analytics: Auto Collect and cash packs are reported as cash in (%d in - %d out, %d left)", aliceIn, aliceOut, aliceCash)
+	)
 	store["Player_2007"] = {
 		Data = { Cash = 5, Owned = { A_Dropper1 = true } },
 		Lock = { JobId = "another-server", Time = Runtime.Epoch + Runtime.Now() },
@@ -1265,6 +1455,22 @@ scenario("monetization", function()
 	expect(
 		#Runtime.Prompts == promptsBefore + 1 and lastPrompt.Kind == "Product" and lastPrompt.Id == TEST_IDS.CashSmall,
 		"once it has loaded the same click prompts the purchase"
+	)
+
+	-- Rewards topped up once Roblox answered are reported as what the player
+	-- got in the end (in the minute's report, long since sent).
+	local bobFlows = cashFlowsOf(bob)
+	local carolFlows = cashFlowsOf(carol)
+	expect(
+		bobFlows["+TimedReward/DailyReward"] == bobDaily + bobTopUp
+			and carolFlows["+IAP/CashSmall"] == math.floor(2 * baseIncome * packMinutes * 60)
+			and carolFlows["+TimedReward/DailyReward"] == math.floor(2 * baseIncome * dailyMinutes * 60),
+		string.format(
+			"analytics: rewards and cash packs topped up later are reported with the top-up (%s, %s, %s)",
+			tostring(bobFlows["+TimedReward/DailyReward"]),
+			tostring(carolFlows["+IAP/CashSmall"]),
+			tostring(carolFlows["+TimedReward/DailyReward"])
+		)
 	)
 
 	noUnexpectedWarnings("monetization", {
@@ -2424,8 +2630,26 @@ scenario("ads", function()
 		return count
 	end
 	local benShows = showsForUser(4002)
+	local benCash = cash(ben)
 	Runtime.RemovePlayer(ben)
 	Runtime.Advance(5)
+	-- Six rewards for videos and one bought Bucket of Cash, all at its minimum.
+	local benFlows, benIn, benOut = cashFlowsOf(ben)
+	local benLastAd = nil
+	for _, e in analyticsFor(ben, "LogEconomyEvent") do
+		if e.Args[5] == "AdReward" then
+			benLastAd = e
+		end
+	end
+	expect(benLastAd and benLastAd.Args[4] == benCash, "analytics: the last reward reports the cash he had after it")
+	expect(
+		benFlows["+AdReward/CashSmall"] == 6 * 1000 and benFlows["+IAP/CashSmall"] == 1000 and benIn - benOut == benCash,
+		string.format(
+			"analytics: rewards for videos are reported apart from purchases (%s from videos, %s bought)",
+			tostring(benFlows["+AdReward/CashSmall"]),
+			tostring(benFlows["+IAP/CashSmall"])
+		)
+	)
 	ben = Runtime.AddPlayer({ Name = "Ben", UserId = 4002, Client = true })
 	Runtime.AdvanceUntil(function()
 		return ben:GetAttribute("DataLoaded") == true
@@ -2897,6 +3121,36 @@ scenario("crowd", function()
 		end
 	end
 	expect(rows >= 3, "the top earners board lists players (" .. rows .. " rows)")
+
+	-- Far more cash flows than play makes (80 kinds at once for one player)
+	-- go out over the next minutes, inside Roblox's limit, not all at once.
+	local services = Runtime.Game().ServerScriptService.Server.Services
+	local Analytics = Runtime.Require(services.Analytics)
+	local p1 = players[1]
+	local p1Data = Runtime.Require(services.DataService).Get(p1)
+	Runtime.Await(function()
+		for i = 1, 80 do
+			Analytics.Earned(p1, p1Data, "Gameplay", "Test" .. i, i)
+		end
+	end, 5)
+	local function testFlows(): (number, number)
+		local count, total = 0, 0
+		for _, e in analyticsFor(p1, "LogEconomyEvent") do
+			if string.match(tostring(e.Args[6]), "^Test%d+$") then
+				count += 1
+				total += e.Args[3]
+			end
+		end
+		return count, total
+	end
+	Runtime.Advance(60)
+	local firstMinute = testFlows()
+	Runtime.Advance(60)
+	local count, total = testFlows()
+	expect(
+		firstMinute > 0 and firstMinute < 80 and count == 80 and total == 80 * 81 / 2,
+		string.format("analytics spreads a burst over the next minutes inside Roblox's limit (%d, then all %d)", firstMinute, count)
+	)
 	noUnexpectedWarnings("crowd")
 	report("crowd")
 end)

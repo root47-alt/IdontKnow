@@ -112,6 +112,19 @@ the first goal is good numbers from a small, steady stream of players.
 | Thumbnail click-through | Do people click the game when they see it? | Try other thumbnails if it's low |
 | Paying users / revenue per user | Are the shop prices right? | Compare after a price change |
 
+The game also reports its own numbers to these pages. They appear once the
+game is published and people play; the charts can take a day to fill in.
+
+- **Funnels** (the onboarding funnel): how many new players reach each first
+  step: joined, built a dropper, collected cash, bought an item, bought an
+  upgrader, opened conveyor 2, could afford a rebirth, rebirthed. Where the
+  numbers drop most is the step to make easier.
+- **Economy**: where the cash comes from (factory income, daily rewards, free
+  gifts, codes, cash packs, video ads) and where it goes (each machine,
+  rebirths).
+- **Custom events**: rebirths (with the minutes played to reach each level),
+  daily reward streak days, free gifts opened and codes redeemed.
+
 If people leave in the first few minutes, make early machines cheaper
 (`Shared → Catalog`). If they stop before the first rebirth, lower
 `Config.Economy.RebirthBasePrice`. Change one thing at a time.

@@ -1869,6 +1869,117 @@ roblox.implementMethod("BadgeService", "AwardBadgeAsync", function(_service, use
 	return true
 end)
 
+---------------------------------------------------------------------------
+-- AnalyticsService
+---------------------------------------------------------------------------
+
+-- Every analytics event the game reported, in order. (Roblox drops events
+-- sent from Studio; they are kept here with Studio = true.)
+Runtime.AnalyticsLog = {} :: {
+	{ Time: number, Method: string, UserId: number, Args: { any }, Fields: { [string]: string }?, Studio: boolean }
+}
+-- Events past Roblox's limit of 120 + 20 x players a minute for a server,
+-- which it drops.
+Runtime.AnalyticsOverLimit = 0
+local analyticsTimes: { number } = {} -- when each event of the last minute came
+
+local analyticsFieldKeys: { [string]: boolean } = {}
+for _, item in Enum.AnalyticsCustomFieldKeys:GetEnumItems() do
+	analyticsFieldKeys[item.Name] = true
+end
+
+local function finiteNumber(v: any): boolean
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function analyticsEvent(method: string, player: any, fields: any, args: { any })
+	requireKind("server", method)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		error(method .. ": argument #1 must be a Player", 3)
+	end
+	if fields ~= nil then
+		if type(fields) ~= "table" then
+			error(method .. ": customFields must be a table", 3)
+		end
+		for key, value in fields do
+			if not analyticsFieldKeys[key] then
+				error(method .. ": custom fields are keyed by Enum.AnalyticsCustomFieldKeys names, not " .. tostring(key), 3)
+			end
+			if type(value) ~= "string" or #value == 0 then
+				error(method .. ": custom field values must be non-empty strings", 3)
+			end
+		end
+	end
+	local recent = {}
+	for _, t in analyticsTimes do
+		if now - t < 60 then
+			table.insert(recent, t)
+		end
+	end
+	table.insert(recent, now)
+	analyticsTimes = recent
+	if #recent > 120 + 20 * #game:GetService("Players"):GetPlayers() then
+		Runtime.AnalyticsOverLimit += 1
+	end
+	table.insert(Runtime.AnalyticsLog, {
+		Time = now,
+		Method = method,
+		UserId = player.UserId,
+		Args = args,
+		Fields = if fields then table.clone(fields) else nil,
+		Studio = Runtime.IsStudio,
+	})
+end
+
+-- Names (steps, currencies, transaction types, SKUs, events) must be short
+-- strings. (Stricter than Roblox, which doesn't say how long: long names are
+-- hard to read on the dashboard anyway.)
+local function analyticsName(method: string, what: string, value: any, optional: boolean?)
+	if optional and value == nil then
+		return
+	end
+	if type(value) ~= "string" or #value == 0 or #value > 50 then
+		error(method .. ": " .. what .. " must be a string of 1 to 50 characters, got " .. tostring(value), 3)
+	end
+end
+
+roblox.implementMethod("AnalyticsService", "LogOnboardingFunnelStepEvent", function(_service, player, step, stepName, fields)
+	if type(step) ~= "number" or step % 1 ~= 0 or step < 1 or step > 100 then
+		error("LogOnboardingFunnelStepEvent: step must be a whole number from 1 to 100, got " .. tostring(step), 2)
+	end
+	analyticsName("LogOnboardingFunnelStepEvent", "stepName", stepName, true)
+	analyticsEvent("LogOnboardingFunnelStepEvent", player, fields, { step, stepName })
+end)
+
+roblox.implementMethod(
+	"AnalyticsService",
+	"LogEconomyEvent",
+	function(_service, player, flowType, currency, amount, endingBalance, transactionType, sku, fields)
+		local method = "LogEconomyEvent"
+		if flowType ~= Enum.AnalyticsEconomyFlowType.Source and flowType ~= Enum.AnalyticsEconomyFlowType.Sink then
+			error(method .. ": flowType must be an Enum.AnalyticsEconomyFlowType, got " .. tostring(flowType), 2)
+		end
+		analyticsName(method, "currencyType", currency)
+		if not finiteNumber(amount) or amount <= 0 then
+			error(method .. ": amount must be a positive number, got " .. tostring(amount), 2)
+		end
+		if not finiteNumber(endingBalance) or endingBalance < 0 then
+			error(method .. ": endingBalance must be a number of at least 0, got " .. tostring(endingBalance), 2)
+		end
+		analyticsName(method, "transactionType", transactionType)
+		analyticsName(method, "itemSku", sku, true)
+		analyticsEvent(method, player, fields, { flowType.Name, currency, amount, endingBalance, transactionType, sku })
+	end
+)
+
+roblox.implementMethod("AnalyticsService", "LogCustomEvent", function(_service, player, eventName, value, fields)
+	analyticsName("LogCustomEvent", "eventName", eventName)
+	if value ~= nil and not finiteNumber(value) then
+		error("LogCustomEvent: value must be a number, got " .. tostring(value), 2)
+	end
+	analyticsEvent("LogCustomEvent", player, fields, { eventName, if value == nil then 1 else value })
+end)
+
 -- Whether the player may send game invites (SocialService).
 Runtime.CanInvite = true
 

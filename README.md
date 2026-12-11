@@ -117,6 +117,14 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   full factory, first rebirth, $1M earned and 5 rebirths. Roblox shows them
   on the game page and tells the player when they earn one.
 
+## See how players play
+
+Once the game is published it reports to Roblox's analytics (Creator
+Dashboard → your game → Analytics): a funnel of a new player's first steps up
+to their first rebirth, where cash comes from and where it goes, and events
+for rebirths, daily rewards, free gifts and codes. LAUNCH_CHECKLIST.md
+(step 5) says what to look at. Nothing is reported from Studio.
+
 ## What has been tested, and what still needs you
 
 I build and test the game with code tools, not inside Roblox Studio, which
@@ -140,7 +148,9 @@ doesn't run on the machine I work on. Every build:
   player waiting for a plot, and phone and tablet screens (phones from an
   iPhone SE up to a large iPhone, also with a 2x boost running; tablets with
   and without a keyboard; a computer's game window resized while messages are
-  on screen).
+  on screen). Every playtest also checks the analytics the game reports
+  against Roblox's rules and limits, and four of them check that every dollar
+  a player gets or spends is reported.
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows
