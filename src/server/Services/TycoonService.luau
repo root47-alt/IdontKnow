@@ -33,6 +33,9 @@ local passes: { [Player]: { [string]: boolean } } = {}
 local lastError: { [Player]: number } = {}
 local lastRemote: { [Player]: { [string]: number } } = {}
 
+-- Run just before a rebirth resets the player's cash and factory.
+local beforeRebirth: { (Player, PlayerData) -> () } = {}
+
 local notifyRemote: RemoteEvent
 local announceRemote: RemoteEvent
 
@@ -62,6 +65,13 @@ end
 
 function TycoonService.Announce(text: string)
 	announceRemote:FireAllClients(text)
+end
+
+-- `callback` runs just before a rebirth resets the player's cash and
+-- factory, so anything still owed for the old factory can be settled first.
+-- It must not yield.
+function TycoonService.OnBeforeRebirth(callback: (Player, PlayerData) -> ())
+	table.insert(beforeRebirth, callback)
 end
 
 function TycoonService.GetContext(player: Player): Context
@@ -249,6 +259,13 @@ local function onRebirth(player: Player): (boolean, string)
 	local data = DataService.Get(player)
 	if not data then
 		return false, "Your save is still loading."
+	end
+	local can, why = Logic.CanRebirth(data)
+	if not can then
+		return false, why or "You can't rebirth yet."
+	end
+	for _, callback in beforeRebirth do
+		callback(player, data)
 	end
 	local wallet = data.Cash
 	local ok, reason = Logic.Rebirth(data)

@@ -190,9 +190,21 @@ end
 -- Daily rewards
 ---------------------------------------------------------------------------
 
+-- The cash a daily reward or free gift is worth right now. The server works
+-- it out (it depends on the player's best factory and next rebirth) and
+-- lists the amounts in an attribute: "150,300,...".
+local function rewardCash(attribute: string, index: number): number?
+	local list = player:GetAttribute(attribute)
+	if type(list) ~= "string" then
+		return nil
+	end
+	return tonumber(string.split(list, ",")[index])
+end
+
 local function describeDaily(index: number): string
 	local def = Config.Daily.Rewards[index]
-	local text = tostring(def.IncomeMinutes) .. " min\nof cash"
+	local cash = rewardCash("DailyCash", index)
+	local text = if cash then Format.Money(cash) else "Cash"
 	if def.BoostSeconds then
 		text ..= "\n+2x boost"
 	end
@@ -215,6 +227,7 @@ local function buildDaily(screen: ScreenGui)
 	layout.Parent = row
 
 	local tiles: { Frame } = {}
+	local amounts: { TextLabel } = {}
 	for day = 1, #Config.Daily.Rewards do
 		local tile = Instance.new("Frame")
 		tile.Name = "Day" .. tostring(day)
@@ -239,8 +252,9 @@ local function buildDaily(screen: ScreenGui)
 			Position = UDim2.fromOffset(0, 38),
 			TextSize = 40,
 		})
-		Components.Label({
+		amounts[day] = Components.Label({
 			Parent = tile,
+			Name = "Amount",
 			Text = describeDaily(day),
 			Size = UDim2.new(1, -6, 0, 68),
 			Position = UDim2.fromOffset(3, 88),
@@ -251,6 +265,12 @@ local function buildDaily(screen: ScreenGui)
 		})
 		tiles[day] = tile
 	end
+	-- The amounts grow with the factory, so they are kept up to date.
+	player:GetAttributeChangedSignal("DailyCash"):Connect(function()
+		for day, label in amounts do
+			Components.SetText(label, describeDaily(day))
+		end
+	end)
 
 	local status = Components.Label({
 		Parent = c,
@@ -350,7 +370,8 @@ local function describeGift(index: number): string
 	local def = Config.Gifts[index]
 	local parts = {}
 	if def.IncomeMinutes then
-		table.insert(parts, incomeText(def.IncomeMinutes) .. " of cash")
+		local cash = rewardCash("GiftCash", index)
+		table.insert(parts, if cash then Format.Money(cash) else "Cash")
 	end
 	if def.BoostSeconds then
 		table.insert(parts, incomeText(def.BoostSeconds / 60) .. " of 2x cash")
@@ -405,6 +426,7 @@ local function buildGifts(screen: ScreenGui)
 	local busy = false
 	local buttons: { TextButton } = {}
 	local tiles: { Frame } = {}
+	local amounts: { TextLabel } = {}
 	for index, def in Config.Gifts do
 		local tile = Instance.new("Frame")
 		tile.Name = "Gift" .. tostring(index)
@@ -420,8 +442,9 @@ local function buildGifts(screen: ScreenGui)
 			Position = UDim2.fromOffset(if small then 4 else 0, if small then 2 else 4),
 			TextSize = if small then 30 else 36,
 		})
-		Components.Label({
+		amounts[index] = Components.Label({
 			Parent = tile,
+			Name = "Amount",
 			Text = describeGift(index),
 			Size = if small then UDim2.new(1, -52, 0, 40) else UDim2.new(1, -8, 0, 64),
 			Position = if small then UDim2.fromOffset(46, 2) else UDim2.fromOffset(4, 48),
@@ -490,6 +513,12 @@ local function buildGifts(screen: ScreenGui)
 		refresh()
 	end)
 	player:GetAttributeChangedSignal("GiftsClaimed"):Connect(readClaimed)
+	-- The amounts grow with the factory, so they are kept up to date.
+	player:GetAttributeChangedSignal("GiftCash"):Connect(function()
+		for index, label in amounts do
+			Components.SetText(label, describeGift(index))
+		end
+	end)
 	panel.OnOpen(refresh)
 
 	Hud.AddMenuButton("Gifts", "🎁", "Gifts", Theme.Colors.Gold, 4, function()

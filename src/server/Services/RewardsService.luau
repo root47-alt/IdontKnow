@@ -28,10 +28,13 @@ local RewardsService = {}
 local OFFLINE_PASSES: { TycoonService.PassKey } = table.clone(MarketService.IncomePasses)
 table.insert(OFFLINE_PASSES, "NightShift" :: TycoonService.PassKey)
 
+-- The longest offline earnings wait for the group check (after the save loaded).
+local GROUP_WAIT_SECONDS = 10
+
 local lastCall: { [Player]: { [string]: number } } = {}
 
 type PendingOffline = {
-	Basis: Logic.PlayerData, -- the factory that ran while the player was away
+	Basis: Logic.PlayerData, -- the factory offline earnings are worked out from
 	From: number, -- when they were last seen
 	To: number, -- when this session's save was loaded
 }
@@ -73,30 +76,52 @@ end
 
 -- A reward worth minutes of income was paid before Roblox said which passes
 -- the player owns: pay the difference if it turns out they own income passes.
+-- (MarketService forgets it if the player rebirths first: a rebirth resets
+-- the cash the reward was part of.)
+-- `basis`: the Logic.ReturnBasis the reward was worked out from.
 -- (`transaction` and `sku`: how the reward was reported to Analytics.)
 local function topUpReward(
 	player: Player,
-	data: Logic.PlayerData,
+	basis: Logic.PlayerData,
 	reward: Logic.Reward,
 	label: string,
 	transaction: Analytics.Transaction,
 	sku: string
 )
-	local minutes = reward.IncomeMinutes
-	if not minutes or reward.Cash <= 0 then
+	local size = reward.Size
+	if not size or not size.IncomeMinutes or reward.Cash <= 0 then
 		return
 	end
-	local minimum = reward.Minimum
+	local rebirths = reward.Rebirths
 	MarketService.TopUpLater(player, {
 		Passes = MarketService.IncomePasses,
-		Basis = data,
+		Basis = basis,
 		Paid = reward.Cash,
 		AmountFor = function(income: number): number
-			return Logic.IncomeReward(income, minutes, minimum)
+			return Logic.ReturnReward(size, income, rebirths)
 		end,
 		Label = label,
 		Report = { Transaction = transaction, Sku = sku },
 	})
+end
+
+-- The cash each daily reward and free gift is worth right now, for the
+-- Daily and Gifts windows ("150,300,..."; 0 for a gift with no cash in it).
+local function updateAmountAttributes(player: Player)
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local income = Logic.ReturnIncome(data, MarketService.RewardContext(player))
+	local daily, gift = {}, {}
+	for day in Config.Daily.Rewards do
+		daily[day] = tostring(Logic.DailyCash(day, income, data.Rebirths))
+	end
+	for index in Config.Gifts do
+		gift[index] = tostring(Logic.GiftCash(index, income, data.Rebirths))
+	end
+	player:SetAttribute("DailyCash", table.concat(daily, ","))
+	player:SetAttribute("GiftCash", table.concat(gift, ","))
 end
 
 local function updateDailyAttributes(player: Player)
@@ -118,16 +143,21 @@ local function onClaimDaily(player: Player): (boolean, string)
 	if not data then
 		return false, "Your save is still loading."
 	end
-	local ctx = TycoonService.GetContext(player)
-	local reward, reason = Logic.ClaimDaily(data, os.time(), Logic.RewardIncome(data, ctx))
+	local ctx = MarketService.RewardContext(player)
+	local basis = Logic.ReturnBasis(data)
+	-- The day of the 7-day cycle this claim is for (the streak itself keeps
+	-- counting past 7).
+	local _, _, day = Logic.DailyStatus(data, os.time())
+	local reward, reason = Logic.ClaimDaily(data, os.time(), Logic.RewardIncome(basis, ctx))
 	updateDailyAttributes(player)
+	updateAmountAttributes(player)
 	if not reward then
 		return false, reason or "Not ready yet."
 	end
 	Analytics.DailyReward(player, data, reward.Cash)
-	topUpReward(player, data, reward, "your daily reward", "TimedReward", "DailyReward")
+	topUpReward(player, basis, reward, "your daily reward", "TimedReward", "DailyReward")
 	TycoonService.Refresh(player)
-	return true, "Day " .. tostring(data.DailyStreak) .. " reward: " .. describe(reward) .. "!"
+	return true, "Day " .. tostring(day) .. " reward: " .. describe(reward) .. "!"
 end
 
 -- The client counts play time on from GiftsPlayed, so it is re-sent now and
@@ -156,15 +186,17 @@ local function onClaimGift(player: Player, index: unknown): (boolean, string)
 	if not data or not session then
 		return false, "Your save is still loading."
 	end
-	local ctx = TycoonService.GetContext(player)
+	local ctx = MarketService.RewardContext(player)
 	local played = os.clock() - session.Started
-	local reward, reason = Logic.ClaimGift(data, session.Claimed, index, played, Logic.RewardIncome(data, ctx))
+	local basis = Logic.ReturnBasis(data)
+	local reward, reason = Logic.ClaimGift(data, session.Claimed, index, played, Logic.RewardIncome(basis, ctx))
 	updateGiftAttributes(player)
+	updateAmountAttributes(player)
 	if not reward then
 		return false, reason or "That gift isn't open yet."
 	end
 	Analytics.FreeGift(player, data, index :: any, reward.Cash)
-	topUpReward(player, data, reward, "your free gift", "TimedReward", "FreeGift")
+	topUpReward(player, basis, reward, "your free gift", "TimedReward", "FreeGift")
 	TycoonService.Refresh(player)
 	return true, "Free gift: " .. describe(reward) .. "!"
 end
@@ -177,16 +209,41 @@ local function onRedeemCode(player: Player, code: unknown): (boolean, string)
 	if not data then
 		return false, "Your save is still loading."
 	end
-	local ctx = TycoonService.GetContext(player)
-	local reward, reason = Logic.RedeemCode(data, code, os.time(), Logic.RewardIncome(data, ctx), Codes)
+	local ctx = MarketService.RewardContext(player)
+	local basis = Logic.ReturnBasis(data)
+	local reward, reason = Logic.RedeemCode(data, code, os.time(), Logic.RewardIncome(basis, ctx), Codes)
 	if not reward then
 		return false, reason or "That code is not valid."
 	end
 	local name = Logic.NormalizeCode(code) or "?"
 	Analytics.CodeRedeemed(player, data, name, reward.Cash)
-	topUpReward(player, data, reward, "your code reward", "Code", name)
+	topUpReward(player, basis, reward, "your code reward", "Code", name)
 	TycoonService.Refresh(player)
 	return true, "Code redeemed: " .. describe(reward) .. "!"
+end
+
+-- The player's bonuses for offline earnings: the passes, the group and
+-- Premium, but not the friends who are in the server now (none of them were
+-- there while the player was away).
+local function offlineContext(player: Player): Logic.Context
+	local ctx = table.clone(MarketService.RewardContext(player))
+	ctx.FriendsInServer = 0
+	return ctx
+end
+
+-- The offline earnings for `pending` with these bonuses and passes. Returns
+-- the amount and the number of seconds paid for.
+local function offlineAmount(
+	pending: PendingOffline,
+	ctx: Logic.Context,
+	owns: (TycoonService.PassKey) -> boolean
+): (number, number)
+	ctx = table.clone(ctx)
+	ctx.DoubleCash = ctx.DoubleCash or owns("DoubleCash")
+	ctx.TurboDroppers = ctx.TurboDroppers or owns("TurboDroppers")
+	ctx.VIP = ctx.VIP or owns("VIP")
+	local income = Logic.RewardIncome(pending.Basis, ctx)
+	return Logic.OfflineEarnings(pending.From, pending.To, income, owns("NightShift"), pending.Basis.Rebirths)
 end
 
 -- Pays the offline earnings for the time before this session, with the passes
@@ -205,9 +262,10 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 		return
 	end
 	data.OfflineFrom = 0
-	local income = Logic.RewardIncome(pending.Basis, MarketService.RewardContext(player))
-	local nightShift = MarketService.HasConfirmedPass(player, "NightShift")
-	local amount, seconds = Logic.OfflineEarnings(pending.From, pending.To, income, nightShift)
+	local ctx = offlineContext(player)
+	local amount, seconds = offlineAmount(pending, ctx, function(key)
+		return MarketService.HasConfirmedPass(player, key)
+	end)
 	if amount >= 1 then
 		data.Bank += amount
 		data.TotalEarned += amount
@@ -224,8 +282,12 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 			Passes = OFFLINE_PASSES,
 			Basis = pending.Basis,
 			Paid = amount,
-			AmountFor = function(rate: number, owns: (TycoonService.PassKey) -> boolean): number
-				return (Logic.OfflineEarnings(pending.From, pending.To, rate, owns("NightShift")))
+			-- (worked out from `ctx`, which leaves the friends bonus out, and
+			-- not from the income MarketService passes in, which has it)
+			-- (MarketService forgets it if the player rebirths first, emptying
+			-- the plot they were paid onto.)
+			AmountFor = function(_income: number, owns: (TycoonService.PassKey) -> boolean): number
+				return (offlineAmount(pending, ctx, owns))
 			end,
 			ToBank = true,
 			Label = "your offline earnings",
@@ -233,23 +295,65 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 	end
 end
 
+-- A rebirth empties the plot, so offline earnings still waiting to be paid
+-- go onto it first, as they would have if Roblox had answered at once.
+-- Otherwise cash earned by the old factory would land in the new one's bank.
+local function settleBeforeRebirth(player: Player, data: Logic.PlayerData)
+	local pending = pendingOffline[player]
+	if not pending then
+		return
+	end
+	pendingOffline[player] = nil
+	data.OfflineFrom = 0
+	local amount = offlineAmount(pending, offlineContext(player), function(key)
+		return MarketService.HasConfirmedPass(player, key)
+	end)
+	if amount >= 1 then
+		data.Bank += amount
+		data.TotalEarned += amount
+	end
+end
+
+-- Waits a moment for BonusService's check of the player's group membership
+-- (it sets the GroupMember attribute once Roblox has answered), so the group
+-- bonus is not missing from offline earnings when that check is slower than
+-- the pass checks.
+local function waitForGroupCheck(player: Player, started: number)
+	if Config.GroupId <= 0 then
+		return
+	end
+	while
+		player.Parent == Players
+		and player:GetAttribute("GroupMember") == nil
+		and os.clock() - started < GROUP_WAIT_SECONDS
+	do
+		task.wait(0.2)
+	end
+end
+
 local function onDataLoaded(player: Player, data: Logic.PlayerData)
+	local started = os.clock()
 	updateDailyAttributes(player)
-	gifts[player] = { Started = os.clock(), Claimed = {} }
+	gifts[player] = { Started = started, Claimed = {} }
 	updateGiftAttributes(player)
+	updateAmountAttributes(player)
 	-- Offline earnings a previous visit left unpaid (the player left before
 	-- Roblox said which passes they own) count from back then.
 	local from = if data.OfflineFrom > 0 then data.OfflineFrom else DataService.GetLastSeenAtLoad(player)
 	-- Saved until they are paid, so they aren't lost if this visit ends first.
 	data.OfflineFrom = from
 	pendingOffline[player] = {
-		Basis = Logic.IncomeBasis(data),
+		Basis = Logic.ReturnBasis(data),
 		From = from,
 		To = DataService.GetLoadedAt(player),
 	}
-	-- Offline earnings depend on the player's passes: give Roblox a moment to
-	-- say which ones they own.
-	if MarketService.WaitForPassChecks(player) and DataService.Get(player) == data then
+	-- Offline earnings depend on the player's passes and group: give Roblox a
+	-- moment to say which passes they own and whether they are a member.
+	if not MarketService.WaitForPassChecks(player) then
+		return
+	end
+	waitForGroupCheck(player, started)
+	if player.Parent == Players and DataService.Get(player) == data then
 		payOffline(player, data, false)
 	end
 end
@@ -259,6 +363,7 @@ function RewardsService.Start()
 	Net.Function("ClaimGift").OnServerInvoke = onClaimGift
 	Net.Function("RedeemCode").OnServerInvoke = onRedeemCode
 	DataService.OnLoaded(onDataLoaded)
+	TycoonService.OnBeforeRebirth(settleBeforeRebirth)
 	-- A player who leaves before their offline earnings are paid gets them in
 	-- the save written as they leave (or on their next visit: see payOffline).
 	DataService.OnReleasing(function(player, data)
@@ -281,6 +386,7 @@ function RewardsService.Start()
 				local ok, err = pcall(function()
 					updateDailyAttributes(player)
 					updateGiftAttributes(player)
+					updateAmountAttributes(player)
 				end)
 				if not ok then
 					warn("[RewardsService] " .. tostring(err))

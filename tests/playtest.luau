@@ -76,6 +76,10 @@ local TEST_IDS = {
 	Rebirth5 = 305,
 }
 
+-- A saved factory that earns $3 a second: enough for rewards worth minutes
+-- of income to be above their floors, and far below their caps.
+local SMALL_FACTORY = { A_Dropper1 = true, A_Dropper2 = true, A_Upgrader1 = true }
+
 type StartOptions = {
 	TestIds: boolean?,
 	GroupId: number?,
@@ -557,7 +561,11 @@ scenario("basic", function()
 	end, 5)
 	Runtime.Advance(0.5)
 	local unboosted = (alice:GetAttribute("Income") or 0) / Config.Economy.BoostMultiplier
-	local giftValue = math.max(Config.Gifts[1].Minimum, math.floor(unboosted * Config.Gifts[1].IncomeMinutes * 60))
+	local aliceLogic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local giftFloor = aliceLogic.GiftCash(1, 0, 0)
+	local giftValue = aliceLogic.GiftCash(1, unboosted, 0)
+	local aliceFormat = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Format)
+	local giftLabel = gifts:FindFirstChild("Gift1", true):FindFirstChild("Amount")
 	before = cash(alice)
 	Runtime.Click(firstGift)
 	Runtime.Advance(1)
@@ -567,8 +575,12 @@ scenario("basic", function()
 		aliceTycoon.Refresh(alice)
 	end, 5)
 	expect(
-		giftValue > Config.Gifts[1].Minimum and math.abs(giftPaid - giftValue) <= 1,
-		string.format("opening a gift pays half a minute of income, without the 2x boost (%d, expected %d)", giftPaid, giftValue)
+		giftValue > giftFloor and math.abs(giftPaid - giftValue) <= 1,
+		string.format("opening a gift pays its share of the income, without the 2x boost (%d, expected %d)", giftPaid, giftValue)
+	)
+	expect(
+		giftLabel and giftLabel.Text == aliceFormat.Money(giftValue) and giftLabel.AutoLocalize == false,
+		"the Gifts window shows what the gift is worth: " .. tostring(giftLabel and giftLabel.Text)
 	)
 	expect(firstGift.Text == "✓" and toastShown(alice, "Free gift"), "an opened gift is ticked off")
 	local claimGift = Runtime.Game().ReplicatedStorage.Remotes.ClaimGift
@@ -700,8 +712,8 @@ scenario("basic", function()
 		string.format("every dollar in and out is reported: %d in - %d out = %d left (%d)", earned, spent, earned - spent, aliceCash)
 	)
 	expect(
-		(flows["+TimedReward/DailyReward"] or 0) >= Config.Daily.Rewards[1].Minimum
-			and (flows["+TimedReward/FreeGift"] or 0) >= Config.Gifts[1].Minimum
+		(flows["+TimedReward/DailyReward"] or 0) >= aliceLogic.DailyCash(1, 0, 0)
+			and (flows["+TimedReward/FreeGift"] or 0) >= giftFloor
 			and (flows["+Code/SLIME"] or 0) >= 250,
 		"the daily reward, free gifts and code are reported as cash in"
 	)
@@ -1046,7 +1058,7 @@ scenario("monetization", function()
 	local AWAY = 3 * 3600
 	Runtime.OwnedPasses[2003] = { [TEST_IDS.NightShift] = true, [TEST_IDS.DoubleCash] = true }
 	store["Player_2003"] = {
-		Data = { Cash = 100, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - AWAY },
+		Data = { Cash = 100, Owned = SMALL_FACTORY, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - AWAY },
 	}
 	Runtime.PassOutageUntil = math.huge
 	local carolJoined = Runtime.Now()
@@ -1147,10 +1159,26 @@ scenario("monetization", function()
 	local kateIncome = kate:GetAttribute("Income") or 0
 	local katePack = buyPack(2011, "purchase-kate")
 	Runtime.Advance(0.5)
+	local kateData = DataService.Get(kate)
+	local kateEarned = kateData.TotalEarned
+	local kateAway = DataService.GetLoadedAt(kate) - DataService.GetLastSeenAtLoad(kate)
+	local kateOwed = Logic.OfflineEarnings(1, 1 + kateAway, kateIncome, false, 2)
 	local reborn = Runtime.Await(function()
 		return remotes.RequestRebirth.OnServerInvoke(kate)
 	end, 5)
 	expect(reborn == true and (kate:GetAttribute("Income") or 0) < kateIncome, "(Kate rebirths while her pack waits)")
+	-- Her offline earnings were still waiting for Roblox too. They belong to
+	-- the factory she just gave up: they count as earned, and the rebirth
+	-- empties the plot they went onto, as it would have had they been paid on time.
+	expect(
+		kateOwed >= 1 and kateData.TotalEarned - kateEarned >= kateOwed and kateData.Bank < kateOwed,
+		string.format(
+			"offline earnings still waiting are settled by a rebirth, not paid into the new factory (owed %d, earned +%d, bank %d)",
+			kateOwed,
+			kateData.TotalEarned - kateEarned,
+			kateData.Bank
+		)
+	)
 	-- (and builds her free dropper again: not a new player's first steps)
 	touchButton(kate, "A_Dropper1")
 	Runtime.Advance(4.8)
@@ -1198,14 +1226,9 @@ scenario("monetization", function()
 		string.format("a cash pack is worth the factory as it was when bought, even after a rebirth while it waited (%d)", cash(kate))
 	)
 	Runtime.Advance(1)
-	local kateOffline = remotesTo(kate, "OfflineEarnings")
-	local kateAmount, kateSeconds = 0, 0
-	if kateOffline[1] then
-		kateAmount, kateSeconds = kateOffline[1].Args[1], kateOffline[1].Args[2]
-	end
 	expect(
-		#kateOffline == 1 and kateSeconds >= 3600 and kateAmount == math.floor(kateIncome * kateSeconds * Config.Offline.FreeRate),
-		string.format("and offline earnings are worth the factory that ran while she was away (%d)", kateAmount)
+		#remotesTo(kate, "OfflineEarnings") == 0 and kateData.Bank < kateOwed,
+		string.format("and they are not paid again once Roblox answers (bank %d)", kateData.Bank)
 	)
 	local kateBuilt = hasItem(kate, "A_Dropper1")
 	Runtime.RemovePlayer(kate)
@@ -1471,7 +1494,7 @@ scenario("monetization", function()
 	-- the gift is topped up once it can.
 	Runtime.PassOutageUntil = math.huge
 	Runtime.OwnedPasses[2017] = { [TEST_IDS.DoubleCash] = true }
-	store["Player_2017"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2017"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local pia = Runtime.AddPlayer({ Name = "Pia", UserId = 2017 })
 	Runtime.Advance(Config.Gifts[1].Minutes * 60 + 5)
 	local piaOpened, piaMessage = Runtime.Await(function()
@@ -1483,8 +1506,8 @@ scenario("monetization", function()
 		return pia:GetAttribute("Pass_DoubleCash") == true
 	end, 120)
 	Runtime.Advance(1)
-	local piaFull = Logic.IncomeReward(pia:GetAttribute("Income") or 0, Config.Gifts[1].IncomeMinutes, Config.Gifts[1].Minimum)
-	expect(piaOpened == true and piaGift > Config.Gifts[1].Minimum, "(Pia's gift paid out: " .. tostring(piaMessage) .. ")")
+	local piaFull = Logic.GiftCash(1, pia:GetAttribute("Income") or 0, 0)
+	expect(piaOpened == true and piaGift > Logic.GiftCash(1, 0, 0), "(Pia's gift paid out: " .. tostring(piaMessage) .. ")")
 	expect(
 		pia:GetAttribute("Pass_DoubleCash") == true and piaFull > piaGift and cash(pia) == piaFull and notified(pia, "for your free gift") == 1,
 		string.format("a free gift is topped up for a pass Roblox confirms later (%d, expected %d)", cash(pia), piaFull)
@@ -2378,7 +2401,7 @@ scenario("pass_prompts", function()
 	-- The reward is topped up for 2x Cash, and the server is told, only once
 	-- Roblox is back and confirms the purchase (a report can be faked).
 	Runtime.PassOutageUntil = math.huge
-	store["Player_2110"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2110"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local ann = Runtime.AddPlayer({ Name = "Ann", UserId = 2110 })
 	Runtime.AdvanceUntil(function()
 		return ann:GetAttribute("DataLoaded") == true
@@ -2424,7 +2447,7 @@ scenario("pass_prompts", function()
 	-- Abe does the same, and Roblox reports his purchase again while it is
 	-- still being confirmed: his reward is still topped up, and he is thanked
 	-- once.
-	store["Player_2113"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2113"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local abe = Runtime.AddPlayer({ Name = "Abe", UserId = 2113 })
 	Runtime.AdvanceUntil(function()
 		return abe:GetAttribute("DataLoaded") == true
@@ -2535,7 +2558,7 @@ scenario("pass_prompts", function()
 	-- purchase is being confirmed and is from before it ("not owned"): his
 	-- reward still waits for the purchase, and is topped up once it is
 	-- confirmed (and the late answer isn't taken for a wrong pass Id).
-	store["Player_2114"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2114"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local boJoined = Runtime.Now()
 	Runtime.PassHangUntil[TEST_IDS.DoubleCash] = boJoined + 8
 	local bo = Runtime.AddPlayer({ Name = "Bo", UserId = 2114 })
@@ -2666,7 +2689,7 @@ scenario("pass_prompts", function()
 	-- claims her daily reward while the purchase is being confirmed (Roblox
 	-- is a moment slow to show it). Once it is confirmed, the reward is
 	-- topped up for 2x Cash.
-	store["Player_2118"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2118"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local flo = Runtime.AddPlayer({ Name = "Flo", UserId = 2118 })
 	Runtime.AdvanceUntil(function()
 		return flo:GetAttribute("DataLoaded") == true
@@ -2702,7 +2725,7 @@ scenario("pass_prompts", function()
 	-- paid. (A faked report followed by a real purchase would look the same,
 	-- and that reward would be from before the purchase.)
 	Runtime.PassOutageUntil = math.huge
-	store["Player_2119"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2119"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local gil = Runtime.AddPlayer({ Name = "Gil", UserId = 2119 })
 	Runtime.AdvanceUntil(function()
 		return notified(gil, "Roblox is slow right now") > 0
@@ -2811,7 +2834,7 @@ scenario("pass_prompts", function()
 	-- he fakes a 2x Cash purchase report. He claims his daily reward while it
 	-- is being confirmed; it isn't, and he is told. When he then really buys
 	-- 2x Cash, that reward (from before the purchase) isn't topped up.
-	store["Player_2126"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2126"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local pip = Runtime.AddPlayer({ Name = "Pip", UserId = 2126 })
 	Runtime.AdvanceUntil(function()
 		return pip:GetAttribute("DataLoaded") == true
@@ -2855,7 +2878,7 @@ scenario("pass_prompts", function()
 	-- purchase, which settles 2x Cash for this session: the daily reward he
 	-- claims next doesn't wait on it, so buying the pass on the game's web
 	-- page then doesn't top that reward up.
-	store["Player_2124"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_2124"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	local mo = Runtime.AddPlayer({ Name = "Mo", UserId = 2124 })
 	finished(mo, "DoubleCash", true) -- before Roblox has answered about any pass
 	Runtime.AdvanceUntil(function()
@@ -2926,6 +2949,278 @@ scenario("pass_prompts", function()
 		"Could not confirm pass DoubleCash for Nell",
 	})
 	report("pass_prompts")
+end)
+
+scenario("rewards", function()
+	-- Rewards for coming back: sized from the player's best factory and their
+	-- next rebirth, and what they are worth when Roblox answers late.
+	start({ TestIds = true, GroupId = 555, FrameTime = 0.1 })
+	local game = Runtime.Game()
+	local remotes = game.ReplicatedStorage.Remotes
+	local shared = game.ReplicatedStorage.Shared
+	local Catalog = Runtime.Require(shared.Catalog)
+	local Format = Runtime.Require(shared.Format)
+	local Logic = Runtime.Require(shared.Logic)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	local function now(): number
+		return Runtime.Epoch + math.floor(Runtime.Now())
+	end
+	local function invoke(name: string, player: any, ...: any): (any, any)
+		local args = table.pack(...)
+		return Runtime.Await(function()
+			return remotes[name].OnServerInvoke(player, table.unpack(args, 1, args.n))
+		end, 5)
+	end
+	local function loaded(player: any)
+		Runtime.AdvanceUntil(function()
+			return player:GetAttribute("DataLoaded") == true
+		end, 5)
+	end
+	local function fullFactory(rebirths: number): { [string]: boolean }
+		local owned = {}
+		for _, item in Catalog.Items do
+			if item.MinRebirth <= rebirths then
+				owned[item.Id] = true
+			end
+		end
+		return owned
+	end
+	local function awayFor(player: any): number
+		return DataService.GetLoadedAt(player) - DataService.GetLastSeenAtLoad(player)
+	end
+
+	-- Rae rebirthed and left: the natural place to stop. Her new factory makes
+	-- nothing yet. Back the next day, her offline earnings and daily reward
+	-- are sized from the factory she had, as shares of her next rebirth.
+	store["Player_4201"] = {
+		Data = {
+			Cash = 0,
+			Rebirths = 2,
+			LastFactory = fullFactory(1),
+			LastSeen = now() - 16 * 3600,
+			DailyStreak = 1,
+			LastDailyClaim = now() - 21 * 3600,
+		},
+	}
+	local rae = Runtime.AddPlayer({ Name = "Rae", UserId = 4201, Client = true })
+	Runtime.Advance(8)
+	local raeData = DataService.Get(rae)
+	local price = Logic.RebirthPrice(2)
+	local raeIncome = Logic.ReturnIncome(raeData, Logic.NewContext())
+	expect((rae:GetAttribute("Income") or 0) == 0 and raeIncome > 0, "(Rae's new factory makes nothing yet; her last one did)")
+	local raeOffline = remotesTo(rae, "OfflineEarnings")
+	local raeAmount = if raeOffline[1] then raeOffline[1].Args[1] else 0
+	expect(
+		#raeOffline == 1
+			and raeAmount >= 0.15 * price
+			and raeAmount <= 0.4 * price
+			and raeAmount == Logic.OfflineEarnings(1, 1 + awayFor(rae), raeIncome, false, 2),
+		string.format("a night away just after a rebirth pays 15-40%% of the next rebirth (%d of %d)", raeAmount, price)
+	)
+	local raeDay2 = Logic.DailyCash(2, raeIncome, 2)
+	local daily = panel(rae, "Daily")
+	local tile = daily and daily:FindFirstChild("Day2", true)
+	local shown = tile and tile:FindFirstChild("Amount")
+	expect(
+		shown and shown.Text == Format.Money(raeDay2) and shown.AutoLocalize == false,
+		"the Daily window shows what each day is worth: " .. tostring(shown and shown.Text)
+	)
+	local seven = daily and daily:FindFirstChild("Day7", true)
+	local sevenText = seven and seven:FindFirstChild("Amount") and seven.Amount.Text
+	expect(
+		sevenText == Format.Money(Logic.DailyCash(7, raeIncome, 2)) .. "\n+2x boost" and Logic.DailyCash(7, raeIncome, 2) == price,
+		"and day 7 is worth a whole rebirth: " .. tostring(sevenText)
+	)
+	local raeClaimed, raeMessage = invoke("ClaimDaily", rae)
+	expect(
+		raeClaimed == true
+			and cash(rae) == raeDay2
+			and raeDay2 >= 0.05 * price
+			and raeMessage == "Day 2 reward: " .. Format.Money(raeDay2) .. "!",
+		string.format("her day 2 reward is a real step towards it, not a few dollars (%d): %s", cash(rae), tostring(raeMessage))
+	)
+	Runtime.Advance(1.2)
+	local raeAgain, raeWait = invoke("ClaimDaily", rae)
+	expect(
+		raeAgain == false and string.find(tostring(raeWait), "^Come back in 19h %d+m!$") ~= nil,
+		"a claim that isn't ready says how long in hours, as the window does: " .. tostring(raeWait)
+	)
+	-- Leaving and rejoining right away pays next to nothing, and the free
+	-- gifts start again from the first.
+	Runtime.RemovePlayer(rae)
+	Runtime.Advance(60)
+	local raeSoon = Runtime.AddPlayer({ Name = "Rae", UserId = 4201 })
+	Runtime.Advance(5)
+	expect(#remotesTo(raeSoon, "OfflineEarnings") == 0, "a minute away pays no offline earnings")
+	Runtime.RemovePlayer(raeSoon)
+	Runtime.Advance(150)
+	local raeBack = Runtime.AddPlayer({ Name = "Rae", UserId = 4201 })
+	Runtime.Advance(5)
+	local backOffline = remotesTo(raeBack, "OfflineEarnings")
+	local backAmount = if backOffline[1] then backOffline[1].Args[1] else 0
+	local backAway = awayFor(raeBack)
+	expect(
+		#backOffline == 1 and backAway >= 150 and backAway <= 160 and backAmount <= 0.2 * price * backAway / 3600 and backAmount < raeAmount / 20,
+		string.format("a few minutes away pays for a few minutes, however good the factory (%d for %ds)", backAmount, backAway)
+	)
+	expect(raeBack:GetAttribute("GiftsClaimed") == "" and (raeBack:GetAttribute("GiftsPlayed") or 99) < 10, "(and the gifts start again)")
+	Runtime.RemovePlayer(raeBack)
+	Runtime.Advance(2)
+
+	-- Sam claimed seven days in a row. The eighth claim is day 1 of the next
+	-- round, and says so.
+	store["Player_4202"] = { Data = { Cash = 0, Owned = SMALL_FACTORY, DailyStreak = 7, LastDailyClaim = now() - 21 * 3600 } }
+	Runtime.Friends[4202] = { [4203] = true }
+	local sam = Runtime.AddPlayer({ Name = "Sam", UserId = 4202 })
+	loaded(sam)
+	Runtime.Advance(1)
+	local samClaimed, samMessage = invoke("ClaimDaily", sam)
+	expect(
+		samClaimed == true
+			and DataService.Get(sam).DailyStreak == 8
+			and samMessage == "Day 1 reward: " .. Format.Money(Logic.DailyCash(1, 3, 0)) .. "!",
+		"the reward after day 7 is called day 1 again, as it is paid: " .. tostring(samMessage)
+	)
+
+	-- Tess is Sam's friend and a member of the group, and was away for an
+	-- hour. Roblox takes a few seconds to say she is a member. Her offline
+	-- earnings wait for that, and count the group bonus but not the friend
+	-- bonus: Sam wasn't with her while she was away.
+	Runtime.Friends[4203] = { [4202] = true }
+	Runtime.Groups[4203] = { [555] = 1 }
+	Runtime.GroupCheckSeconds = 4
+	store["Player_4203"] = { Data = { Cash = 0, Owned = SMALL_FACTORY, LastSeen = now() - 3600 } }
+	local tess = Runtime.AddPlayer({ Name = "Tess", UserId = 4203 })
+	Runtime.Advance(2.5)
+	expect(
+		tess:GetAttribute("FriendsInServer") == 1 and tess:GetAttribute("GroupMember") == nil and #remotesTo(tess, "OfflineEarnings") == 0,
+		"offline earnings wait a moment for Roblox to say whether the player is in the group"
+	)
+	Runtime.Advance(3)
+	Runtime.GroupCheckSeconds = 0.05
+	local tessOffline = remotesTo(tess, "OfflineEarnings")
+	local tessAmount = if tessOffline[1] then tessOffline[1].Args[1] else 0
+	local tessAway = awayFor(tess)
+	local withGroup = Logic.OfflineEarnings(1, 1 + tessAway, 3 * 1.1, false, 0)
+	local withFriend = Logic.OfflineEarnings(1, 1 + tessAway, 3 * 1.2, false, 0)
+	expect(
+		math.abs((tess:GetAttribute("BonusPercent") or 0) - 0.2) < 1e-6 and #tessOffline == 1 and tessAmount == withGroup and withFriend > withGroup,
+		string.format("offline earnings count the group bonus but not friends who are here now (%d, expected %d)", tessAmount, withGroup)
+	)
+	Runtime.RemovePlayer(tess)
+	Runtime.RemovePlayer(sam)
+	Runtime.Advance(2)
+
+	-- Uma owns 2x Cash and has just rebirthed. She claims her daily reward
+	-- while Roblox can't confirm the pass: it is sized from her last factory,
+	-- and topped up by the same sum once Roblox answers.
+	Runtime.OwnedPasses[4204] = { [TEST_IDS.DoubleCash] = true }
+	store["Player_4204"] = { Data = { Cash = 0, Rebirths = 1, LastFactory = SMALL_FACTORY } }
+	Runtime.PassOutageUntil = math.huge
+	local uma = Runtime.AddPlayer({ Name = "Uma", UserId = 4204 })
+	loaded(uma)
+	local umaClaimed = invoke("ClaimDaily", uma)
+	local umaDaily = cash(uma)
+	local umaBase = Logic.DailyCash(1, 3 * 1.5, 1)
+	expect(
+		umaClaimed == true and umaDaily == umaBase and umaBase > Logic.DailyCash(1, 0, 1),
+		string.format("(Uma's daily reward is paid without the pass: %d)", umaDaily)
+	)
+	-- Vic owns 2x Cash too. He claims his daily reward, then rebirths: the
+	-- reward and his offline earnings belonged to the factory he gave up.
+	Runtime.OwnedPasses[4205] = { [TEST_IDS.DoubleCash] = true }
+	store["Player_4205"] = { Data = { Cash = Logic.RebirthPrice(0), Owned = SMALL_FACTORY, LastSeen = now() - 3600 } }
+	local vic = Runtime.AddPlayer({ Name = "Vic", UserId = 4205 })
+	loaded(vic)
+	local vicClaimed = invoke("ClaimDaily", vic)
+	local vicReborn = invoke("RequestRebirth", vic)
+	local vicData = DataService.Get(vic)
+	expect(vicClaimed == true and vicReborn == true and vicData.Rebirths == 1 and cash(vic) == 0, "(Vic claims and rebirths while Roblox is quiet)")
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return uma:GetAttribute("Pass_DoubleCash") == true and vic:GetAttribute("Pass_DoubleCash") == true
+	end, 120)
+	Runtime.Advance(2)
+	local umaFull = Logic.DailyCash(1, 2 * 3 * 1.5, 1)
+	expect(
+		cash(uma) == umaFull and umaFull == 2 * umaBase and notified(uma, "+" .. Format.Money(umaFull - umaBase) .. " for your daily reward") == 1,
+		string.format("a reward sized from the last factory is topped up by the same sum (%d, expected %d)", cash(uma), umaFull)
+	)
+	expect(
+		cash(vic) == 0
+			and vicData.Bank == 0
+			and #remotesTo(vic, "OfflineEarnings") == 0
+			and notified(vic, "for your daily reward") == 0
+			and notified(vic, "for your offline earnings") == 0,
+		string.format("rewards from before a rebirth are not paid or topped up after it (cash %d, bank %d)", cash(vic), vicData.Bank)
+	)
+
+	-- Badges. Roblox can't be reached for a few seconds just as Uma earns her
+	-- millionth dollar: the badge is tried again, not lost for the session.
+	local function badgeCalls(userId: number, badgeId: number): number
+		local count = 0
+		for _, call in Runtime.BadgeCalls do
+			if call.UserId == userId and call.BadgeId == badgeId then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function hasBadge(userId: number, badgeId: number): boolean
+		return (Runtime.Badges[userId] or {})[badgeId] == true
+	end
+	local umaData = DataService.Get(uma)
+	Runtime.BadgeErrors[TEST_IDS.Millionaire] = "HTTP 503 (Service Unavailable)"
+	umaData.TotalEarned = 2_000_000
+	Runtime.Advance(10)
+	Runtime.BadgeErrors[TEST_IDS.Millionaire] = nil
+	expect(not hasBadge(4204, TEST_IDS.Millionaire) and badgeCalls(4204, TEST_IDS.Millionaire) == 2, "(Roblox can't be reached for 10 seconds)")
+	Runtime.Advance(35)
+	expect(hasBadge(4204, TEST_IDS.Millionaire), "a badge earned during a short outage is awarded once Roblox is back")
+	-- A long outage while her factory is full, and she rebirths before it
+	-- ends. Roblox is asked less and less often, never given up on, and the
+	-- badge is still hers afterwards, though the factory is empty again.
+	Runtime.BadgeErrors[TEST_IDS.FullFactory] = "HTTP 503 (Service Unavailable)"
+	umaData.Owned = fullFactory(1)
+	Runtime.Advance(30 * 60, 0.5)
+	local asked = badgeCalls(4204, TEST_IDS.FullFactory)
+	expect(asked >= 6 and asked <= 10, "during a 30 minute outage Roblox is asked about a badge a handful of times (" .. asked .. ")")
+	umaData.Owned = Catalog.DefaultOwned()
+	Runtime.BadgeErrors[TEST_IDS.FullFactory] = nil
+	Runtime.Advance(301, 0.5)
+	expect(
+		hasBadge(4204, TEST_IDS.FullFactory) and umaData.BadgesOwed.FullFactory == nil,
+		"a badge earned during a long outage is awarded after it, even if a rebirth has emptied the factory since"
+	)
+	-- The same, but Vic leaves before Roblox is back: the badge is waiting
+	-- for him in his save.
+	Runtime.BadgeErrors[TEST_IDS.FullFactory] = "HTTP 503 (Service Unavailable)"
+	vicData.Owned = fullFactory(1)
+	Runtime.Advance(3)
+	vicData.Owned = Catalog.DefaultOwned()
+	Runtime.RemovePlayer(vic)
+	Runtime.Advance(3)
+	local vicSave = savedData(4205)
+	expect(
+		vicSave and vicSave.Data.BadgesOwed and vicSave.Data.BadgesOwed.FullFactory == true and not hasBadge(4205, TEST_IDS.FullFactory),
+		"a badge Roblox could not award is noted in the save"
+	)
+	Runtime.BadgeErrors[TEST_IDS.FullFactory] = nil
+	local vicBack = Runtime.AddPlayer({ Name = "Vic", UserId = 4205 })
+	Runtime.Advance(5)
+	expect(
+		hasBadge(4205, TEST_IDS.FullFactory) and DataService.Get(vicBack).BadgesOwed.FullFactory == nil,
+		"and awarded on the player's next visit"
+	)
+	expect(
+		warningsWith("Could not award badge Millionaire") == 1 and warningsWith("Could not award badge FullFactory") == 1,
+		"each badge that could not be awarded is reported once"
+	)
+	noUnexpectedWarnings("rewards", { "Could not award badge Millionaire", "Could not award badge FullFactory" })
+	report("rewards")
 end)
 
 scenario("badges", function()
@@ -3621,7 +3916,7 @@ scenario("ads", function()
 	Runtime.RemovePlayer(eve)
 	Runtime.Advance(2)
 	Runtime.OwnedPasses[4011] = { [TEST_IDS.DoubleCash] = true }
-	store["Player_4011"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_4011"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
 	Runtime.PassOutageUntil = math.huge
 	local tia = Runtime.AddPlayer({ Name = "Tia", UserId = 4011 })
 	Runtime.AdvanceUntil(function()

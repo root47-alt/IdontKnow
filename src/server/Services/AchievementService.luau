@@ -21,27 +21,38 @@ local DataService = require(Services:WaitForChild("DataService"))
 local AchievementService = {}
 
 local CHECK_SECONDS = 2 -- cheap: Roblox is only asked about badges just earned
-local MAX_TRIES = 3 -- failed tries per badge and player before giving up for the session
+-- Seconds to wait after each failed try before the next one, so an outage
+-- costs a few calls and no badge: after 2 s, 30 s and 2 min, then every 5 min.
+local RETRY_SECONDS = { 2, 30, 120 }
+local RETRY_SLOWEST = 300
 
--- Badges settled this session for each player (awarded, or owned already).
+-- Badges settled this session for each player: awarded, owned already, or
+-- given up on because the badge itself is broken.
 local settled: { [Player]: { [string]: boolean } } = {}
-local failures: { [Player]: { [string]: number } } = {}
+type Retry = { Tries: number, NextAt: number }
+local retries: { [Player]: { [string]: Retry } } = {}
 local checking: { [Player]: boolean } = {}
 -- Badges that could not be awarded (warned about once per server).
 local warned: { [string]: boolean } = {}
 
--- Gives the player the badge unless they have it. Returns false if Roblox
--- refused or could not be reached.
-local function award(player: Player, key: string, badgeId: number): boolean
+-- Gives the player the badge unless they have it. Returns "done", "retry"
+-- (Roblox could not be reached) or "broken" (the badge can't be awarded at
+-- all: a wrong Id in Config.Badges, or a badge that is turned off).
+local function award(player: Player, key: string, badgeId: number): "done" | "retry" | "broken"
+	local refused = false
 	local ok, err = pcall(function()
 		if not BadgeService:UserHasBadgeAsync(player.UserId, badgeId) then
 			-- false means Roblox did not award it (for example, the badge is disabled)
 			if not BadgeService:AwardBadgeAsync(player.UserId, badgeId) then
+				refused = true
 				error("Roblox did not award it", 0)
 			end
 		end
 	end)
-	if not ok and not warned[key] then
+	if ok then
+		return "done"
+	end
+	if not warned[key] then
 		warned[key] = true
 		warn(
 			string.format(
@@ -52,7 +63,11 @@ local function award(player: Player, key: string, badgeId: number): boolean
 			)
 		)
 	end
-	return ok
+	local message = string.lower(tostring(err))
+	if refused or string.find(message, "does not exist", 1, true) or string.find(message, "not found", 1, true) then
+		return "broken"
+	end
+	return "retry"
 end
 
 local function check(player: Player)
@@ -63,17 +78,34 @@ local function check(player: Player)
 	checking[player] = true
 	local done = settled[player] or {}
 	settled[player] = done
-	local failed = failures[player] or {}
-	failures[player] = failed
+	local waiting = retries[player] or {}
+	retries[player] = waiting
 	for key, info in Config.Badges :: { [string]: Config.BadgeInfo } do
 		if player.Parent ~= Players then
 			break
 		end
-		if info.Id ~= 0 and not done[key] and (failed[key] or 0) < MAX_TRIES and Logic.BadgeEarned(key, data) then
-			if award(player, key, info.Id) then
-				done[key] = true
-			else
-				failed[key] = (failed[key] or 0) + 1
+		if info.Id ~= 0 and not done[key] then
+			-- Once reached, a milestone stays owed until Roblox has awarded its
+			-- badge, even if it no longer holds (a rebirth empties a full
+			-- factory) or the player comes back another day.
+			if not data.BadgesOwed[key] and Logic.BadgeEarned(key, data) then
+				data.BadgesOwed[key] = true
+			end
+			local retry = waiting[key]
+			if data.BadgesOwed[key] and (retry == nil or os.clock() >= retry.NextAt) then
+				local result = award(player, key, info.Id)
+				if result == "retry" then
+					local tries = if retry then retry.Tries + 1 else 1
+					waiting[key] = { Tries = tries, NextAt = os.clock() + (RETRY_SECONDS[tries] or RETRY_SLOWEST) }
+				else
+					done[key] = true
+					waiting[key] = nil
+					-- (a broken badge stays owed: it is tried once a visit, in
+					-- case its Id has been put right)
+					if result == "done" and DataService.Get(player) == data then
+						data.BadgesOwed[key] = nil
+					end
+				end
 			end
 		end
 	end
@@ -86,7 +118,7 @@ function AchievementService.Start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		settled[player] = nil
-		failures[player] = nil
+		retries[player] = nil
 	end)
 	task.spawn(function()
 		while true do

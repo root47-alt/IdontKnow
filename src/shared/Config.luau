@@ -41,6 +41,8 @@ export type BadgeInfo = {
 
 export type CodeReward = {
 	IncomeMinutes: number?,
+	FloorShare: number?,
+	CapShare: number?,
 	Minimum: number?,
 	BoostSeconds: number?,
 	ExpiresAt: number?, -- unix time; nil = never expires
@@ -54,16 +56,23 @@ export type SoundInfo = {
 	Volume: number,
 }
 
+-- Rewards for coming back (daily rewards, free gifts, codes) are worth
+-- IncomeMinutes of the player's income, but at least FloorShare and at most
+-- CapShare of the price of their next rebirth (0.1 = 10% of it). The income
+-- is that of the best factory they have had since the rebirth before last,
+-- so a reward is still worth having right after a rebirth.
 export type DailyReward = {
 	IncomeMinutes: number,
-	Minimum: number,
+	FloorShare: number,
+	CapShare: number,
 	BoostSeconds: number?,
 }
 
 export type GiftReward = {
 	Minutes: number, -- minutes of play this session before it opens
 	IncomeMinutes: number?, -- worth this many minutes of income...
-	Minimum: number?, -- ...and at least this much cash
+	FloorShare: number?, -- ...at least this share of the next rebirth's price...
+	CapShare: number?, -- ...and at most this share of it
 	BoostSeconds: number?, -- seconds of 2x cash
 }
 
@@ -244,35 +253,45 @@ Config.Offline = {
 	FreeMaxHours = 2,
 	NightShiftRate = 0.6,
 	NightShiftMaxHours = 12,
+	-- Each hour away pays at least and at most these shares of the price of
+	-- the next rebirth: 2 hours (free) are worth up to 40% of it, and Night
+	-- Shift's 12 hours up to 2.4 rebirths. Keep the floor small: it is also
+	-- paid to a player with no factory, so it must stay below what the free
+	-- gifts pay for playing (tests/run.luau checks that).
+	FloorSharePerHour = 0.002,
+	CapSharePerHour = 0.2,
 }
 
 -- Day 1..7, then the cycle repeats. Missing a day (48h without claiming) resets the streak.
+-- Day 7 is worth up to a whole rebirth.
 Config.Daily = {
 	CooldownHours = 20,
 	StreakResetHours = 48,
 	Rewards = {
-		{ IncomeMinutes = 3, Minimum = 100 },
-		{ IncomeMinutes = 5, Minimum = 250 },
-		{ IncomeMinutes = 8, Minimum = 500 },
-		{ IncomeMinutes = 12, Minimum = 1_000 },
-		{ IncomeMinutes = 16, Minimum = 2_500 },
-		{ IncomeMinutes = 20, Minimum = 5_000 },
-		{ IncomeMinutes = 30, Minimum = 10_000, BoostSeconds = 15 * 60 },
+		{ IncomeMinutes = 3, FloorShare = 0.0005, CapShare = 0.1 },
+		{ IncomeMinutes = 5, FloorShare = 0.001, CapShare = 0.15 },
+		{ IncomeMinutes = 8, FloorShare = 0.002, CapShare = 0.2 },
+		{ IncomeMinutes = 12, FloorShare = 0.004, CapShare = 0.3 },
+		{ IncomeMinutes = 16, FloorShare = 0.008, CapShare = 0.4 },
+		{ IncomeMinutes = 20, FloorShare = 0.015, CapShare = 0.6 },
+		{ IncomeMinutes = 30, FloorShare = 0.03, CapShare = 1, BoostSeconds = 15 * 60 },
 	} :: { DailyReward },
 }
 
 -- Free gifts for playing: each session a gift opens after each of these
 -- minutes of play. They start again when the player rejoins, which keeps
--- sessions going (and Premium Payouts follow play time).
+-- sessions going (and Premium Payouts follow play time). Later gifts are
+-- worth much more than early ones, so staying always beats rejoining for the
+-- first gifts again (tests/run.luau checks that).
 Config.Gifts = {
-	{ Minutes = 2, IncomeMinutes = 0.5, Minimum = 50 },
-	{ Minutes = 5, IncomeMinutes = 0.5, Minimum = 100 },
-	{ Minutes = 10, IncomeMinutes = 1, Minimum = 200 },
+	{ Minutes = 2, IncomeMinutes = 0.5, FloorShare = 0.0002, CapShare = 0.002 },
+	{ Minutes = 5, IncomeMinutes = 0.5, FloorShare = 0.0004, CapShare = 0.004 },
+	{ Minutes = 10, IncomeMinutes = 1, FloorShare = 0.001, CapShare = 0.01 },
 	{ Minutes = 15, BoostSeconds = 2 * 60 },
-	{ Minutes = 20, IncomeMinutes = 1, Minimum = 400 },
-	{ Minutes = 30, IncomeMinutes = 1.5, Minimum = 800 },
-	{ Minutes = 45, IncomeMinutes = 2, Minimum = 1_500 },
-	{ Minutes = 60, IncomeMinutes = 3, Minimum = 3_000, BoostSeconds = 5 * 60 },
+	{ Minutes = 20, IncomeMinutes = 1, FloorShare = 0.002, CapShare = 0.03 },
+	{ Minutes = 30, IncomeMinutes = 1.5, FloorShare = 0.004, CapShare = 0.06 },
+	{ Minutes = 45, IncomeMinutes = 2, FloorShare = 0.008, CapShare = 0.12 },
+	{ Minutes = 60, IncomeMinutes = 3, FloorShare = 0.015, CapShare = 0.25, BoostSeconds = 5 * 60 },
 } :: { GiftReward }
 
 -- Codes live on the server only: ServerScriptService → Server → Codes.

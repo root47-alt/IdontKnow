@@ -114,6 +114,12 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
   start again each visit, so sessions run longer. Roblox ranks games partly
   on play time, and Premium Payouts follow it too. Tune them in `Config.Gifts`.
+- These rewards are sized to what the player is saving for: minutes of the
+  income of their best factory (the one from before their last rebirth
+  counts, so a reward is never $0 just after a rebirth), kept between two
+  shares of their **next rebirth's price**. A night away is worth up to 40%
+  of it, and day 7 of the daily streak a whole rebirth. The shares are in
+  `Config.Daily`, `Config.Gifts` and `Config.Offline`.
 - An **Invite** button opens Roblox's own invite prompt, so players bring
   friends (and both get the friend bonus).
 - Five optional **badges** (free to create) mark milestones: first visit, a

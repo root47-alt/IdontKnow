@@ -452,11 +452,14 @@ test("Daily rewards streak, cooldown, reset and boost", function()
 	eq(day, 1)
 	local reward = Logic.ClaimDaily(d, t, 0)
 	truthy(reward)
-	eq(reward.Cash, 100, "minimum for day 1")
-	eq(d.Cash, 100)
+	local price = Logic.RebirthPrice(0)
+	local day1 = Config.Daily.Rewards[1]
+	eq(reward.Cash, math.floor(day1.FloorShare * price), "the floor for day 1")
+	eq(d.Cash, reward.Cash)
 	local again, reason = Logic.ClaimDaily(d, t + 60, 0)
 	eq(again, nil)
-	truthy(reason)
+	-- The wait is shown as the Daily window shows it (hours, not "1199 minutes").
+	eq(reason, "Come back in 19h 59m!")
 	ready, wait, day = Logic.DailyStatus(d, t + 3600)
 	eq(ready, false)
 	eq(wait, 19 * 3600)
@@ -465,10 +468,13 @@ test("Daily rewards streak, cooldown, reset and boost", function()
 	eq(r2.Cash, 100 * 5 * 60, "5 minutes of income on day 2")
 	eq(d.DailyStreak, 2)
 	-- The reward says how it was worked out (for topping it up later).
-	eq(r2.IncomeMinutes, 5)
-	eq(r2.Minimum, 250)
-	eq(Logic.IncomeReward(200, r2.IncomeMinutes, r2.Minimum), 200 * 5 * 60)
-	eq(Logic.IncomeReward(0, r2.IncomeMinutes, r2.Minimum), 250)
+	local day2 = Config.Daily.Rewards[2]
+	eq(r2.Size, day2)
+	eq(r2.Rebirths, 0)
+	eq(Logic.ReturnReward(r2.Size, 120, r2.Rebirths), 120 * 5 * 60)
+	eq(Logic.ReturnReward(r2.Size, 0, r2.Rebirths), math.floor(day2.FloorShare * price))
+	eq(Logic.ReturnReward(r2.Size, 1e9, r2.Rebirths), math.floor(day2.CapShare * price), "never more than its share")
+	eq(Logic.DailyCash(2, 120, 0), 120 * 5 * 60)
 	-- Miss more than 48h -> back to day 1.
 	local _, _, dayAfterBreak = Logic.DailyStatus(d, t + 21 * 3600 + 49 * 3600)
 	eq(dayAfterBreak, 1)
@@ -492,7 +498,14 @@ test("Codes", function()
 	local reward = Logic.RedeemCode(d, "  slime ", 0, 10, Codes)
 	truthy(reward, "case/whitespace insensitive")
 	eq(reward.Cash, 3000, "5 minutes of $10/s")
-	eq(reward.IncomeMinutes, 5)
+	eq(reward.Size, Codes.SLIME)
+	-- A code is kept between its shares of the next rebirth's price too.
+	local rich = Logic.NewData(0)
+	rich.Rebirths = 2
+	eq(Logic.RedeemCode(rich, "SLIME", 0, 1e9, Codes).Cash, math.floor(Codes.SLIME.CapShare * Logic.RebirthPrice(2)))
+	eq(Logic.RedeemCode(rich, "RELEASE", 0, 0, Codes).Cash, math.floor(Codes.RELEASE.FloorShare * Logic.RebirthPrice(2)))
+	-- (a code can still give a fixed amount of cash)
+	eq(Logic.RedeemCode(rich, "FIXED", 0, 1e9, { FIXED = { Minimum = 500 } }).Cash, 500)
 	local again, reason = Logic.RedeemCode(d, "SLIME", 0, 10, Codes)
 	eq(again, nil)
 	eq(reason, "You already used this code.")
@@ -513,20 +526,201 @@ test("Codes", function()
 end)
 
 test("Offline earnings", function()
-	eq(Logic.OfflineEarnings(0, 1000, 10, false), 0, "never saved before")
+	eq(Logic.OfflineEarnings(0, 1000, 10, false, 0), 0, "never saved before")
 	local seen = 1000
-	eq(Logic.OfflineEarnings(seen, 1060, 10, false), 0, "too short")
-	local amount, seconds = Logic.OfflineEarnings(seen, 1000 + 3600, 10, false)
+	eq(Logic.OfflineEarnings(seen, 1060, 10, false, 0), 0, "too short")
+	local amount, seconds = Logic.OfflineEarnings(seen, 1000 + 3600, 10, false, 0)
 	eq(seconds, 3600)
 	eq(amount, math.floor(10 * 3600 * 0.25))
-	local capped, cappedSeconds = Logic.OfflineEarnings(seen, 1000 + 10 * 3600, 10, false)
+	local capped, cappedSeconds = Logic.OfflineEarnings(seen, 1000 + 10 * 3600, 10, false, 0)
 	eq(cappedSeconds, 2 * 3600)
 	eq(capped, math.floor(10 * 7200 * 0.25))
-	local night = Logic.OfflineEarnings(seen, 1000 + 10 * 3600, 10, true)
+	local night = Logic.OfflineEarnings(seen, 1000 + 10 * 3600, 10, true, 0)
 	eq(night, math.floor(10 * 36000 * 0.6))
-	local _, nightCap = Logic.OfflineEarnings(seen, 1000 + 30 * 3600, 10, true)
+	local _, nightCap = Logic.OfflineEarnings(seen, 1000 + 30 * 3600, 10, true, 0)
 	eq(nightCap, 12 * 3600)
-	eq(Logic.OfflineEarnings(seen, 900, 10, true), 0, "clock skew never pays negative")
+	eq(Logic.OfflineEarnings(seen, 900, 10, true, 0), 0, "clock skew never pays negative")
+end)
+
+test("Offline earnings stay between two shares of the next rebirth", function()
+	local cfg = Config.Offline
+	local seen = 1000
+	for _, rebirths in { 0, 1, 4 } do
+		local price = Logic.RebirthPrice(rebirths)
+		-- A big factory: a night away is worth 40% of the rebirth, not dozens of rebirths.
+		local night = Logic.OfflineEarnings(seen, seen + 16 * 3600, 1e9, false, rebirths)
+		near(night, cfg.CapSharePerHour * cfg.FreeMaxHours * price, 1e-6)
+		near(night / price, 0.4, 1e-6)
+		-- Night Shift: more hours, so more, but a few rebirths at most.
+		local shift = Logic.OfflineEarnings(seen, seen + 16 * 3600, 1e9, true, rebirths)
+		near(shift, cfg.CapSharePerHour * cfg.NightShiftMaxHours * price, 1e-6)
+		truthy(shift > night and shift <= 3 * price)
+		-- No factory at all: a small floor.
+		local floor = Logic.OfflineEarnings(seen, seen + 16 * 3600, 0, false, rebirths)
+		near(floor, cfg.FloorSharePerHour * cfg.FreeMaxHours * price, 1e-6)
+		-- Both limits grow with the time away.
+		local short = Logic.OfflineEarnings(seen, seen + 600, 1e9, false, rebirths)
+		near(short, cfg.CapSharePerHour * price / 6, 1e-6)
+		-- Night Shift never pays less than going without it.
+		for _, income in { 0, 1, 50, 2000, 1e9 } do
+			for _, away in { 120, 3600, 7200, 5 * 3600, 20 * 3600 } do
+				local free = Logic.OfflineEarnings(seen, seen + away, income, false, rebirths)
+				local withPass = Logic.OfflineEarnings(seen, seen + away, income, true, rebirths)
+				truthy(withPass >= free, "Night Shift pays at least as much")
+			end
+		end
+	end
+	eq(Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0), math.floor(cfg.FloorSharePerHour * 300000))
+end)
+
+-- A full factory at this rebirth level.
+local function fullFactory(rebirths: number): any
+	local d = Logic.NewData(0)
+	d.Rebirths = rebirths
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= rebirths then
+			d.Owned[item.Id] = true
+		end
+	end
+	return d
+end
+
+test("Rewards for coming back are worth having right after a rebirth", function()
+	local c = ctx()
+	for _, rebirths in { 0, 1, 3 } do
+		local d = fullFactory(rebirths)
+		local before = Logic.ReturnIncome(d, c)
+		eq(before, Logic.RewardIncome(d, c), "a growing factory is its own best")
+		d.Cash = Logic.RebirthPrice(rebirths)
+		truthy(Logic.Rebirth(d))
+		-- The new factory makes nothing yet...
+		eq(Logic.RewardIncome(d, c), 0)
+		eq(Logic.CashPackAmount(Config.Products.CashSmall, Logic.RewardIncome(d, c)), Config.Products.CashSmall.Minimum, "cash packs are not changed")
+		-- ...but rewards are sized from the factory of the rebirth before.
+		local income = Logic.ReturnIncome(d, c)
+		truthy(income > before, "the old factory, at the new rebirth multiplier")
+		local price = Logic.RebirthPrice(d.Rebirths)
+		local offline = Logic.OfflineEarnings(1000, 1000 + 16 * 3600, income, false, d.Rebirths)
+		truthy(offline >= 0.15 * price and offline <= 0.4 * price + 1, "a night away: 15-40% of the next rebirth")
+		d.DailyStreak = 1
+		d.LastDailyClaim = 1000
+		local daily = Logic.ClaimDaily(d, 1000 + 21 * 3600, income)
+		truthy(daily.Cash >= 0.05 * price and daily.Cash <= 0.15 * price + 1, "day 2: a real step towards the rebirth")
+		-- Buying the factory back never lowers them.
+		d.Owned.A_Dropper1 = true
+		eq(Logic.ReturnIncome(d, c), income)
+		-- Passes still count.
+		near(Logic.ReturnIncome(d, ctx({ DoubleCash = true })), 2 * income)
+		-- The copy rewards are topped up from keeps its factory.
+		local basis = Logic.ReturnBasis(d)
+		d.Cash = Logic.RebirthPrice(d.Rebirths)
+		truthy(Logic.Rebirth(d))
+		eq(Logic.RewardIncome(basis, c), income)
+	end
+	-- Day 7 is worth about a rebirth; the week together, a few.
+	local week = 0
+	for day, def in Config.Daily.Rewards do
+		truthy(def.FloorShare > 0 and def.FloorShare < def.CapShare and def.CapShare <= 1, "day " .. day .. " shares")
+		week += def.CapShare
+	end
+	eq(Config.Daily.Rewards[7].CapShare, 1)
+	truthy(week <= 3.5, "a week of daily rewards is worth a few rebirths at most")
+	-- The saved factory survives a save and load, and garbage is dropped.
+	local saved = Logic.Reconcile({ LastFactory = { A_Dropper1 = true, Bogus = true, A_Dropper2 = 1 }, BadgesOwed = { FullFactory = true, Nope = true, Welcome = "yes" } }, 5)
+	eq(saved.LastFactory.A_Dropper1, true)
+	eq(saved.LastFactory.Bogus, nil)
+	eq(saved.LastFactory.A_Dropper2, nil)
+	eq(saved.BadgesOwed.FullFactory, true)
+	eq(saved.BadgesOwed.Nope, nil)
+	eq(saved.BadgesOwed.Welcome, nil)
+	eq(next(Logic.Reconcile({ LastFactory = "junk", BadgesOwed = 5 }, 5).LastFactory), nil)
+	eq(next(Logic.NewData(0).LastFactory), nil)
+end)
+
+-- What an hour is worth to a player who stays, and to one who leaves and
+-- rejoins over and over: `play` seconds in the game (opening the free gifts
+-- that open in that time), then `away` seconds out of it.
+local function hourOfStaying(income: number, rebirths: number): (number, number)
+	local gifts = 0
+	for index, def in Config.Gifts do
+		if def.Minutes <= 60 then
+			gifts += Logic.GiftCash(index, income, rebirths)
+		end
+	end
+	return gifts, income * 3600
+end
+
+local function hourOfRejoining(income: number, rebirths: number, play: number, away: number, nightShift: boolean): number
+	local total, t = 0, 0
+	while t + play + away <= 3600 do
+		for index, def in Config.Gifts do
+			if def.Minutes * 60 <= play then
+				total += Logic.GiftCash(index, income, rebirths)
+			end
+		end
+		total += income * play
+		total += (Logic.OfflineEarnings(1000, 1000 + away, income, nightShift, rebirths))
+		t += play + away
+	end
+	return total
+end
+
+test("Leaving and rejoining over and over earns less than staying", function()
+	local minAway = Config.Offline.MinSecondsAway
+	for _, rebirths in { 0, 1, 3, 6 } do
+		local price = Logic.RebirthPrice(rebirths)
+		-- From no factory at all (where only the floors pay) to a huge one
+		-- (where only the caps do).
+		for _, income in { 0, price * 1e-7, price * 1e-5, price * 2e-4, price * 1e-3, price * 0.02, price } do
+			local gifts, earned = hourOfStaying(income, rebirths)
+			local staying = gifts + earned
+			for _, nightShift in { false, true } do
+				for _, play in { 1, 30, 121, 301, 601, 901, 1201, 1801, 2701 } do
+					for _, away in { 1, minAway - 1, minAway, 300, 900 } do
+						local rejoining = hourOfRejoining(income, rebirths, play, away, nightShift)
+						truthy(
+							rejoining < staying,
+							string.format(
+								"R%d, $%.3g/s: playing %ds and leaving for %ds earns %.6g an hour; staying earns %.6g",
+								rebirths,
+								income,
+								play,
+								away,
+								rejoining,
+								staying
+							)
+						)
+					end
+				end
+				-- Away the whole hour, in one go or in many short trips: less
+				-- than the free gifts alone pay for staying.
+				local once = Logic.OfflineEarnings(1000, 1000 + 3600, income, nightShift, rebirths)
+				local trips = 0
+				for _ = 1, 3600 / minAway do
+					trips += (Logic.OfflineEarnings(1000, 1000 + minAway, income, nightShift, rebirths))
+				end
+				truthy(trips <= once, "many short trips away pay no more than one long one")
+				truthy(once < staying, "an hour away pays less than an hour of playing")
+			end
+			-- Gifts alone: opening the first ones again and again never beats
+			-- staying for the later ones.
+			for _, play in { 121, 301, 601, 1201, 1801, 2701 } do
+				local again = 0
+				for _ = 1, 3600 // play do
+					for index, def in Config.Gifts do
+						if def.Minutes * 60 <= play then
+							again += Logic.GiftCash(index, income, rebirths)
+						end
+					end
+				end
+				truthy(again < gifts, string.format("rejoining every %ds for the first gifts pays %d; staying pays %d", play, again, gifts))
+			end
+		end
+		-- With no factory, only the floors pay: an hour away is worth less
+		-- than the gifts for an hour of play.
+		local floorGifts = hourOfStaying(0, rebirths)
+		truthy(Config.Offline.FloorSharePerHour * price < floorGifts, "the offline floor is below the gift floors")
+	end
 end)
 
 test("Receipts are idempotent and bounded", function()
@@ -592,15 +786,19 @@ test("Free gifts", function()
 	eq(nextWait, 30)
 	local reward = Logic.ClaimGift(d, claimed, 1, first.Minutes * 60, 0)
 	truthy(reward)
-	eq((reward :: any).Cash, first.Minimum)
-	eq(d.Cash, first.Minimum)
+	local floor = math.floor(first.FloorShare * Logic.RebirthPrice(0))
+	eq((reward :: any).Cash, floor)
+	eq(d.Cash, floor)
 	truthy(claimed[1])
 	local again, againReason = Logic.ClaimGift(d, claimed, 1, 99999, 0)
 	eq(again, nil)
 	truthy(againReason and string.find(againReason, "already", 1, true))
-	-- A rich factory gets minutes of its income.
-	local rich = Logic.ClaimGift(d, {}, 1, 99999, 1000)
-	eq((rich :: any).Cash, math.floor(1000 * (first.IncomeMinutes :: number) * 60))
+	-- A bigger factory gets minutes of its income, up to the gift's share
+	-- of the next rebirth.
+	local better = Logic.ClaimGift(d, {}, 1, 99999, 10)
+	eq((better :: any).Cash, math.floor(10 * (first.IncomeMinutes :: number) * 60))
+	local rich = Logic.ClaimGift(d, {}, 1, 99999, 1e6)
+	eq((rich :: any).Cash, math.floor(first.CapShare * Logic.RebirthPrice(0)))
 	-- Made-up gifts are refused.
 	for _, bad in { 0, -1, 1.5, "1", 99, math.huge, 0 / 0 } do
 		eq((Logic.ClaimGift(d, {}, bad :: any, 99999, 10)), nil)
@@ -612,7 +810,8 @@ test("Free gifts", function()
 		last = def.Minutes
 		truthy((def.IncomeMinutes or 0) > 0 or (def.BoostSeconds or 0) > 0, "gift " .. index .. " gives something")
 		if def.IncomeMinutes then
-			truthy((def.Minimum or 0) > 0, "gift " .. index .. " has a minimum")
+			truthy((def.FloorShare or 0) > 0, "gift " .. index .. " has a floor")
+			truthy((def.CapShare or 0) > (def.FloorShare or 0), "gift " .. index .. " has a cap above it")
 		end
 	end
 	local all = {}

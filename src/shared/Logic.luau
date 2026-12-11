@@ -9,6 +9,7 @@
 
 local Catalog = require(script.Parent.Catalog)
 local Config = require(script.Parent.Config)
+local Format = require(script.Parent.Format)
 
 export type Settings = {
 	Music: boolean,
@@ -68,6 +69,14 @@ export type PlayerData = {
 	-- once paid). A player who leaves before Roblox has said which passes they
 	-- own is paid on their next visit, for the whole time away.
 	OfflineFrom: number,
+	-- The factory the player owned when they last rebirthed. Rewards for
+	-- coming back are sized from it while the new factory is still small, so
+	-- they are not worth $0 right after a rebirth.
+	LastFactory: { [string]: boolean },
+	-- Badges whose milestone was reached but that Roblox has not awarded yet
+	-- (it could not be reached), so they are not lost if the milestone no
+	-- longer holds later: a rebirth empties a full factory.
+	BadgesOwed: { [string]: boolean },
 }
 
 -- Things that change the income multiplier but are not saved.
@@ -80,13 +89,25 @@ export type Context = {
 	FriendsInServer: number,
 }
 
+-- How big a reward for coming back is (daily rewards, free gifts, codes):
+-- minutes of the player's income, kept between two shares of the price of
+-- their next rebirth. That way it always matters for what the player is
+-- saving up for, and never makes the rebirth pointless.
+export type RewardSize = {
+	IncomeMinutes: number?,
+	FloorShare: number?, -- at least this share of the next rebirth's price
+	CapShare: number?, -- at most this share of it
+	Minimum: number?, -- and never less than this much cash
+}
+
 export type Reward = {
 	Cash: number,
 	BoostSeconds: number,
-	-- How the cash was worked out (minutes of income, at least Minimum), so
-	-- the server can pay the difference if the income turns out higher.
-	IncomeMinutes: number?,
-	Minimum: number?,
+	-- How the cash was worked out, so the server can pay the difference if the
+	-- income turns out higher (see Logic.ReturnReward). Rebirths: the player's
+	-- rebirths when it was paid.
+	Size: RewardSize?,
+	Rebirths: number,
 }
 
 local DATA_VERSION = 1
@@ -134,6 +155,8 @@ function Logic.NewData(now: number): PlayerData
 		Funnel = 0,
 		PendingTopUps = {},
 		OfflineFrom = 0,
+		LastFactory = {},
+		BadgesOwed = {},
 	}
 end
 
@@ -228,6 +251,20 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 		for id, owned in raw.Owned do
 			if type(id) == "string" and owned == true and Catalog.Get(id) then
 				data.Owned[id] = true
+			end
+		end
+	end
+	if type(raw.LastFactory) == "table" then
+		for id, owned in raw.LastFactory do
+			if type(id) == "string" and owned == true and Catalog.Get(id) then
+				data.LastFactory[id] = true
+			end
+		end
+	end
+	if type(raw.BadgesOwed) == "table" then
+		for key, owed in raw.BadgesOwed do
+			if type(key) == "string" and owed == true and (Config.Badges :: any)[key] then
+				data.BadgesOwed[key] = true
 			end
 		end
 	end
@@ -440,10 +477,32 @@ function Logic.IncomePerSecond(data: PlayerData, ctx: Context, includeBoost: boo
 	return (conveyors + generators) * Logic.Multiplier(data, ctx, includeBoost)
 end
 
--- Income used to size rewards (cash packs, codes, daily rewards). The temporary
--- 2x boost is left out so rewards do not swing around.
+-- Income used to size cash packs. The temporary 2x boost is left out so
+-- rewards do not swing around.
 function Logic.RewardIncome(data: PlayerData, ctx: Context): number
 	return Logic.IncomePerSecond(data, ctx, false)
+end
+
+-- A copy of the save for sizing rewards for coming back (daily rewards, free
+-- gifts, codes, offline earnings): it has the better of the factory the
+-- player owns now and the one they owned at their last rebirth. A factory
+-- only grows between rebirths, so that is the best one of this rebirth and
+-- the one before. Logic.RewardIncome of the copy is the income to use.
+function Logic.ReturnBasis(data: PlayerData): PlayerData
+	local basis = table.clone(data)
+	local conveyors, generators = Logic.BaseIncome(data.Owned)
+	local lastConveyors, lastGenerators = Logic.BaseIncome(data.LastFactory)
+	if lastConveyors + lastGenerators > conveyors + generators then
+		basis.Owned = table.clone(data.LastFactory)
+	else
+		basis.Owned = table.clone(data.Owned)
+	end
+	return basis
+end
+
+-- Income used to size rewards for coming back (see Logic.ReturnBasis).
+function Logic.ReturnIncome(data: PlayerData, ctx: Context): number
+	return Logic.RewardIncome(Logic.ReturnBasis(data), ctx)
 end
 
 -- Advances the factory by dt seconds. Returns the cash earned.
@@ -504,6 +563,8 @@ function Logic.Rebirth(data: PlayerData): (boolean, string?)
 	data.Rebirths += 1
 	data.Cash = 0
 	data.Bank = 0
+	-- (a new table each time: copies made by Logic.ReturnBasis may share it)
+	data.LastFactory = data.Owned
 	data.Owned = Catalog.DefaultOwned()
 	return true, nil
 end
@@ -524,6 +585,38 @@ function Logic.IncomeReward(income: number, minutes: number?, minimum: number?):
 	return amount
 end
 
+-- The cash a reward for coming back is worth: minutes of `income`, kept
+-- between its two shares of the price of the next rebirth after `rebirths`.
+-- The floor wins if the two cross.
+function Logic.ReturnReward(size: RewardSize, income: number, rebirths: number): number
+	local price = Logic.RebirthPrice(rebirths)
+	local amount = 0
+	if size.IncomeMinutes and isFiniteNumber(income) then
+		amount = math.max(0, income) * size.IncomeMinutes * 60
+	end
+	if size.CapShare then
+		amount = math.min(amount, size.CapShare * price)
+	end
+	amount = math.max(amount, (size.FloorShare or 0) * price, size.Minimum or 0)
+	return math.floor(amount)
+end
+
+-- A daily reward, free gift or code as a RewardSize (they have its fields).
+local function sizeOf(def: any): RewardSize
+	return def
+end
+
+-- The cash a daily reward or free gift is worth at this income.
+function Logic.DailyCash(day: number, income: number, rebirths: number): number
+	local def = Config.Daily.Rewards[day]
+	return if def then Logic.ReturnReward(sizeOf(def), income, rebirths) else 0
+end
+
+function Logic.GiftCash(index: number, income: number, rebirths: number): number
+	local def = Config.Gifts[index]
+	return if def then Logic.ReturnReward(sizeOf(def), income, rebirths) else 0
+end
+
 function Logic.CashPackAmount(product: Config.ProductInfo, income: number): number
 	return Logic.IncomeReward(income, product.IncomeMinutes, product.Minimum)
 end
@@ -536,9 +629,18 @@ function Logic.IncomeBasis(data: PlayerData): PlayerData
 	return basis
 end
 
--- Offline earnings for the time since the player was last seen. Returns the
--- amount and the number of seconds that were paid for.
-function Logic.OfflineEarnings(lastSeen: number, now: number, income: number, nightShift: boolean): (number, number)
+-- Offline earnings for the time since the player was last seen: a share of
+-- the income for the time away, kept between two shares of the price of the
+-- next rebirth (after `rebirths`) for each hour away. Both limits grow with
+-- the time away, so leaving and rejoining over and over never pays more than
+-- staying away once. Returns the amount and the number of seconds paid for.
+function Logic.OfflineEarnings(
+	lastSeen: number,
+	now: number,
+	income: number,
+	nightShift: boolean,
+	rebirths: number
+): (number, number)
 	if lastSeen <= 0 then
 		return 0, 0
 	end
@@ -550,7 +652,11 @@ function Logic.OfflineEarnings(lastSeen: number, now: number, income: number, ni
 	local maxSeconds = (if nightShift then cfg.NightShiftMaxHours else cfg.FreeMaxHours) * 3600
 	local rate = if nightShift then cfg.NightShiftRate else cfg.FreeRate
 	local paid = math.min(away, maxSeconds)
-	return math.floor(math.max(0, income) * paid * rate), paid
+	local perHour = Logic.RebirthPrice(rebirths) * paid / 3600
+	local amount = if isFiniteNumber(income) then math.max(0, income) * paid * rate else 0
+	amount = math.min(amount, cfg.CapSharePerHour * perHour)
+	amount = math.max(amount, cfg.FloorSharePerHour * perHour)
+	return math.floor(amount), paid
 end
 
 -- Returns: can claim now, seconds until claimable, which day (1-7) is next.
@@ -575,7 +681,7 @@ end
 function Logic.ClaimDaily(data: PlayerData, now: number, income: number): (Reward?, string?)
 	local canClaim, wait = Logic.DailyStatus(data, now)
 	if not canClaim then
-		return nil, "Come back in " .. tostring(math.ceil(wait / 60)) .. " minutes!"
+		return nil, "Come back in " .. Format.Time(math.ceil(wait)) .. "!"
 	end
 	local cfg = Config.Daily
 	local streak = data.DailyStreak
@@ -585,10 +691,10 @@ function Logic.ClaimDaily(data: PlayerData, now: number, income: number): (Rewar
 	local day = (streak % #cfg.Rewards) + 1
 	local def = cfg.Rewards[day]
 	local reward: Reward = {
-		Cash = Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum),
+		Cash = Logic.ReturnReward(sizeOf(def), income, data.Rebirths),
 		BoostSeconds = def.BoostSeconds or 0,
-		IncomeMinutes = def.IncomeMinutes,
-		Minimum = def.Minimum,
+		Size = sizeOf(def),
+		Rebirths = data.Rebirths,
 	}
 	data.DailyStreak = streak + 1
 	data.LastDailyClaim = now
@@ -640,12 +746,11 @@ function Logic.ClaimGift(data: PlayerData, claimed: { [number]: boolean }, index
 		return nil, "Keep playing! That gift opens in " .. left .. "."
 	end
 	local def = Config.Gifts[index]
-	local minutes = def.IncomeMinutes
 	local reward: Reward = {
-		Cash = if minutes or def.Minimum then Logic.IncomeReward(income, minutes, def.Minimum) else 0,
+		Cash = Logic.ReturnReward(sizeOf(def), income, data.Rebirths),
 		BoostSeconds = def.BoostSeconds or 0,
-		IncomeMinutes = minutes,
-		Minimum = def.Minimum,
+		Size = sizeOf(def),
+		Rebirths = data.Rebirths,
 	}
 	claimed[index] = true
 	Logic.AddCash(data, reward.Cash)
@@ -687,10 +792,10 @@ function Logic.RedeemCode(
 		return nil, "You already used this code."
 	end
 	local reward: Reward = {
-		Cash = if def.IncomeMinutes or def.Minimum then Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
+		Cash = Logic.ReturnReward(sizeOf(def), income, data.Rebirths),
 		BoostSeconds = def.BoostSeconds or 0,
-		IncomeMinutes = def.IncomeMinutes,
-		Minimum = def.Minimum,
+		Size = sizeOf(def),
+		Rebirths = data.Rebirths,
 	}
 	data.RedeemedCodes[code] = true
 	Logic.AddCash(data, reward.Cash)

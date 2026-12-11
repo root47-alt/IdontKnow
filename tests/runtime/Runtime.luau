@@ -71,6 +71,7 @@ Runtime.BadgeCalls = {} :: { { Method: string, UserId: number, BadgeId: number }
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
 Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
+Runtime.GroupCheckSeconds = 0.05 -- how long Roblox takes to answer about a player's groups
 Runtime.ProductInfo = {} :: { [number]: { [string]: any } }
 
 local game: any = nil
@@ -1468,7 +1469,7 @@ roblox.implementMethod("Player", "Kick", function(player, message)
 end)
 
 roblox.implementMethod("Player", "IsInGroupAsync", function(player, groupId)
-	taskLib.wait(0.05)
+	taskLib.wait(Runtime.GroupCheckSeconds)
 	local groups = Runtime.Groups[player.UserId]
 	return groups ~= nil and groups[groupId] ~= nil
 end)
@@ -1901,7 +1902,7 @@ roblox.implementMethod("MarketplaceService", "PromptPremiumPurchase", function(_
 end)
 
 roblox.implementMethod("GroupService", "GetGroupsAsync", function(_service, userId)
-	taskLib.wait(0.05)
+	taskLib.wait(Runtime.GroupCheckSeconds)
 	local list = {}
 	for groupId, rank in Runtime.Groups[userId] or {} do
 		table.insert(list, { Id = groupId, Name = "Group " .. groupId, Rank = rank, Role = "Member", IsPrimary = false })

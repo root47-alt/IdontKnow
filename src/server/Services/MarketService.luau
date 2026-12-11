@@ -958,6 +958,15 @@ function MarketService.Start()
 
 	MarketplaceService.ProcessReceipt = processReceipt
 
+	-- A rebirth resets the cash, and empties the plot, that rewards still
+	-- waiting for a top-up were paid into: the top-ups go with them.
+	TycoonService.OnBeforeRebirth(function(player: Player, _data: Logic.PlayerData)
+		if topUps[player] then
+			topUps[player] = nil
+			saveTopUps(player)
+		end
+	end)
+
 	-- The shop says so just before it prompts a pass purchase.
 	Net.Event("PromptingPass").OnServerEvent:Connect(function(player: Player, key: unknown)
 		if type(key) ~= "string" or (Config.GamePasses :: any)[key] == nil then
