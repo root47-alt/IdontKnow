@@ -7484,22 +7484,42 @@ scenario("social", function()
 	Runtime.RemovePlayer(c2)
 	Runtime.Advance(3)
 
-	-- The group: A declines the prompt at first. The server still looks a
-	-- few times (Roblox can be slow to show a new member).
+	-- The group. A closes the prompt without joining: nothing is checked or said.
 	expect(a:GetAttribute("GroupMember") == false, "not in the group yet")
 	Runtime.Click(menuButton(a, "Settings"))
 	Runtime.Advance(0.5)
 	local joinButton = findText(panel(a, "Settings"), "Join our group", "TextButton")
 	expect(joinButton ~= nil, "Settings has a Join our group button")
 	local calls = #Runtime.GroupsCalls
+	local rechecks = #remotesTo(a, "RecheckGroup")
+	Runtime.PromptJoinStatus = "None"
+	Runtime.Click(joinButton)
+	Runtime.Advance(3)
+	expect(
+		not toastShown(a, "Checking your group membership") and #Runtime.GroupsCalls == calls and #remotesTo(a, "RecheckGroup") == rechecks,
+		"a join prompt closed without joining checks nothing and says nothing"
+	)
+	-- A group that approves its members by hand: the request is waiting.
+	Runtime.PromptJoinStatus = "JoinRequestPending"
+	Runtime.Click(joinButton)
+	Runtime.Advance(3)
+	expect(
+		toastShown(a, "Request sent") and not toastShown(a, "Checking your group membership") and #Runtime.GroupsCalls == calls,
+		"a join request that waits for approval is said to be waiting, and nothing is checked"
+	)
+	-- A joins (Roblox says so), but the membership takes a while to show:
+	-- the server looks a few times.
+	Runtime.PromptJoinStatus = "Joined"
 	local clicked = Runtime.Now()
 	Runtime.Click(joinButton)
 	Runtime.Advance(0.5)
-	expect(toastShown(a, "Checking your group membership"), "after the join prompt the player is told the game is checking")
+	expect(toastShown(a, "Checking your group membership"), "after joining from the prompt the player is told the game is checking")
 	Runtime.Advance(4.5)
-	-- A joins the group 5 s after the prompt closed and clicks again: that
-	-- click used to be dropped (and the next one too, for 10 s).
+	-- The membership shows 5 s after the prompt closed, and A clicks again
+	-- (Roblox now answers "already a member"): that click used to be dropped
+	-- (and the next one too, for 10 s).
 	Runtime.Groups[9001] = { [777] = 1 }
+	Runtime.PromptJoinStatus = "AlreadyMember"
 	Runtime.Click(joinButton)
 	Runtime.Advance(8)
 	expect(
@@ -7526,6 +7546,40 @@ scenario("social", function()
 	Runtime.GroupsError = nil
 	Runtime.Advance(7)
 	expect(b:GetAttribute("GroupMember") == true, "a failed group check is tried again by itself")
+
+	-- A long-time member whose check on joining the game fails: the later
+	-- look finds them, without thanking them for joining the group.
+	Runtime.Groups[9004] = { [777] = 1 }
+	Runtime.InGroupError = "HTTP 503 (Service Unavailable)"
+	local d = Runtime.AddPlayer({ Name = "D", UserId = 9004 })
+	Runtime.Advance(1)
+	Runtime.InGroupError = nil
+	Runtime.Advance(6)
+	expect(d:GetAttribute("GroupMember") == true, "a member whose first group check failed still gets the bonus")
+	expect(notified(d, "Thanks for joining the group") == 0, "and a long-time member isn't thanked for joining")
+	Runtime.RemovePlayer(d)
+	Runtime.Advance(2)
+
+	-- The check on joining the game fails, and the player joins the group
+	-- from the prompt 1.5 s after entering: that request isn't dropped, and
+	-- the membership (which shows a few seconds later) is found.
+	Runtime.InGroupError = "HTTP 503 (Service Unavailable)"
+	local e = Runtime.AddPlayer({ Name = "E", UserId = 9005 })
+	Runtime.Advance(1.5)
+	Runtime.Spawn(function()
+		remotes.RecheckGroup.OnServerEvent:Fire(e)
+	end)
+	Runtime.Advance(4)
+	Runtime.InGroupError = nil
+	Runtime.Groups[9005] = { [777] = 1 }
+	expect(e:GetAttribute("GroupMember") == false, "(the membership doesn't show yet)")
+	Runtime.Advance(8)
+	expect(
+		e:GetAttribute("GroupMember") == true and notified(e, "Thanks for joining the group") == 1,
+		"a re-check asked for while the join-time check is failing still finds the new member, and thanks them"
+	)
+	Runtime.RemovePlayer(e)
+	Runtime.Advance(2)
 
 	-- A cheat firing the remote over and over makes few requests to Roblox.
 	local c3 = Runtime.AddPlayer({ Name = "C", UserId = 9003 })
@@ -7645,7 +7699,7 @@ scenario("referral", function()
 	local inviter = join("Ivy", 8001)
 	local friend = join("Ned", 8002, 8001)
 	expect(data(friend).Referral.By == 8001, "the game sees who invited a new player")
-	expect(notified(friend, "A friend invited you") == 1, "the invited player is told about the welcome gift")
+	expect(notified(friend, "A friend invited you! Buy a machine with cash to get") == 1, "the invited player is told what earns the welcome gift (the free first dropper does not)")
 	touchButton(friend, "A_Dropper1")
 	Runtime.Advance(5)
 	expect(
@@ -7804,7 +7858,8 @@ scenario("events", function()
 				return events
 			end)
 			assert(count == 1, "Config.Events not found")
-			patched, count = string.gsub(patched, "Config%.InviteMessageId = 0", "Config.InviteMessageId = 555")
+			-- (An ID as Roblox's "Copy Asset ID" gives it: letters, digits and dashes.)
+			patched, count = string.gsub(patched, 'Config%.InviteMessageId = ""', 'Config.InviteMessageId = "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"')
 			assert(count == 1, "Config.InviteMessageId not found")
 			return patched
 		end,
@@ -7882,7 +7937,7 @@ scenario("events", function()
 	Runtime.Advance(0.5)
 	local invite = Runtime.Prompts[#Runtime.Prompts]
 	expect(
-		invite and invite.Kind == "Invite" and invite.MessageId == "555" and #invite.Message <= 40,
+		invite and invite.Kind == "Invite" and invite.MessageId == "ef0e0790-e2e8-4441-9a32-93f3a5783bf1" and #invite.Message <= 40,
 		"the invite prompt has a short message and uses Config.InviteMessageId: " .. tostring(invite and invite.Message)
 	)
 
@@ -7913,6 +7968,162 @@ scenario("events", function()
 	expect(ok, "across the event's start and end, the cash flows reported add up to the cash saved: " .. lines)
 	noUnexpectedWarnings("events", { "Config.Events entry 2" })
 	report("events")
+end)
+
+scenario("event_shop", function()
+	-- What the shop and the Free Cash window say a cash pack pays is what the
+	-- server pays, also during a scheduled event and while a 2x boost runs
+	-- (the pack is sized without either).
+	start({
+		TestIds = true,
+		FrameTime = 0.1,
+		Patch = function(source: string): string
+			local events = string.format(
+				'Config.Events = {\n\t{ Name = "Slime Weekend", StartsAt = %d, EndsAt = %d, CashMultiplier = 2 },\n} :: { EventInfo }',
+				Runtime.Epoch - 100,
+				Runtime.Epoch + 3600
+			)
+			local patched, count = string.gsub(source, "Config%.Events = {} :: { EventInfo }", function()
+				return events
+			end)
+			assert(count == 1, "Config.Events not found")
+			return patched
+		end,
+	})
+	local game = Runtime.Game()
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format)
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local market = game:GetService("MarketplaceService")
+	Runtime.AdAvailability = "IsAvailable"
+	local a = Runtime.AddPlayer({ Name = "A", UserId = 8901, Client = true })
+	Runtime.Advance(4)
+	local data = DataService.Get(a)
+	data.Rebirths = 10 -- (enough income for a pack to be worth more than its minimum)
+	touchButton(a, "A_Dropper1")
+	Runtime.Advance(50)
+	local function buy(key: string, purchaseId: string): number
+		local before = data.Cash
+		Runtime.Await(function()
+			return market.ProcessReceipt({
+				PlayerId = a.UserId,
+				ProductId = TEST_IDS[key],
+				PurchaseId = purchaseId,
+				CurrencySpent = 99,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end, 30)
+		return data.Cash - before
+	end
+	local function cardText(key: string): string
+		local card = panel(a, "Shop"):FindFirstChild(key, true)
+		local label = card and findText(card, "^Get ")
+		return label and label.Text or "?"
+	end
+	Runtime.Click(menuButton(a, "Shop"))
+	Runtime.Advance(1)
+	local usual = Logic.CashPackAmount(Config.Products.CashSmall, a:GetAttribute("Income") / 2)
+	expect(
+		a:GetAttribute("Multiplier") == 2 * Logic.RebirthMultiplier(10) and usual > Config.Products.CashSmall.Minimum,
+		"(the event doubles the income, and a Bucket of Cash is worth more than its minimum)"
+	)
+	for _, key in { "CashSmall", "CashMedium", "CashLarge" } do
+		local said = cardText(key)
+		local paid = buy(key, "event-" .. key)
+		expect(said == "Get " .. Format.Money(paid) .. " now!", "during an event the shop's " .. key .. " card says what it pays: " .. said .. ", paid " .. Format.Money(paid))
+	end
+	expect(buy("CashSmall", "event-again") == usual, "(a pack pays its usual amount during the event: " .. usual .. ")")
+
+	-- The Free Cash window, and the ad it plays.
+	Runtime.Click(panel(a, "Shop").Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(a, "Video"))
+	Runtime.Advance(0.5)
+	local adPanel = panel(a, "Free Cash")
+	local rewardLabel = adPanel and adPanel:FindFirstChild("Reward", true)
+	local watch = adPanel and adPanel:FindFirstChild("Watch", true)
+	expect(adPanel and adPanel.Visible and rewardLabel and watch, "(the Free Cash window opens)")
+	local saidAd = rewardLabel.Text
+	local beforeAd = data.Cash
+	Runtime.Click(watch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	local paidAd = data.Cash - beforeAd
+	expect(paidAd == usual and saidAd == "+" .. Format.Money(paidAd), "during an event the Free Cash window says what the video pays: " .. saidAd .. ", paid " .. Format.Money(paidAd))
+
+	-- The same with a 2x boost running on top of the event.
+	data.BoostSeconds = 600
+	Runtime.Advance(2)
+	expect(a:GetAttribute("Multiplier") == 4 * Logic.RebirthMultiplier(10), "(a 2x boost on top of the event)")
+	expect(rewardLabel.Text == saidAd, "with a boost running too, the Free Cash window still shows the same reward (" .. rewardLabel.Text .. ")")
+	Runtime.Click(adPanel.Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(a, "Shop"))
+	Runtime.Advance(1)
+	local saidBoosted = cardText("CashSmall")
+	local paidBoosted = buy("CashSmall", "boosted")
+	expect(
+		paidBoosted == usual and saidBoosted == "Get " .. Format.Money(paidBoosted) .. " now!",
+		"and the shop card says what the pack pays: " .. saidBoosted .. ", paid " .. Format.Money(paidBoosted)
+	)
+
+	-- No invite text of the game's own is set up as shipped ("").
+	Runtime.Click(panel(a, "Shop").Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(a, "Invite"))
+	Runtime.Advance(0.5)
+	local invite = Runtime.Prompts[#Runtime.Prompts]
+	expect(
+		invite and invite.Kind == "Invite" and (invite.MessageId == nil or invite.MessageId == ""),
+		'with Config.InviteMessageId left at "", the invite prompt gets no message ID (' .. tostring(invite and invite.MessageId) .. ")"
+	)
+	noUnexpectedWarnings("event_shop")
+	report("event_shop")
+end)
+
+scenario("events_overlap", function()
+	-- A bigger event inside a longer one: each start and end is announced
+	-- once, and the long one isn't said to start again when the short one ends.
+	local t0 = Runtime.Epoch
+	start({
+		FrameTime = 0.1,
+		Patch = function(source: string): string
+			local events = string.format(
+				'Config.Events = {\n\t{ Name = "Long Weekend", StartsAt = %d, EndsAt = %d, CashMultiplier = 2 },\n'
+					.. '\t{ Name = "Happy Hour", StartsAt = %d, EndsAt = %d, CashMultiplier = 3 },\n} :: { EventInfo }',
+				t0 + 20,
+				t0 + 80,
+				t0 + 40,
+				t0 + 60
+			)
+			local patched, count = string.gsub(source, "Config%.Events = {} :: { EventInfo }", function()
+				return events
+			end)
+			assert(count == 1, "Config.Events not found")
+			return patched
+		end,
+	})
+	local a = Runtime.AddPlayer({ Name = "A", UserId = 8911 })
+	Runtime.Advance(4)
+	local multipliers = {}
+	for _, at in { 10, 30, 50, 70, 90 } do
+		Runtime.Advance(at - Runtime.Now())
+		table.insert(multipliers, tostring(a:GetAttribute("Multiplier")))
+	end
+	expect(table.concat(multipliers, ",") == "1,2,3,2,1", "the biggest running event sets the multiplier: " .. table.concat(multipliers, ","))
+	local said = {}
+	for _, entry in remotesTo(a, "Announce") do
+		table.insert(said, tostring(entry.Args[1]))
+	end
+	local all = table.concat(said, " || ")
+	expect(#said == 4, "four announcements in all: " .. all)
+	expect(said[1] == "🎉 Long Weekend: x2 cash for everyone starts now!", "the long event starts")
+	expect(said[2] == "🎉 Happy Hour: x3 cash for everyone starts now!", "the short one starts inside it")
+	expect(said[3] == "🏁 Happy Hour is over. Long Weekend: x2 cash for everyone goes on!", "the short one's end is said, and the long one goes on (not \"starts now\" again): " .. tostring(said[3]))
+	expect(said[4] == "🏁 Long Weekend is over. Thanks for playing!", "the long event ends")
+	noUnexpectedWarnings("events_overlap")
+	report("events_overlap")
 end)
 
 scenario("launch", function()

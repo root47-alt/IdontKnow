@@ -75,7 +75,13 @@ function EventService.Start()
 		end
 	end)
 
+	-- Events already announced as started (an event that began before this
+	-- server did counts: joining players are told about it).
+	local announced: { [Config.EventInfo]: boolean } = {}
 	current = apply()
+	if current then
+		announced[current] = true
+	end
 	task.spawn(function()
 		while true do
 			task.wait(1)
@@ -83,12 +89,20 @@ function EventService.Start()
 			if not ok then
 				warn("[EventService] " .. tostring(event))
 			elseif event ~= current then
-				local ended = current
+				-- Events can overlap (the biggest multiplier wins), so the one
+				-- before may still be running under a bigger one, and the one
+				-- now may have started long ago under a bigger one that ended.
+				local before = current
 				current = event
-				if event then
+				local beforeOver = before ~= nil and os.time() >= before.EndsAt
+				if before and beforeOver and event and announced[event] then
+					TycoonService.Announce("🏁 " .. before.Name .. " is over. " .. describe(event) .. " goes on!")
+				elseif before and beforeOver then
+					TycoonService.Announce("🏁 " .. before.Name .. " is over. Thanks for playing!")
+				end
+				if event and not announced[event] then
+					announced[event] = true
 					TycoonService.Announce("🎉 " .. describe(event) .. " starts now!")
-				elseif ended then
-					TycoonService.Announce("🏁 " .. ended.Name .. " is over. Thanks for playing!")
 				end
 			end
 		end

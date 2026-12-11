@@ -40,6 +40,9 @@ local beforeRebirth: { (Player, PlayerData) -> () } = {}
 -- Collect pass did), and after every Refresh.
 TycoonService.OnCollected = nil :: ((player: Player, data: PlayerData, auto: boolean) -> ())?
 TycoonService.OnRefresh = nil :: ((player: Player, data: PlayerData) -> ())?
+-- Set by MarketService: the bonuses a cash pack bought now would be sized
+-- with (MarketService.RewardContext).
+TycoonService.RewardContext = nil :: ((player: Player) -> Context)?
 
 local notifyRemote: RemoteEvent
 local announceRemote: RemoteEvent
@@ -184,6 +187,11 @@ function TycoonService.Refresh(player: Player)
 	player:SetAttribute("Income", income)
 	player:SetAttribute("Multiplier", Logic.Multiplier(data, ctx, true))
 	player:SetAttribute("GeneratorMultiplier", Logic.GeneratorMultiplier(data, ctx, true))
+	-- The income the server sizes a cash pack or ad reward with, worked out
+	-- as it does when it pays one: no 2x boost and no scheduled event. The
+	-- shop shows amounts from this, so it shows what the player will get.
+	local rewardContext = TycoonService.RewardContext
+	player:SetAttribute("RewardIncome", Logic.RewardIncome(data, if rewardContext then rewardContext(player) else ctx))
 	player:SetAttribute("Rebirths", data.Rebirths)
 	player:SetAttribute("RebirthPrice", Logic.RebirthPrice(data.Rebirths))
 	player:SetAttribute("NextRebirthMultiplier", Logic.RebirthMultiplier(data.Rebirths + 1))

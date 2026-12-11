@@ -27,7 +27,7 @@ local friendLists: { [Player]: { [number]: boolean } } = {} -- each player's Rob
 -- while they play (that is what the bonus is for).
 local linked: { [string]: boolean } = {}
 -- Group checks under way: a newer one for the same player replaces the old.
-local groupChecks: { [Player]: { Started: number } } = {}
+local groupChecks: { [Player]: { Started: number, Fresh: boolean } } = {}
 
 local MAX_FRIEND_PAGES = 10
 -- When to look again after a group check is asked for (seconds): Roblox can
@@ -149,10 +149,11 @@ local function recheckFriends()
 end
 
 -- Asks Roblox whether the player is in the group. Returns false if Roblox
--- could not say.
-local function checkGroup(player: Player, fresh: boolean): boolean
+-- could not say. `lookup`: read their groups afresh. `thank`: they may have
+-- just joined the group (the join prompt closed), so thank a new member.
+local function checkGroup(player: Player, lookup: boolean, thank: boolean): boolean
 	local ok, inGroup = pcall(function()
-		if fresh then
+		if lookup then
 			-- (IsInGroupAsync remembers its first answer for the whole visit.)
 			for _, group in GroupService:GetGroupsAsync(player.UserId) do
 				if group.Id == Config.GroupId then
@@ -169,7 +170,7 @@ local function checkGroup(player: Player, fresh: boolean): boolean
 		ctx.InGroup = inGroup == true
 		player:SetAttribute("GroupMember", ctx.InGroup)
 		TycoonService.Refresh(player)
-		if ctx.InGroup and not was and fresh then
+		if ctx.InGroup and not was and thank then
 			TycoonService.Notify(player, "Thanks for joining the group! +10% cash forever!", "reward")
 		end
 	end
@@ -183,10 +184,10 @@ local function checkGroupSoon(player: Player, fresh: boolean)
 	if Config.GroupId <= 0 then
 		return
 	end
-	local check = { Started = os.clock() }
+	local check = { Started = os.clock(), Fresh = fresh }
 	groupChecks[player] = check
 	local waited = 0
-	local answered = checkGroup(player, fresh)
+	local answered = checkGroup(player, fresh, fresh)
 	for _, at in GROUP_RECHECKS do
 		if groupChecks[player] ~= check or player.Parent ~= Players then
 			return -- replaced by a newer check, or the player left
@@ -200,7 +201,9 @@ local function checkGroupSoon(player: Player, fresh: boolean)
 		if groupChecks[player] ~= check or player.Parent ~= Players then
 			return -- replaced by a newer check, or the player left
 		end
-		answered = checkGroup(player, true) or answered
+		-- (A join-time check that failed is tried again with a fresh lookup,
+		-- but a long-time member isn't thanked for joining.)
+		answered = checkGroup(player, true, fresh) or answered
 	end
 	if groupChecks[player] == check then
 		groupChecks[player] = nil
@@ -268,10 +271,12 @@ function BonusService.Start()
 	-- The client asks after the "join our group" prompt closes. Nothing it
 	-- sends is trusted: the server asks Roblox itself, now and a few more
 	-- times. Asking again while those checks have only just begun changes
-	-- nothing (they are already looking); later, the checks start over.
+	-- nothing (they are already looking); later, the checks start over. The
+	-- check made when the player joined the game never holds one back: it
+	-- stops at its first answer, so these checks take its place.
 	Net.Event("RecheckGroup").OnServerEvent:Connect(function(player: Player)
 		local check = groupChecks[player]
-		if check and os.clock() - check.Started < 10 then
+		if check and check.Fresh and os.clock() - check.Started < 10 then
 			return
 		end
 		checkGroupSoon(player, true)

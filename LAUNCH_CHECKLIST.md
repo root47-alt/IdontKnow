@@ -166,23 +166,29 @@ the first goal is good numbers from a small, steady stream of players.
       exactly what the game does, so use this, and change it if you change
       `Config.Referral`:
   - Reward name: **10 minutes of 2x cash**
-  - Description: *Invite a new player. When they buy their first machine,
-    you both get 10 minutes of 2x cash. You get yours at once if you are
-    in the same server, or the next time you join.*
+  - Description: *Invite a new player. When they buy a machine with cash
+    for the first time (the free first dropper does not count), you both
+    get 10 minutes of 2x cash. You get yours at once if you are in the
+    same server, or the next time you join.*
   - Reward limit: **5** (an inviter is rewarded for up to 5 friends).
   - Pick start and end dates, then **Save** and **Publish**.
 
   What the game does, so you can answer players: only a player's *first
   ever* visit counts, from any invite or share link. Nobody is paid for a
-  join alone: the new player has to buy a machine first. Each new player
+  join alone: the new player has to buy a machine with cash first (the
+  first Slime Dropper is free, so it is the one after it). Each new player
   counts once, and inviting yourself gives nothing.
 - [ ] Optional, free: your own **invite notification text**. Creator
       Dashboard → your game → **Engagement → Notifications** → *Create a
       Notification String*. The text must include `{experienceName}` and can
       include `{displayName}` (the sender), for example
       *{displayName} wants you in their slime factory in {experienceName}!*
-      Then ⋯ → *Copy Asset ID*, paste it into Config → `InviteMessageId`
-      and publish again. Left at 0, friends get Roblox's standard invite text.
+      Then ⋯ → *Copy Asset ID* and paste it into Config → `InviteMessageId`
+      **between the quotes** (the ID has letters and dashes, so it only
+      works in quotes), like
+      `Config.InviteMessageId = "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"`.
+      Play once in Studio to check the game still starts, then publish
+      again. Left empty (`""`), friends get Roblox's standard invite text.
 - [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
       going from empty to full, a rebirth celebration, a "how fast can I
       rebirth" challenge. Put your Share Link in every video's description

@@ -117,13 +117,16 @@ Config.GroupId = 0
 -- Optional: your own text for the invite notification friends receive.
 -- Create it on the Creator Dashboard (your game → Engagement → Notifications
 -- → Create a Notification String; the text must include {experienceName}),
--- then copy its Asset ID here. 0 = Roblox's standard invite text.
-Config.InviteMessageId = 0
+-- then use ⋯ → Copy Asset ID and paste it here between the quotes, like
+--     Config.InviteMessageId = "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"
+-- Left empty (""), friends get Roblox's standard invite text.
+Config.InviteMessageId = ""
 
 -- Referral rewards. A NEW player who joins from another player's invite or
--- share link gets a welcome boost once they buy their first machine, and the
--- player who invited them gets a boost too (now if they are in the server,
--- otherwise the next time they join).
+-- share link gets a welcome boost once they buy a machine with cash (the
+-- first Slime Dropper is free, so it does not count), and the player who
+-- invited them gets a boost too (now if they are in the server, otherwise
+-- the next time they join).
 -- If you turn on Roblox's Referral Rewards banner (LAUNCH_CHECKLIST.md,
 -- step 4), its text must say exactly what these numbers do.
 Config.Referral = {

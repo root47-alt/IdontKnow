@@ -975,11 +975,8 @@ local function buildVideo(screen: ScreenGui)
 	local function rewardText(): string
 		local parts = {}
 		if reward.IncomeMinutes or reward.Minimum then
-			local income = num("Income")
-			if num("BoostSeconds") > 0 then
-				income /= Config.Economy.BoostMultiplier -- rewards are worked out without the boost
-			end
-			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, income)))
+			-- (The income the server sizes the reward with: no boost, no event.)
+			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, num("RewardIncome"))))
 		end
 		if reward.BoostSeconds then
 			table.insert(parts, incomeText(reward.BoostSeconds / 60) .. " of 2x cash")
@@ -1294,16 +1291,22 @@ local function buildSettings(screen: ScreenGui)
 					Notify.Toast("You already get the group bonus. Thank you!", "success")
 					return
 				end
-				local ok = pcall(function()
-					GroupService:PromptJoinAsync(Config.GroupId)
+				local ok, status = pcall(function()
+					return GroupService:PromptJoinAsync(Config.GroupId)
 				end)
-				if ok then
+				if not ok then
+					return
+				end
+				if status == Enum.GroupMembershipStatus.Joined or status == Enum.GroupMembershipStatus.AlreadyMember then
 					-- Roblox can take a moment to show a new member, so the
 					-- server looks now and again a few times over half a minute.
 					Notify.Toast("Checking your group membership...", "info")
 					task.wait(1)
 					Net.Event("RecheckGroup"):FireServer()
+				elseif status == Enum.GroupMembershipStatus.JoinRequestPending then
+					Notify.Toast("Request sent! You get the bonus once the group lets you in.", "info")
 				end
+				-- (Closed without joining: nothing to check or to say.)
 			end,
 		})
 		join.LayoutOrder = 5
@@ -1335,8 +1338,9 @@ local function buildInvite()
 				-- Kept short: Roblox hides a message too long for its window.
 				custom.PromptMessage = string.format("Every friend here gives you +%d%% cash!", bonus)
 				options = custom
-				if Config.InviteMessageId ~= 0 then
-					custom.InviteMessageId = tostring(Config.InviteMessageId)
+				local messageId: any = Config.InviteMessageId
+				if type(messageId) == "string" and messageId ~= "" then
+					custom.InviteMessageId = messageId
 				end
 			end)
 			prompted = pcall(function()

@@ -109,12 +109,9 @@ local function priceText(card: Card): string
 end
 
 function Shop.Refresh()
-	local income = player:GetAttribute("Income")
+	-- The income the server sizes cash packs with (no 2x boost, no event).
+	local income = player:GetAttribute("RewardIncome")
 	local incomeNumber = if type(income) == "number" then income else 0
-	local boost = player:GetAttribute("BoostSeconds")
-	if type(boost) == "number" and boost > 0 then
-		incomeNumber /= Config.Economy.BoostMultiplier -- rewards are worked out without the boost
-	end
 	local rebirthPrice = player:GetAttribute("RebirthPrice")
 	for _, card in cards do
 		if card.Info.OneTime then
@@ -455,7 +452,7 @@ function Shop.Start()
 	for key in Config.GamePasses :: { [string]: Config.GamePassInfo } do
 		player:GetAttributeChangedSignal("Pass_" .. key):Connect(Shop.Refresh)
 	end
-	player:GetAttributeChangedSignal("Income"):Connect(function()
+	player:GetAttributeChangedSignal("RewardIncome"):Connect(function()
 		if panel.IsOpen() then
 			Shop.Refresh()
 		end

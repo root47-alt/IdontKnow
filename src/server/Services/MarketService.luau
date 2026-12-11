@@ -963,6 +963,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 end
 
 function MarketService.Start()
+	TycoonService.RewardContext = MarketService.RewardContext
 	for key, info in Config.GamePasses :: { [string]: Config.GamePassInfo } do
 		if info.Id ~= 0 then
 			passKeyById[info.Id] = key :: TycoonService.PassKey

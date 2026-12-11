@@ -77,6 +77,11 @@ Runtime.FriendListCalls = {} :: { number } -- the user id of every GetFriendsAsy
 -- GroupService:GetGroupsAsync: an error it throws instead of answering, and
 -- the virtual time of every call.
 Runtime.GroupsError = nil :: string?
+-- What GroupService:PromptJoinAsync answers (an Enum.GroupMembershipStatus
+-- name): "None" is a prompt closed without joining.
+Runtime.PromptJoinStatus = "Joined"
+-- An error Player:IsInGroupAsync throws instead of answering.
+Runtime.InGroupError = nil :: string?
 Runtime.GroupsCalls = {} :: { number }
 -- What Player:GetJoinData() answers for a user id, e.g. { ReferredByPlayerId = 123 }
 -- for a player who joined from that player's invite or share link.
@@ -1524,6 +1529,9 @@ end)
 
 roblox.implementMethod("Player", "IsInGroupAsync", function(player, groupId)
 	taskLib.wait(Runtime.GroupCheckSeconds)
+	if Runtime.InGroupError then
+		error(Runtime.InGroupError, 2)
+	end
 	local groups = Runtime.Groups[player.UserId]
 	return groups ~= nil and groups[groupId] ~= nil
 end)
@@ -2299,7 +2307,7 @@ end)
 roblox.implementMethod("GroupService", "PromptJoinAsync", function(_service, groupId)
 	requireKind("client", "PromptJoinAsync")
 	table.insert(Runtime.Prompts, { Kind = "JoinGroup", Player = (Runtime.Current :: Context).Player, Id = groupId })
-	return Enum.GroupMembershipStatus.Joined
+	return (Enum.GroupMembershipStatus :: any)[Runtime.PromptJoinStatus]
 end)
 
 ---------------------------------------------------------------------------

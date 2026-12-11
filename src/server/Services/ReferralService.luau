@@ -7,8 +7,9 @@
 	every kind of invite and share link.
 
 	* The invited player must be new (their first visit) and gets a welcome
-	  boost once they pay for their first machine. Joining alone pays nobody,
-	  which keeps throwaway accounts from farming rewards.
+	  boost once they buy a machine with cash (the first Slime Dropper is free
+	  and does not count). Joining alone pays nobody, which keeps throwaway
+	  accounts from farming rewards.
 	* Their inviter gets a boost for each invited friend, up to
 	  Config.Referral.MaxRewards friends: at once if they are in this server,
 	  otherwise the next time they join. A reward for an inviter who is not
@@ -210,7 +211,7 @@ local function onDataLoaded(player: Player, data: PlayerData)
 		if referral.By ~= 0 then
 			TycoonService.Notify(
 				player,
-				"🎁 A friend invited you! Buy your first machine to get "
+				"🎁 A friend invited you! Buy a machine with cash to get "
 					.. Format.Time(Config.Referral.InviteeBoostSeconds)
 					.. " of 2x cash.",
 				"info"

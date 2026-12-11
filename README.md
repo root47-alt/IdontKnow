@@ -133,7 +133,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   friend who invited them get (see "How a session plays"). `Enabled = false`
   turns it off.
 - **Invite text**: `Config.InviteMessageId` is an optional text of your own
-  for the invite notification friends receive (LAUNCH_CHECKLIST.md, step 4).
+  for the invite notification friends receive. Paste its ID in quotes;
+  `""` means Roblox's standard text (LAUNCH_CHECKLIST.md, step 4).
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
   `Config.Gifts`, `Config.Offline`, `Config.Ads` and `Config.Offers`. Machine prices are in `Shared → Catalog`.
 - **The Slime Lab**: its upgrades, their costs and the Goo a rebirth gives are
@@ -200,8 +201,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   friends (and both get the friend bonus, also when they become Roblox
   friends while playing: the game looks again every minute).
 - **Referral rewards**: a *new* player who joins from an invite or a share
-  link gets 10 minutes of 2x cash when they buy their first machine, and
-  the player who invited them gets 10 minutes of 2x cash too: at once if
+  link gets 10 minutes of 2x cash when they first buy a machine with cash
+  (the free first Slime Dropper does not count), and the player who invited them gets 10 minutes of 2x cash too: at once if
   they are in the same server, otherwise the next time they join. An
   inviter is rewarded for up to 5 friends. Each new player counts once,
   and inviting yourself or a player who has played before gives nothing.
