@@ -15,6 +15,7 @@ local order = {
 	"Shop",
 	"Menus",
 	"PlotVisuals",
+	"Goals",
 	"Drops",
 	"Chat",
 }

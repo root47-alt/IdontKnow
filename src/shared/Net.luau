@@ -30,6 +30,7 @@ Net.Functions = {
 	"ClaimGift", -- client -> server: (index: number) -> (ok: boolean, message: string)
 	"RedeemCode", -- client -> server: (code: string) -> (ok: boolean, message: string)
 	"WatchAd", -- client -> server: () -> (ok: boolean, message: string); yields while the video plays
+	"ClaimOrder", -- client -> server: (slot: number) -> (ok: boolean, message: string); 0 = factory order, 1-3 = daily, 4 = daily bonus
 }
 
 local folder: Instance? = nil

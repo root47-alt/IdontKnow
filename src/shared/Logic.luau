@@ -10,6 +10,7 @@
 local Catalog = require(script.Parent.Catalog)
 local Config = require(script.Parent.Config)
 local Format = require(script.Parent.Format)
+local Orders = require(script.Parent.Orders)
 
 export type Settings = {
 	Music: boolean,
@@ -85,6 +86,9 @@ export type PlayerData = {
 	-- longer holds later: a rebirth empties a full factory.
 	BadgesOwed: { [string]: boolean },
 	Referral: Referral,
+	-- Factory Orders: where the player is in the chain, and today's daily
+	-- orders (see Orders).
+	Orders: Orders.State,
 }
 
 -- Referral rewards (Config.Referral; see ReferralService).
@@ -190,6 +194,7 @@ function Logic.NewData(now: number): PlayerData
 		LastFactory = {},
 		BadgesOwed = {},
 		Referral = { By = 0, Welcomed = false, Credited = false, Rewards = 0 },
+		Orders = Orders.NewState(),
 	}
 end
 
@@ -367,6 +372,7 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 		referral.Welcomed = raw.Referral.Welcomed == true
 		referral.Credited = raw.Referral.Credited == true
 	end
+	data.Orders = Orders.Reconcile(raw.Orders, now)
 	data.Version = DATA_VERSION
 	return data
 end
@@ -965,6 +971,32 @@ function Logic.ClaimGift(data: PlayerData, claimed: { [number]: boolean }, index
 	Logic.AddCash(data, reward.Cash)
 	data.BoostSeconds += reward.BoostSeconds
 	return reward, nil
+end
+
+---------------------------------------------------------------------------
+-- Factory Orders (see Orders for the orders themselves)
+---------------------------------------------------------------------------
+
+-- Claims the order in `slot` (from the client: 0 the chain's current order,
+-- 1-3 a daily order, 4 the daily bonus) if it is done, and pays its reward.
+-- Returns the reward and a short name for analytics, or nil and a reason.
+function Logic.ClaimOrder(data: PlayerData, slot: any, now: number, income: number): (Reward?, string)
+	local def, label = Orders.Claim(data, slot, now, income)
+	if not def then
+		return nil, label
+	end
+	local size: RewardSize? = if def.IncomeMinutes or def.Minimum
+		then { IncomeMinutes = def.IncomeMinutes, Minimum = def.Minimum }
+		else nil
+	local reward: Reward = {
+		Cash = if size then Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
+		BoostSeconds = def.BoostSeconds or 0,
+		Size = size,
+		Rebirths = data.Rebirths,
+	}
+	Logic.AddCash(data, reward.Cash)
+	data.BoostSeconds += reward.BoostSeconds
+	return reward, label
 end
 
 function Logic.NormalizeCode(code: any): string?

@@ -24,6 +24,9 @@ local TycoonService = require(Services:WaitForChild("TycoonService"))
 
 local RewardsService = {}
 
+-- Set by OrdersService: called when a player opens a free gift.
+RewardsService.OnGiftClaimed = nil :: ((player: Player, data: Logic.PlayerData) -> ())?
+
 -- Passes that change the offline payout: Night Shift and the income passes.
 local OFFLINE_PASSES: { TycoonService.PassKey } = table.clone(MarketService.IncomePasses)
 table.insert(OFFLINE_PASSES, "NightShift" :: TycoonService.PassKey)
@@ -196,6 +199,10 @@ local function onClaimGift(player: Player, index: unknown): (boolean, string)
 		return false, reason or "That gift isn't open yet."
 	end
 	Analytics.FreeGift(player, data, index :: any, reward.Cash)
+	local onGiftClaimed = RewardsService.OnGiftClaimed
+	if onGiftClaimed then
+		onGiftClaimed(player, data)
+	end
 	topUpReward(player, basis, reward, "your free gift", "TimedReward", "FreeGift")
 	TycoonService.Refresh(player)
 	return true, "Free gift: " .. describe(reward) .. "!"

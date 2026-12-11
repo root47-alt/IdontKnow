@@ -10,6 +10,7 @@ local order = {
 	"TycoonService",
 	"MarketService",
 	"RewardsService",
+	"OrdersService",
 	"BonusService",
 	"ReferralService",
 	"EventService",

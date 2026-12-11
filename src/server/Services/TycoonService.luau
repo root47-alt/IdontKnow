@@ -36,6 +36,11 @@ local lastRemote: { [Player]: { [string]: number } } = {}
 -- Run just before a rebirth resets the player's cash and factory.
 local beforeRebirth: { (Player, PlayerData) -> () } = {}
 
+-- Set by OrdersService: called when a player collects cash (`auto`: the Auto
+-- Collect pass did), and after every Refresh.
+TycoonService.OnCollected = nil :: ((player: Player, data: PlayerData, auto: boolean) -> ())?
+TycoonService.OnRefresh = nil :: ((player: Player, data: PlayerData) -> ())?
+
 local notifyRemote: RemoteEvent
 local announceRemote: RemoteEvent
 
@@ -206,6 +211,10 @@ function TycoonService.Refresh(player: Player)
 	rebirthValue.Value = data.Rebirths
 	cashValue.Value = Format.Money(data.Cash)
 	Analytics.Updated(player, data)
+	local onRefresh = TycoonService.OnRefresh
+	if onRefresh then
+		onRefresh(player, data)
+	end
 end
 
 function TycoonService.SetPass(player: Player, key: PassKey, owned: boolean)
@@ -262,6 +271,10 @@ local function onCollectTouched(player: Player)
 	local amount = Logic.Collect(data)
 	if amount > 0 then
 		Analytics.Collected(player, data, amount, false)
+		local onCollected = TycoonService.OnCollected
+		if onCollected then
+			onCollected(player, data, false)
+		end
 	end
 	if amount >= 1 then
 		Net.Event("CashPopup"):FireClient(player, amount)
@@ -433,6 +446,10 @@ function TycoonService.Start()
 						Logic.Tick(data, ctx, dt, TycoonService.HasPass(player, "AutoCollect"))
 						if data.Cash > before then
 							Analytics.Collected(player, data, data.Cash - before, true)
+							local onCollected = TycoonService.OnCollected
+							if onCollected then
+								onCollected(player, data, true)
+							end
 						end
 						TycoonService.Refresh(player)
 					end)

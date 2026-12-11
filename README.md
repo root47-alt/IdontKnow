@@ -25,7 +25,8 @@ server, and friends playing together earn more.
 2. Press **Play** (F5).
 3. You spawn in your own factory. Step on a **green button** to buy the machine
    it names. Cash piles up in the **gold collector pad**: step on it to collect.
-   Follow the glowing arrow if you're not sure what to do next.
+   The strip beside the cash counter says what to do next, and a glowing arrow
+   points the way.
 4. A pop-up says progress is **not being saved**. That is normal in Studio. It
    goes away once the game is published and you turn on *Game Settings →
    Security → Enable Studio Access to API Services*.
@@ -164,6 +165,13 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   A player who never spends Goo slows down fast (an hour at rebirth 5).
 - Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
   per friend, up to +50%) and global leaderboards bring players back.
+- A **goals strip** in the HUD always shows one thing to do. A new player
+  reads plain instructions there (step on the green button, collect at the
+  gold pad, what comes next and when). After that it shows **Factory
+  Orders**: 25 one-time goals that span the first couple of hours, each with
+  a reward the player claims with a tap. From the first rebirth on there are
+  also three **daily orders** that change every day (UTC), with a bonus for
+  finishing all three. Edit them in `Shared → Orders`.
 - **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
   start again each visit, so sessions run longer. Roblox ranks games partly
   on play time, and its Daily Engagement Reward counts players who stay 10
@@ -192,7 +200,9 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 Once the game is published it reports to Roblox's analytics (Creator
 Dashboard → your game → Analytics): a funnel of a new player's first steps up
 to their first rebirth, where cash comes from and where it goes, and events
-for rebirths, daily rewards, free gifts, codes and referral rewards. LAUNCH_CHECKLIST.md
+for rebirths, Slime Lab upgrades, daily rewards, free gifts, codes, referral
+rewards and Factory Orders claimed (`OrderClaimed`: how far players get
+through the orders). LAUNCH_CHECKLIST.md
 (step 5) says what to look at. Nothing is reported from Studio.
 
 ## What has been tested, and what still needs you

@@ -56,8 +56,11 @@ local BOOST_ROW = 38 -- how far the boost timer pushes it down
 local rebirthHeight = 62
 -- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
 local topContentHeight = REBIRTH_Y + rebirthHeight
--- Room kept right under the top HUD for a banner in a frame of its own (the
--- event banner), in unscaled pixels: notices then start below it.
+-- Room kept under that for another controller's piece (the goals strip),
+-- which sits there on screens with the menu on the left.
+local extraHeight = 0
+-- Room kept under both for a banner in a frame of its own (the event banner),
+-- in unscaled pixels: notices then start below it.
 local bannerHeight = 0
 
 local function num(name: string): number
@@ -182,12 +185,28 @@ end
 
 -- Screen Y (pixels below the top bar) where the top HUD ends, so other UI can sit under it.
 function Hud.TopBottom(): number
-	return TOP_Y + (topContentHeight + bannerHeight) * Components.CurrentScale()
+	return TOP_Y + (topContentHeight + extraHeight + bannerHeight) * Components.CurrentScale()
 end
 
--- Screen Y where a banner under the top HUD goes (see Hud.SetBannerHeight).
+-- Screen Y where a banner under the top HUD goes (see Hud.SetBannerHeight):
+-- below the piece Hud.ReserveBelowTop keeps room for.
 function Hud.BannerTop(): number
-	return TOP_Y + topContentHeight * Components.CurrentScale()
+	return TOP_Y + (topContentHeight + extraHeight) * Components.CurrentScale()
+end
+
+-- Keeps `height` (unscaled pixels) free under the top HUD for a piece placed
+-- there by another controller: notices then start below it.
+function Hud.ReserveBelowTop(height: number)
+	if extraHeight ~= height then
+		extraHeight = height
+		layoutChanged:Fire()
+	end
+end
+
+-- Whether the menu sits top right (phones and small tablets), which leaves
+-- the top left corner free.
+function Hud.MenuIsTopRight(): boolean
+	return menuTopRight
 end
 
 -- Keeps `height` unscaled pixels free under the top HUD for a banner (0 = none).

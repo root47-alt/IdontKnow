@@ -49,6 +49,10 @@ local function setAmountText(object: TextLabel | TextButton, text: string)
 	object.AutoLocalize = false
 end
 
+-- How long after a new player's first build the daily window opens: long
+-- enough to see the dropper appear.
+local FIRST_BUILD_DELAY = 1.2
+
 local UNLOCKS = {
 	[1] = "Unlocks the Third Conveyor (Lava & Golden droppers)!",
 	[2] = "Unlocks the Golden Slime Statue!",
@@ -552,12 +556,35 @@ local function buildDaily(screen: ScreenGui)
 		Components.Toggle(panel)
 	end)
 	refresh()
-	-- Pop the window open on join when a reward is waiting.
-	task.delay(6, function()
-		if player:GetAttribute("DailyReady") == true then
+
+	-- The window opens by itself when a reward becomes ready: as the save
+	-- loads, or later in the session. Never over another window: then the "!"
+	-- on the menu button is enough.
+	local function openIfFree()
+		if player:GetAttribute("DailyReady") == true and not Components.AnyOpen() then
 			panel.Open()
 		end
+	end
+	-- A brand-new player (nothing earned yet) first gets to look around and
+	-- build their free dropper: for them it opens right after that.
+	local waitingForBuild = false
+	Net.Event("ItemBuilt").OnClientEvent:Connect(function()
+		if waitingForBuild then
+			waitingForBuild = false
+			task.delay(FIRST_BUILD_DELAY, openIfFree)
+		end
 	end)
+	local function onDailyReady()
+		if player:GetAttribute("DailyReady") ~= true then
+			waitingForBuild = false
+		elseif num("TotalEarned") <= 0 and num("Rebirths") <= 0 then
+			waitingForBuild = true
+		else
+			openIfFree()
+		end
+	end
+	player:GetAttributeChangedSignal("DailyReady"):Connect(onDailyReady)
+	onDailyReady()
 end
 
 ---------------------------------------------------------------------------

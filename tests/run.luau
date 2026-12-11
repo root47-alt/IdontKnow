@@ -11,7 +11,9 @@ local Catalog = Harness.Shared("Catalog")
 local Config = Harness.Shared("Config")
 local Codes = Harness.Server("Codes")
 local Format = Harness.Shared("Format")
+local Guide = Harness.Shared("Guide")
 local Logic = Harness.Shared("Logic")
+local Orders = Harness.Shared("Orders")
 
 local passed, failed = 0, 0
 local current = ""
@@ -1313,6 +1315,425 @@ test("IncomeBasis keeps the income as it was", function()
 	eq(Logic.RewardIncome(basis, ctx), before)
 	eq(basis.Rebirths, 2)
 	eq(basis.Owned.A_Dropper1, true)
+end)
+
+---------------------------------------------------------------------------
+-- Factory Orders and the guide
+---------------------------------------------------------------------------
+
+local DAY = 86400
+
+test("Orders: the chain is well formed", function()
+	truthy(#Orders.Chain >= 20 and #Orders.Chain <= 25, "20 to 25 orders in the chain")
+	local rebirthsAsked = 0
+	for i, def in Orders.Chain do
+		truthy(#def.Title > 0 and #def.Title <= 30, "order " .. i .. " has a short title")
+		truthy(def.Goal >= 1, "order " .. i .. " has a goal")
+		truthy(def.Reward.BoostSeconds or def.Reward.IncomeMinutes, "order " .. i .. " has a reward")
+		truthy(Orders.RewardText(def.Reward) ~= "", "order " .. i .. " can say its reward")
+		if def.Kind == "Rebirths" then
+			rebirthsAsked = math.max(rebirthsAsked, def.Goal)
+		end
+		if def.Kind == "Own" then
+			local item = Catalog.Get(def.Item)
+			truthy(item, "order " .. i .. " names an item that exists: " .. tostring(def.Item))
+			-- An earlier order asked for the rebirths the item needs, so the
+			-- chain never waits on something the player can't buy yet.
+			truthy(item.Button ~= nil and item.MinRebirth <= rebirthsAsked, "order " .. i .. " can be done when it comes up")
+		end
+	end
+	for id, def in Orders.Daily do
+		eq(def.Id, id)
+		truthy(Orders.RewardText(def.Reward) ~= "", id .. " can say its reward")
+	end
+end)
+
+test("Orders: progress follows what the save counts", function()
+	local d = Logic.NewData(1000)
+	local def, progress, goal = Orders.ChainProgress(d)
+	eq(def.Item, "A_Dropper1")
+	eq(progress, 0)
+	eq(goal, 1)
+	eq(Logic.ClaimOrder(d, 0, 1000, 0), nil, "an order that isn't done can't be claimed")
+	eq(d.Orders.Index, 1)
+	truthy(Logic.TryPurchase(d, "A_Dropper1"))
+	_, progress = Orders.ChainProgress(d)
+	eq(progress, 1, "owning the item finishes the order")
+
+	-- Claiming pays the reward once and moves on to the next order.
+	local reward, label = Logic.ClaimOrder(d, 0, 1000, 0)
+	truthy(reward, "a finished order can be claimed")
+	eq(label, "Order 1")
+	eq(reward.BoostSeconds, 30)
+	eq(d.BoostSeconds, 30)
+	eq(d.Orders.Index, 2)
+	reward = Logic.ClaimOrder(d, 0, 1000, 0)
+	eq(reward, nil, "claiming again does nothing: the next order isn't done")
+	eq(d.BoostSeconds, 30)
+	eq(d.Orders.Index, 2)
+
+	-- Order 2 counts collects.
+	def, progress = Orders.ChainProgress(d)
+	eq(def.Kind, "Collects")
+	eq(progress, 0)
+	Orders.NoteCollect(d)
+	_, progress = Orders.ChainProgress(d)
+	eq(progress, 1)
+	truthy(Logic.ClaimOrder(d, 0, 1000, 0))
+	eq(d.BoostSeconds, 60)
+
+	-- A cash order pays minutes of income, at least its minimum, as earned cash.
+	d.Orders.Index = 5
+	eq(Orders.Chain[5].Kind, "Earned")
+	d.TotalEarned = 499
+	eq(Logic.ClaimOrder(d, 0, 1000, 10), nil)
+	d.TotalEarned = 500
+	local cashBefore = d.Cash
+	reward = Logic.ClaimOrder(d, 0, 1000, 10)
+	eq(reward.Cash, 600, "one minute of a $10/s income")
+	eq(d.Cash, cashBefore + 600)
+	eq(d.TotalEarned, 1100)
+	d.Orders.Index = 5
+	reward = Logic.ClaimOrder(d, 0, 1000, 0.5)
+	eq(reward.Cash, 100, "never less than the minimum")
+end)
+
+test("Orders: whatever was already done counts, and a rebirth can't strand the chain", function()
+	local d = Logic.NewData(1000)
+	-- A player far ahead of the chain claims one order after another.
+	for _, item in Catalog.Items do
+		if item.MinRebirth == 0 then
+			d.Owned[item.Id] = true
+		end
+	end
+	d.TotalEarned = 400_000
+	d.LastDailyClaim = 900
+	d.Orders.Collects = 3
+	d.Orders.Gifts = 1
+	local claimed = 0
+	while Logic.ClaimOrder(d, 0, 1000, 100) do
+		claimed += 1
+	end
+	eq(Orders.Chain[d.Orders.Index].Kind, "Rebirths", "everything up to the first rebirth was already done")
+	eq(claimed, d.Orders.Index - 1)
+
+	-- They rebirth: the factory is gone, the order for the rebirth is done,
+	-- and the orders after it ask for things that can be bought again.
+	d.Cash = Logic.RebirthPrice(0)
+	truthy(Logic.Rebirth(d))
+	truthy(Logic.ClaimOrder(d, 0, 1000, 100), "the rebirth order")
+	local stuck = false
+	for _ = d.Orders.Index, #Orders.Chain do
+		local def = Orders.ChainProgress(d)
+		if def.Kind == "Own" then
+			local item = Catalog.Get(def.Item)
+			stuck = stuck or item.MinRebirth > 2
+			d.Rebirths = math.max(d.Rebirths, item.MinRebirth)
+			d.Owned[def.Item] = true
+		elseif def.Kind == "Rebirths" then
+			d.Rebirths = math.max(d.Rebirths, def.Goal)
+			d.Owned = Catalog.DefaultOwned()
+		elseif def.Kind == "PlayTime" then
+			d.Stats.PlayTime = def.Goal
+		elseif def.Kind == "Gifts" then
+			d.Orders.Gifts = def.Goal
+		elseif def.Kind == "Earned" then
+			d.TotalEarned = def.Goal
+		end
+		truthy(Logic.ClaimOrder(d, 0, 1000, 100), "order " .. d.Orders.Index .. " can be finished: " .. def.Title)
+	end
+	truthy(not stuck, "no order needs more than the rebirths the chain asks for")
+	eq(d.Orders.Index, #Orders.Chain + 1)
+	eq(Orders.ChainProgress(d), nil, "the chain is over")
+	local reward, reason = Logic.ClaimOrder(d, 0, 1000, 100)
+	eq(reward, nil)
+	truthy(string.find(reason, "finished"), "and says so")
+
+	-- An order for an item that is no longer in the game counts as done.
+	local gone = Logic.NewData(0)
+	local saved = Orders.Chain[1].Item
+	Orders.Chain[1].Item = "NoSuchItem"
+	local _, progress = Orders.ChainProgress(gone)
+	Orders.Chain[1].Item = saved
+	eq(progress, 1)
+end)
+
+test("Orders: claims only take a real slot", function()
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	for _, bad in { -1, 0.5, 5, 99, 0 / 0, math.huge, -math.huge, "0", true, {}, nil :: any } do
+		local reward = Logic.ClaimOrder(d, bad, 1000, 10)
+		eq(reward, nil, "slot " .. tostring(bad))
+	end
+	eq(d.Orders.Index, 1)
+	eq(d.BoostSeconds, 0)
+	-- Daily orders don't exist before the first rebirth.
+	for slot = 1, 4 do
+		local reward, reason = Logic.ClaimOrder(d, slot, 1000, 10)
+		eq(reward, nil)
+		truthy(string.find(reason, "first rebirth"), "says when daily orders start")
+	end
+	eq(#Orders.View(d), 1, "only the chain's order is shown")
+end)
+
+test("Orders: daily orders, the bonus, double claims and the day rollover", function()
+	local d = Logic.NewData(0)
+	local now = 20_000 * DAY + 3600
+	eq(Orders.Roll(d, now, 50), false, "no daily orders before the first rebirth")
+	eq(#d.Orders.Picks, 0)
+
+	d.Rebirths = 1
+	d.TotalEarned = 1_000_000
+	d.Stats.PlayTime = 5000
+	d.Stats.ItemsBought = 40
+	d.Orders.Gifts = 7
+	eq(Orders.Roll(d, now, 50), true)
+	eq(d.Orders.Day, 20_000)
+	eq(table.concat(d.Orders.Picks, ","), "Earn,Build,Play", "day 20000 is the first set")
+	eq(Orders.Roll(d, now + 3600, 50), false, "the same day keeps its orders")
+
+	-- Each starts from zero, whatever was done before today.
+	local view = Orders.View(d)
+	eq(#view, 5, "the chain's order, three daily orders and the bonus")
+	for slot = 1, 3 do
+		local progress, goal = Orders.DailyProgress(d, slot)
+		eq(progress, 0)
+		truthy(goal >= 1)
+	end
+	eq(d.Orders.Goal[1], 30_000, "Earn: ten minutes of a $50/s income")
+	eq(d.Orders.Goal[2], 15)
+	eq(d.Orders.Goal[3], 600)
+	eq(Orders.Title(view[2]), "Earn $30K today")
+	eq(Orders.Title(view[3]), "Build 15 things today")
+	eq(Orders.Title(view[4]), "Play for 10 minutes today")
+
+	-- Not done: no claim.
+	d.TotalEarned += 29_999
+	local reward, reason = Logic.ClaimOrder(d, 1, now, 50)
+	eq(reward, nil)
+	truthy(string.find(reason, "isn't done"))
+	eq(Logic.ClaimOrder(d, 4, now, 50), nil, "nor the bonus")
+
+	-- Done: one claim, then never again today.
+	d.TotalEarned += 1
+	local boostBefore = d.BoostSeconds
+	local label
+	reward, label = Logic.ClaimOrder(d, 1, now, 50)
+	truthy(reward)
+	eq(label, "Daily Earn")
+	eq(d.BoostSeconds, boostBefore + Orders.Daily.Earn.Reward.BoostSeconds)
+	reward, reason = Logic.ClaimOrder(d, 1, now, 50)
+	eq(reward, nil, "a double claim pays nothing")
+	truthy(string.find(reason, "already"))
+	eq(d.BoostSeconds, boostBefore + Orders.Daily.Earn.Reward.BoostSeconds)
+
+	-- The bonus needs all three done, and is paid once.
+	d.Stats.ItemsBought += 15
+	eq(Orders.DailyDone(d), 2)
+	eq(Logic.ClaimOrder(d, 4, now, 50), nil, "two of three: no bonus")
+	d.Stats.PlayTime += 600
+	eq(Orders.DailyDone(d), 3)
+	local cashBefore = d.Cash
+	reward, label = Logic.ClaimOrder(d, 4, now, 50)
+	truthy(reward, "the bonus can be claimed before each order is")
+	eq(label, "Daily Bonus")
+	eq(reward.Cash, 15_000, "five minutes of income")
+	eq(d.Cash, cashBefore + 15_000)
+	eq(Logic.ClaimOrder(d, 4, now, 50), nil, "the bonus is paid once")
+	eq(d.Cash, cashBefore + 15_000)
+	truthy(Logic.ClaimOrder(d, 2, now, 50))
+	truthy(Logic.ClaimOrder(d, 3, now, 50))
+	eq(Orders.Focus(Orders.View(d)).Slot, 0, "with today's orders claimed the strip goes back to the chain")
+
+	-- Midnight UTC: new orders, new baselines, nothing carried over.
+	local tomorrow = now + DAY
+	eq(Orders.Roll(d, tomorrow, 50), true)
+	eq(d.Orders.Day, 20_001)
+	eq(table.concat(d.Orders.Picks, ","), "Earn,Gifts,Rebirth")
+	eq(d.Orders.Bonus, false)
+	for slot = 1, 3 do
+		eq(d.Orders.Claimed[slot], false)
+		eq((Orders.DailyProgress(d, slot)), 0)
+	end
+	-- A claim made with yesterday's window still open is checked against
+	-- today's orders.
+	local late = Logic.NewData(0)
+	late.Rebirths = 1
+	Orders.Roll(late, now, 50)
+	late.TotalEarned += 1e9
+	reward = Logic.ClaimOrder(late, 1, tomorrow, 50)
+	eq(reward, nil, "yesterday's finished order is gone after midnight")
+	eq(late.Orders.Day, 20_001)
+
+	-- A server whose clock is behind doesn't hand the day out again.
+	eq(Orders.Roll(d, now, 50), false)
+	eq(d.Orders.Day, 20_001)
+
+	-- Rebirthing today finishes the rebirth order.
+	d.Rebirths += 1
+	eq((Orders.DailyProgress(d, 3)), 1)
+	truthy(Logic.ClaimOrder(d, 3, tomorrow, 50))
+
+	-- With nearly everything built, "Build" makes way for another order.
+	local full = Logic.NewData(0)
+	full.Rebirths = 1
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= 1 then
+			full.Owned[item.Id] = true
+		end
+	end
+	Orders.Roll(full, now, 50)
+	eq(table.concat(full.Orders.Picks, ","), "Earn,Play,Gifts", "nothing left to build: another order instead")
+	for day = 0, 9 do
+		local other = Logic.NewData(0)
+		other.Rebirths = 3
+		Orders.Roll(other, (20_000 + day) * DAY, 0)
+		eq(#other.Orders.Picks, 3, "three orders every day")
+		truthy(other.Orders.Goal[1] >= 1 and other.Orders.Goal[2] >= 1 and other.Orders.Goal[3] >= 1)
+	end
+end)
+
+test("Orders: saved, repaired and sent to the client", function()
+	local now = 20_000 * DAY
+	local d = Logic.NewData(now)
+	eq(d.Orders.Index, 1)
+	d.Rebirths = 2
+	d.Orders.Index = 9
+	d.Orders.Collects = 12
+	d.Orders.Gifts = 4
+	Orders.Roll(d, now, 100)
+	d.Orders.Claimed[2] = true
+	local back = Logic.Reconcile(d, now)
+	eq(back.Orders.Index, 9)
+	eq(back.Orders.Collects, 12)
+	eq(back.Orders.Gifts, 4)
+	eq(back.Orders.Day, 20_000)
+	eq(table.concat(back.Orders.Picks, ","), table.concat(d.Orders.Picks, ","))
+	eq(back.Orders.Goal[1], d.Orders.Goal[1])
+	eq(back.Orders.Claimed[2], true)
+	eq(back.Orders.Claimed[1], false)
+
+	-- Saves from before orders existed, and garbage.
+	eq(Logic.Reconcile({ Cash = 5 }, now).Orders.Index, 1)
+	for _, junk in { 5, "x", {}, { Index = "2" }, { Index = 0 / 0 }, { Index = -4, Collects = -1, Gifts = math.huge } } do
+		local o = Logic.Reconcile({ Orders = junk }, now).Orders
+		eq(o.Index, 1)
+		eq(o.Collects, 0)
+		eq(o.Gifts, 0)
+		eq(o.Day, 0)
+		eq(#o.Picks, 0)
+	end
+	eq(Logic.Reconcile({ Orders = { Index = 1e9 } }, now).Orders.Index, #Orders.Chain + 1)
+	eq(Logic.Reconcile({ Orders = { Index = 3.7 } }, now).Orders.Index, 3)
+	-- Daily orders that don't add up are dropped (and picked again later).
+	local function daily(change: (any) -> ()): any
+		local raw = Logic.Reconcile(d, now)
+		change(raw.Orders)
+		return Logic.Reconcile(raw, now).Orders
+	end
+	eq(daily(function(o)
+		o.Picks[2] = "Nope"
+	end).Day, 0, "an unknown order")
+	eq(daily(function(o)
+		o.Picks[2] = o.Picks[1]
+	end).Day, 0, "the same order twice")
+	eq(daily(function(o)
+		o.Goal[3] = 0
+	end).Day, 0, "an order with no goal")
+	eq(daily(function(o)
+		o.Base = nil
+	end).Day, 0, "no baselines")
+	eq(daily(function(o)
+		o.Day = 1e12
+	end).Day, 20_001, "a day far in the future is pulled back, so the orders change again")
+	local repaired = daily(function(o)
+		o.Picks[2] = "Nope"
+	end)
+	local fixed = Logic.NewData(now)
+	fixed.Rebirths = 1
+	fixed.Orders = repaired
+	eq(Orders.Roll(fixed, now, 10), true, "dropped orders are picked afresh")
+
+	-- The view survives the trip to the client.
+	local view = Orders.View(d)
+	local text = Orders.Encode(view)
+	local decoded = Orders.Decode(text)
+	eq(#decoded, #view)
+	for i, entry in view do
+		for _, key in { "Slot", "Key", "Progress", "Goal", "Claimed" } do
+			eq(decoded[i][key], entry[key], "entry " .. i .. " " .. key)
+		end
+	end
+	eq(#Orders.Decode(nil), 0)
+	eq(#Orders.Decode(42), 0)
+	eq(#Orders.Decode("rubbish"), 0)
+end)
+
+test("Orders: the strip shows a finished order first, then the one closest to done", function()
+	local function entry(slot: number, key: string, progress: number, goal: number, claimed: boolean?): any
+		return { Slot = slot, Key = key, Progress = progress, Goal = goal, Claimed = claimed == true }
+	end
+	eq(Orders.Focus({}), nil)
+	eq(Orders.Focus({ entry(0, "7", 1, 4) }).Slot, 0)
+	local view = { entry(0, "7", 1, 4), entry(1, "Earn", 800, 1000), entry(2, "Play", 100, 600), entry(3, "Gifts", 0, 3), entry(4, "Bonus", 0, 3) }
+	eq(Orders.Focus(view).Slot, 1, "80% done beats 25%")
+	view[3].Progress = 600
+	eq(Orders.Focus(view).Slot, 2, "a finished order comes first")
+	view[3].Claimed = true
+	eq(Orders.Focus(view).Slot, 1, "until it is claimed")
+	view[2].Progress, view[4].Progress, view[5].Progress = 1000, 3, 3
+	view[2].Claimed, view[4].Claimed = true, true
+	eq(Orders.Focus(view).Slot, 4, "the bonus shows once all three are done")
+	view[5].Claimed = true
+	eq(Orders.Focus(view).Slot, 0)
+	eq(Orders.Focus({ entry(1, "Earn", 5, 5, true), entry(4, "Bonus", 3, 3, true) }), nil, "nothing left today")
+
+	eq(Orders.RewardText({ BoostSeconds = 45 }), "45 sec of 2x cash")
+	eq(Orders.RewardText({ BoostSeconds = 90 }), "1.5 min of 2x cash")
+	eq(Orders.RewardText({ IncomeMinutes = 1, Minimum = 100 }), "1 min of cash")
+	eq(Orders.RewardText(Orders.BonusReward), "5 min of cash + 5 min of 2x cash")
+	eq(Orders.ProgressText(entry(0, "5", 120, 500)), "$120/$500")
+	eq(Orders.ProgressText(entry(0, "7", 3, 4)), "3/4")
+	eq(Orders.ProgressText(entry(3, "Play", 250, 600)), "4/10 min")
+	eq(Orders.ProgressText(entry(1, "Earn", 1250, 30000)), "$1.2K/$30K")
+	eq(Orders.Title(entry(0, "4", 0, 1)), "Build the Slime Mixer")
+end)
+
+test("Guide: machines before decor, and the collect pad when the wallet buys nothing", function()
+	local function choose(buttons: { string }, cash: number, bank: number, income: number): string
+		local c = Guide.Choose(buttons, cash, bank, income)
+		if not c then
+			return "nothing"
+		end
+		return c.Action .. " " .. (if c.Item then c.Item.Id else "-")
+	end
+	eq(choose({ "A_Dropper1" }, 0, 0, 0), "Buy A_Dropper1", "the free dropper first")
+	-- Just built it: nothing is affordable, so the cash on the plot comes first.
+	eq(choose({ "A_Dropper2", "Floor" }, 0, 0, 1), "Wait A_Dropper2")
+	eq(choose({ "A_Dropper2", "Floor" }, 0, 1, 1), "Collect A_Dropper2", "any cash on the plot: go and collect")
+	eq(choose({ "A_Dropper2", "Floor" }, 10, 6, 1), "Collect A_Dropper2")
+	eq(choose({ "A_Dropper2", "Floor" }, 15, 0, 1), "Buy A_Dropper2")
+	local wait = Guide.Choose({ "A_Dropper2", "Floor" }, 3, 0, 1)
+	eq(wait.Action, "Wait")
+	eq(wait.Seconds, 12, "$12 short at $1/s")
+	eq(Guide.Choose({ "A_Dropper2" }, 3, 0, 0).Seconds, math.huge, "no income: no promise")
+
+	-- Decor is cheapest here, but the machine comes first...
+	eq(choose({ "Floor", "A_Upgrader1" }, 40, 0, 2), "Wait A_Upgrader1", "the Mixer is 10 s away: wait for it")
+	eq(choose({ "Floor", "A_Upgrader1" }, 60, 0, 2), "Buy A_Upgrader1")
+	eq(choose({ "Floor", "A_Upgrader1" }, 40, 5, 2), "Collect A_Upgrader1")
+	-- ...unless the next machine is a long way off and the decor can be bought now.
+	eq(choose({ "Fence", "B_Line" }, 200, 0, 10), "Buy Fence", "the conveyor is 100 s away")
+	eq(choose({ "Fence", "B_Line" }, 200, 600, 10), "Collect B_Line", "(40 s away with the cash on the plot)")
+	eq(choose({ "Fence", "B_Line" }, 100, 0, 10), "Wait B_Line", "decor that can't be paid for isn't saved up for")
+	eq(choose({ "Fence", "B_Line" }, 1200, 0, 10), "Buy B_Line")
+	-- With only decor left, the cheapest of it.
+	eq(choose({ "Towers", "Fountain" }, 70_000, 0, 10), "Buy Fountain")
+	eq(choose({ "Towers", "Fountain" }, 10, 0, 10), "Wait Fountain")
+	-- Nothing left to buy: collect toward the rebirth, or nothing.
+	eq(choose({}, 100, 50, 10), "Collect -")
+	eq(choose({}, 100, 0.4, 10), "nothing")
+	eq(choose({ "NoSuchItem" }, 100, 0, 10), "nothing")
 end)
 
 ---------------------------------------------------------------------------

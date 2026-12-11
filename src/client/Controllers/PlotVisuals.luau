@@ -15,6 +15,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Format = require(Shared:WaitForChild("Format"))
+local Guide = require(Shared:WaitForChild("Guide"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local Effects = require(script.Parent:WaitForChild("Effects"))
@@ -249,37 +250,45 @@ local function ensureBeam(): (Beam?, Attachment?)
 	return beam, fromAttachment
 end
 
+-- Whether the player's own factory has an item built.
+function PlotVisuals.Owns(itemId: string): boolean
+	local plot = ownPlot()
+	local items = plot and plot:FindFirstChild("Items")
+	return items ~= nil and items:FindFirstChild(itemId) ~= nil
+end
+
+-- What the guide (Shared.Guide) says to do next on the player's own plot,
+-- from the buttons there and the player's cash. Also read by the goals strip.
+function PlotVisuals.GuideChoice(): Guide.Choice?
+	local plot = ownPlot()
+	local buttons = plot and plot:FindFirstChild("Buttons")
+	if not plot or not buttons then
+		return nil
+	end
+	local ids = {}
+	for _, button in buttons:GetChildren() do
+		table.insert(ids, button.Name)
+	end
+	return Guide.Choose(ids, num(player, "Cash"), num(plot, "Bank"), num(player, "Income"))
+end
+
+-- Where the guide beam points: the button to step on, or the collect pad
+-- when the wallet buys nothing and there is cash on the plot.
 local function findGuideTarget(): Attachment?
 	if player:GetAttribute("Setting_Guide") == false then
 		return nil
 	end
 	local plot = ownPlot()
-	if not plot then
+	local choice = PlotVisuals.GuideChoice()
+	if not plot or not choice then
 		return nil
 	end
-	local buttons = plot:FindFirstChild("Buttons")
-	if not buttons then
-		return nil
-	end
-	local cheapest: Instance? = nil
-	local cheapestPrice = math.huge
-	for _, button in buttons:GetChildren() do
-		local price = num(button, "Price")
-		if price < cheapestPrice then
-			cheapest = button
-			cheapestPrice = price
-		end
-	end
-	if not cheapest then
-		return nil
-	end
-	local cash = num(player, "Cash")
-	if cash >= cheapestPrice then
-		local target = cheapest:FindFirstChild("GuideTarget", true)
+	if choice.Action == "Buy" and choice.Item then
+		local buttons = plot:FindFirstChild("Buttons")
+		local button = buttons and buttons:FindFirstChild(choice.Item.Id)
+		local target = button and button:FindFirstChild("GuideTarget", true)
 		return if target and target:IsA("Attachment") then target else nil
-	end
-	local bank = num(plot, "Bank")
-	if bank >= 1 and cash + bank >= cheapestPrice then
+	elseif choice.Action == "Collect" then
 		local pad = plot:FindFirstChild("CollectPad")
 		if pad and pad:IsA("BasePart") then
 			local target = pad:FindFirstChild("GuideTarget")

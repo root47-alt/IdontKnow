@@ -573,6 +573,11 @@ function Components.Toggle(panel: Panel)
 	end
 end
 
+-- Whether a window is open (so nothing pops up over it by itself).
+function Components.AnyOpen(): boolean
+	return openPanel ~= nil
+end
+
 function Components.CloseAll()
 	if openPanel then
 		openPanel.Close()

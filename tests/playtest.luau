@@ -432,12 +432,15 @@ scenario("basic", function()
 	local spawnPad = plotOf(alice):FindFirstChild("Spawn")
 	expect(root and (root.CFrame.Position - spawnPad.CFrame.Position).Magnitude < 8, "character is moved to the plot")
 
-	-- The daily reward panel pops up by itself for a new player.
+	-- A new player first gets to look around: the daily reward window waits
+	-- for their first build.
 	local daily = panel(alice, "Daily")
-	expect(daily and daily.Visible, "daily reward panel opens automatically")
+	expect(daily and not daily.Visible, "the daily reward window stays closed until a new player's first build")
 
 	-- First purchase: the free dropper.
 	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(1)
+	expect(daily and daily.Visible, "the daily reward window opens by itself right after the first build")
 	expect(hasItem(alice, "A_Dropper1"), "free dropper is built after touching its button")
 	expect(button(alice, "A_Dropper1") == nil, "bought button disappears")
 	expect(button(alice, "A_Dropper2") ~= nil and button(alice, "Floor") ~= nil, "next buttons appear")
@@ -796,6 +799,558 @@ scenario("basic", function()
 	expect(#Runtime.BadgeCalls == 0, "badges left at id 0 never call Roblox")
 	noUnexpectedWarnings("basic")
 	report("basic")
+end)
+
+-- The goals strip in the HUD, what it is showing ("Buy", "Collect", "Wait",
+-- "Claim", "Order", "Done"; nil when hidden) and every word on it.
+local function goalsStrip(player: any): (any, string?, string)
+	local hud = gui(player) and gui(player):FindFirstChild("HUD")
+	local strip = hud and hud:FindFirstChild("Goals")
+	if not strip or not strip.Visible then
+		return strip, nil, ""
+	end
+	local texts = {}
+	for _, d in strip:GetDescendants() do
+		if d:IsA("TextLabel") and d.Visible and (d.Parent == strip or d.Parent.Visible) and d.Text ~= "" then
+			table.insert(texts, d.Text)
+		end
+	end
+	return strip, strip:GetAttribute("Showing"), table.concat(texts, " | ")
+end
+
+-- Where the guide beam points (nil when it is off).
+local function guideTarget(): any
+	local beam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
+	return if beam and beam.Enabled then beam.Attachment1 else nil
+end
+
+scenario("first_minute", function()
+	-- A brand-new player who does what the goals strip and the guide beam
+	-- say, one action a second at most, for their first minute.
+	start()
+	type Run = {
+		FirstShown: number?,
+		FirstBuild: number?,
+		DailyOpened: number?,
+		DailyBeforeBuild: boolean,
+		WorstGap: number,
+		Seen: { [string]: string },
+		WrongTarget: { string },
+		BarShownInIntro: boolean,
+		BuiltAt30: number,
+		Claims: number,
+		BeamAtPad: boolean, -- the beam pointed at the collect pad with nothing affordable
+	}
+	local function built(player: any): number
+		return #remotesTo(player, "ItemBuilt")
+	end
+	-- One step of doing what the strip and the beam say. Returns whether she
+	-- did something.
+	local function act(player: any, claimDaily: boolean): boolean
+		local strip, showing = goalsStrip(player)
+		local target = guideTarget()
+		local daily = gui(player):FindFirstChild("HUD") and panel(player, "Daily")
+		if daily and daily.Visible then
+			local claimButton = if claimDaily then findText(daily, "CLAIM!", "TextButton") else nil
+			Runtime.Click(claimButton or daily:FindFirstChild("Close", true))
+		elseif showing == "Claim" then
+			Runtime.Click(strip)
+		elseif target then
+			Runtime.Touch(target.Parent, player)
+		elseif showing == "Collect" then
+			Runtime.Touch(plotOf(player).CollectPad, player)
+		else
+			return false
+		end
+		return true
+	end
+	local function firstMinute(player: any, claimDaily: boolean): Run
+		local joined = Runtime.Now()
+		local run: Run = {
+			DailyBeforeBuild = false,
+			WorstGap = 0,
+			Seen = {},
+			WrongTarget = {},
+			BarShownInIntro = false,
+			BuiltAt30 = 0,
+			Claims = 0,
+			BeamAtPad = false,
+		}
+		local lastGuided = joined
+		local lastAction = -math.huge
+		while Runtime.Now() - joined < 60 do
+			Runtime.Advance(0.25)
+			local now = Runtime.Now() - joined
+			local _, showing, text = goalsStrip(player)
+			local target = guideTarget()
+			local hud = gui(player):FindFirstChild("HUD")
+			local daily = hud and panel(player, "Daily")
+			local rebirthBar = hud and hud.Top:FindFirstChild("RebirthProgress")
+			-- Guided: the strip says what to do, or the beam points somewhere.
+			if showing or target then
+				run.FirstShown = run.FirstShown or now
+				lastGuided = Runtime.Now()
+			else
+				run.WorstGap = math.max(run.WorstGap, Runtime.Now() - lastGuided)
+			end
+			if showing and not run.Seen[showing] then
+				run.Seen[showing] = text
+			end
+			if built(player) >= 1 and not run.FirstBuild then
+				run.FirstBuild = now
+			end
+			if daily and daily.Visible and not run.DailyOpened then
+				run.DailyOpened = now
+				run.DailyBeforeBuild = run.FirstBuild == nil
+			end
+			if rebirthBar and rebirthBar.Visible and not hasItem(player, "A_Upgrader2") then
+				run.BarShownInIntro = true
+			end
+			if now <= 30 then
+				run.BuiltAt30 = built(player)
+			end
+			-- The strip and the beam agree.
+			if showing == "Buy" and target then
+				local item = target.Parent and target.Parent.Parent
+				local name = item and item:FindFirstChild("ItemName", true)
+				if not (name and string.find(text, name.Text, 1, true)) then
+					table.insert(run.WrongTarget, text)
+				end
+			elseif showing == "Collect" and target and target.Parent ~= plotOf(player).CollectPad then
+				table.insert(run.WrongTarget, text)
+			end
+			if target and target.Parent == plotOf(player).CollectPad then
+				local cheapest = math.huge
+				for _, b in plotOf(player).Buttons:GetChildren() do
+					cheapest = math.min(cheapest, b:GetAttribute("Price"))
+				end
+				run.BeamAtPad = run.BeamAtPad or cash(player) < cheapest
+			end
+			if Runtime.Now() - lastAction >= 1 then
+				if showing == "Claim" then
+					run.Claims += 1
+				end
+				if act(player, claimDaily) then
+					lastAction = Runtime.Now()
+				end
+			end
+		end
+		print(
+			string.format(
+				"  %s: guidance from %.1fs, first build at %.1fs, daily window at %.1fs, %d builds by 30s, %d by 60s, %d orders claimed, longest wait for guidance %.1fs",
+				player.Name,
+				run.FirstShown or -1,
+				run.FirstBuild or -1,
+				run.DailyOpened or -1,
+				run.BuiltAt30,
+				built(player),
+				run.Claims,
+				run.WorstGap
+			)
+		)
+		return run
+	end
+
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	local run = firstMinute(alice, true)
+	local seen = run.Seen
+	expect(run.FirstShown and run.FirstShown <= 5, "the strip or the beam says what to do within 5 s of joining")
+	expect(
+		seen.Buy and string.find(seen.Buy, "Step on the green button: Slime Dropper (FREE)", 1, true),
+		"a new player is told to step on the free dropper's button: " .. tostring(seen.Buy)
+	)
+	expect(
+		seen.Collect and string.find(seen.Collect, "Collect your cash at the gold pad", 1, true),
+		"then to collect their cash: " .. tostring(seen.Collect)
+	)
+	expect(
+		seen.Wait and string.find(seen.Wait, "^Next: [%a ]+ %$%d+ | Ready in %d+s"),
+		"and what comes next and when: " .. tostring(seen.Wait)
+	)
+	expect(#run.WrongTarget == 0, "the guide beam points at what the strip names (" .. table.concat(run.WrongTarget, "; ") .. ")")
+	expect(run.BeamAtPad, "with nothing affordable and cash on the plot, the beam points at the collect pad")
+	expect(run.WorstGap <= 5, string.format("she is never more than 5 s without a target or an instruction (%.1fs)", run.WorstGap))
+	expect(run.BuiltAt30 >= 3, string.format("following them she has built 3 things within 30 s (%d)", run.BuiltAt30))
+	expect(
+		run.FirstBuild and run.DailyOpened and not run.DailyBeforeBuild and run.DailyOpened - run.FirstBuild <= 2.5,
+		"the daily window opens right after her first build, not before"
+	)
+	expect(alice:GetAttribute("DailyReady") == false, "(she claimed the daily reward)")
+	expect(run.Claims >= 3, "finished orders are claimed with a tap on the strip (" .. run.Claims .. ")")
+	expect(not run.BarShownInIntro, "the rebirth bar stays out of a new player's way")
+	expect(not hasItem(alice, "Floor"), "the guide sends her to machines first, not decor")
+
+	-- She keeps following them: a few minutes in, the intro is over.
+	local rebirthBar = gui(alice).HUD.Top.RebirthProgress
+	local deadline = Runtime.Now() + 8 * 60
+	while Runtime.Now() < deadline and not hasItem(alice, "A_Upgrader2") do
+		Runtime.Advance(1)
+		act(alice, true)
+	end
+	Runtime.Advance(1)
+	expect(hasItem(alice, "A_Upgrader2"), "following the guide she owns the Glitter Infuser within minutes")
+	expect(rebirthBar.Visible, "then the rebirth bar comes back")
+	local strip, showing, text = goalsStrip(alice)
+	expect(showing == "Order" or showing == "Claim", "and the strip shows a factory order: " .. tostring(showing) .. " " .. text)
+
+	-- The strip on a computer sits under the rebirth bar and notices start below it.
+	local s = strip.AutoScale.Scale
+	local top = gui(alice).HUD.Top
+	local barBottom = top.Position.Y.Offset + (rebirthBar.Position.Y.Offset + rebirthBar.Size.Y.Offset) * s
+	local stripTop = strip.Position.Y.Offset
+	local stripBottom = stripTop + strip.Size.Y.Offset * s
+	expect(
+		strip.Position.X.Scale == 0.5 and strip.AnchorPoint.X == 0.5 and stripTop >= barBottom and stripTop - barBottom < 20,
+		string.format("on a computer the strip sits just under the rebirth bar (bar to %.0f, strip from %.0f)", barBottom, stripTop)
+	)
+	local announcements = gui(alice).Notifications.Announcements
+	expect(
+		announcements.Position.Y.Offset >= stripBottom,
+		string.format("announcements start below the strip (%.0f, strip to %.0f)", announcements.Position.Y.Offset, stripBottom)
+	)
+
+	-- Tapping the strip with nothing to claim opens the window with every order.
+	for _ = 1, 10 do
+		_, showing = goalsStrip(alice)
+		if showing ~= "Claim" then
+			break
+		end
+		Runtime.Click(strip)
+		Runtime.Advance(0.6)
+	end
+	Runtime.Click(strip)
+	Runtime.Advance(0.5)
+	local window = panel(alice, "Factory Orders")
+	expect(window and window.Visible, "a tap on the strip opens the Factory Orders window")
+	local chainRow = window and window:FindFirstChild("Chain", true)
+	local chainTitle = chainRow and chainRow:FindFirstChild("Title")
+	expect(chainTitle and string.find(chainTitle.Text, "^%d+%. %a"), "which lists the current order: " .. tostring(chainTitle and chainTitle.Text))
+	local header = window and window:FindFirstChild("DailyHeader", true)
+	expect(
+		header and string.find(header.Text, "first rebirth") and not window:FindFirstChild("Daily1", true).Visible,
+		"and says daily orders start after the first rebirth"
+	)
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(3)
+	-- (Simulated clients share one world: Alice's beam would still be there.)
+	local oldBeam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
+	if oldBeam then
+		oldBeam:Destroy()
+	end
+
+	-- Bea closes the daily window without claiming: the order rewards alone
+	-- still get her going.
+	local bea = Runtime.AddPlayer({ Name = "Bea", Client = true })
+	local beaRun = firstMinute(bea, false)
+	expect(beaRun.BuiltAt30 >= 2 and built(bea) >= 3, string.format("without the daily reward she builds %d things in 30 s and %d in a minute", beaRun.BuiltAt30, built(bea)))
+	expect(beaRun.WorstGap <= 5, string.format("and is never more than 5 s without a target or an instruction (%.1fs)", beaRun.WorstGap))
+	expect(bea:GetAttribute("DailyReady") == true and menuButton(bea, "Daily").Badge.Visible, "the daily reward keeps its \"!\" for later")
+	noUnexpectedWarnings("first_minute")
+	report("first_minute")
+end)
+
+scenario("orders", function()
+	-- Factory Orders on the server: progress from real events, claims checked,
+	-- rewards paid once, all of it saved and reported.
+	start({ FrameTime = 0.1 })
+	local game = Runtime.Game()
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local Orders = Runtime.Require(game.ReplicatedStorage.Shared.Orders)
+	local remotes = game.ReplicatedStorage.Remotes
+	local function claim(player: any, slot: any): (boolean, string)
+		return Runtime.Await(function()
+			return remotes.ClaimOrder.OnServerInvoke(player, slot)
+		end, 5)
+	end
+	local function view(player: any): { any }
+		return Orders.Decode(player:GetAttribute("Orders"))
+	end
+	local function onServer(player: any, change: (any) -> ())
+		Runtime.Await(function()
+			local data = DataService.Get(player)
+			change(data)
+			TycoonService.Refresh(player)
+		end, 5)
+		Runtime.Advance(0.3)
+	end
+
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(3)
+	local first = view(alice)[1]
+	expect(
+		#view(alice) == 1 and first.Slot == 0 and first.Key == "1" and first.Progress == 0 and first.Goal == 1,
+		"a new player starts on the first order: " .. tostring(alice:GetAttribute("Orders"))
+	)
+	-- The shop is open when she builds her dropper: the daily window doesn't
+	-- open over it, only its "!" shows.
+	Runtime.Click(menuButton(alice, "Shop"))
+	Runtime.Advance(0.5)
+	local shop, daily = panel(alice, "Shop"), panel(alice, "Daily")
+	local ok, message = claim(alice, 0)
+	expect(ok == false and string.find(message, "isn't done"), "an order that isn't done can't be claimed: " .. tostring(message))
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(4)
+	expect(shop.Visible and not daily.Visible, "the daily window doesn't open over another window")
+	expect(menuButton(alice, "Daily").Badge.Visible, "its menu button shows the \"!\" instead")
+	Runtime.Click(shop:FindFirstChild("Close", true))
+	Runtime.Advance(8)
+	expect(not daily.Visible, "and it doesn't pop up later either")
+
+	-- Order 1 is done: the reward is paid once.
+	expect(view(alice)[1].Progress == 1, "building the dropper finishes order 1")
+	for _, bad in { -1, 0.5, 5, 1e300, 0 / 0, math.huge, "0", true, {} } do
+		Runtime.Advance(0.4)
+		ok = claim(alice, bad)
+		expect(ok == false, "a claim for slot " .. tostring(bad) .. " is refused")
+	end
+	Runtime.Advance(0.4)
+	expect(alice:GetAttribute("BoostSeconds") == 0, "(no reward so far)")
+	ok, message = claim(alice, 0)
+	local boost = alice:GetAttribute("BoostSeconds")
+	expect(
+		ok == true and string.find(message, "2x cash") and boost > 25 and boost <= 30,
+		"claiming it pays its 2x boost: " .. tostring(message)
+	)
+	ok, message = claim(alice, 0)
+	expect(ok == false and message == "Slow down!", "claims are rate limited")
+	Runtime.Advance(0.4)
+	ok = claim(alice, 0)
+	expect(
+		ok == false and alice:GetAttribute("BoostSeconds") <= boost and view(alice)[1].Key == "2",
+		"a second claim pays nothing: order 2 isn't done"
+	)
+
+	-- Order 2 counts a real collect; order 3 and 4 the machines she owns.
+	Runtime.Advance(3)
+	collect(alice)
+	expect(view(alice)[1].Progress == 1, "collecting cash finishes order 2")
+	expect(claim(alice, 0) == true, "(claimed)")
+	onServer(alice, function(data)
+		data.Cash += 200
+	end)
+	touchButton(alice, "A_Dropper2")
+	Runtime.Advance(0.4)
+	expect(claim(alice, 0) == true, "owning Slime Dropper II finishes order 3")
+	touchButton(alice, "A_Upgrader1")
+	Runtime.Advance(0.4)
+	expect(claim(alice, 0) == true, "owning the Slime Mixer finishes order 4")
+
+	-- Order 5 pays cash: a minute of income, at least $100.
+	local entry = view(alice)[1]
+	expect(entry.Key == "5" and entry.Goal == 500 and entry.Progress > 0 and entry.Progress < 500, "order 5 follows the cash earned so far")
+	onServer(alice, function(data)
+		data.TotalEarned = 500
+	end)
+	local before = cash(alice)
+	ok, message = claim(alice, 0)
+	local paid = cash(alice) - before
+	expect(ok == true and paid >= 100 and paid <= 400, "a cash order pays into the wallet: " .. tostring(message))
+
+	-- Order 6 (a daily reward claimed) and order 10 (a free gift opened) come
+	-- from the real rewards.
+	expect(view(alice)[1].Key == "6" and view(alice)[1].Progress == 0, "order 6 waits for a daily reward")
+	Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(alice)
+	end, 5)
+	Runtime.Advance(0.5)
+	expect(view(alice)[1].Progress == 1, "claiming the daily reward finishes it")
+	expect(claim(alice, 0) == true, "(claimed)")
+	onServer(alice, function(data)
+		data.Orders.Index = 10
+	end)
+	expect(view(alice)[1].Key == "10" and view(alice)[1].Progress == 0, "order 10 waits for a free gift")
+	Runtime.Advance(125, 0.5)
+	Runtime.Await(function()
+		return remotes.ClaimGift.OnServerInvoke(alice, 1)
+	end, 5)
+	Runtime.Advance(0.5)
+	expect(view(alice)[1].Progress == 1, "opening a free gift finishes it")
+	expect(claim(alice, 0) == true, "(claimed)")
+
+	-- Daily orders start with the first rebirth.
+	expect(#view(alice) == 1, "no daily orders before the first rebirth")
+	onServer(alice, function(data)
+		data.Rebirths = 1
+	end)
+	local entries = view(alice)
+	expect(
+		#entries == 5 and entries[2].Slot == 1 and entries[4].Slot == 3 and entries[5].Key == "Bonus" and entries[5].Goal == 3,
+		"after it there are three daily orders and their bonus: " .. tostring(alice:GetAttribute("Orders"))
+	)
+	local zero = true
+	for slot = 1, 3 do
+		zero = zero and entries[slot + 1].Progress == 0 and entries[slot + 1].Goal >= 1 and not entries[slot + 1].Claimed
+	end
+	expect(zero, "each starts from zero")
+	Runtime.Advance(0.4)
+	ok = claim(alice, 1)
+	expect(ok == false, "a daily order that isn't done can't be claimed")
+	Runtime.Advance(0.4)
+	ok = claim(alice, 4)
+	expect(ok == false, "nor the bonus")
+	-- Finish all three (as if she had played the day): each pays once, then the bonus.
+	onServer(alice, function(data)
+		data.TotalEarned += 1e7
+		data.Stats.ItemsBought += 20
+		data.Stats.PlayTime += 3600
+		data.Orders.Gifts += 5
+		data.Rebirths += 1
+	end)
+	entries = view(alice)
+	expect(entries[5].Progress == 3, "with all three done the bonus is ready")
+	boost = alice:GetAttribute("BoostSeconds")
+	for slot = 1, 3 do
+		Runtime.Advance(0.4)
+		ok = claim(alice, slot)
+		expect(ok == true, "daily order " .. slot .. " is claimed")
+		Runtime.Advance(0.4)
+		local again = claim(alice, slot)
+		expect(again == false, "and not twice")
+	end
+	expect(alice:GetAttribute("BoostSeconds") > boost + 300, "(their boosts were added once each)")
+	before = cash(alice)
+	Runtime.Advance(0.4)
+	ok = claim(alice, 4)
+	local bonus = cash(alice) - before
+	expect(ok == true and bonus >= 5_000, "the bonus for all three pays cash: " .. tostring(bonus))
+	Runtime.Advance(0.4)
+	ok = claim(alice, 4)
+	expect(ok == false and cash(alice) - before < bonus + 100, "once")
+	entries = view(alice)
+	expect(entries[2].Claimed and entries[3].Claimed and entries[4].Claimed and entries[5].Claimed, "the client is told they are claimed")
+
+	-- The next day (UTC): new orders, nothing carried over.
+	onServer(alice, function(data)
+		data.Orders.Day -= 1
+	end)
+	entries = view(alice)
+	local fresh = #entries == 5
+	for slot = 1, 3 do
+		-- (A moment of income and play time has passed since.)
+		fresh = fresh and entries[slot + 1].Progress < 0.05 * entries[slot + 1].Goal and not entries[slot + 1].Claimed
+	end
+	expect(fresh and not entries[5].Claimed and entries[5].Progress == 0, "a new day brings three new orders: " .. tostring(alice:GetAttribute("Orders")))
+	-- The strip goes for whatever is closest to done.
+	local _, showing, text = goalsStrip(alice)
+	expect(showing == "Order" or showing == "Claim", "the strip shows an order: " .. tostring(showing) .. " " .. text)
+	-- The window lists them, with a countdown to the next ones.
+	local strip = goalsStrip(alice)
+	local window = panel(alice, "Factory Orders")
+	if showing == "Claim" then
+		Runtime.Click(strip)
+		Runtime.Advance(0.6)
+	end
+	Runtime.AdvanceUntil(function()
+		local _, now = goalsStrip(alice)
+		return now == "Order"
+	end, 5)
+	Runtime.Click(strip)
+	Runtime.Advance(1.2)
+	local header = window:FindFirstChild("DailyHeader", true)
+	expect(
+		window.Visible and window:FindFirstChild("Daily3", true).Visible and window:FindFirstChild("Bonus", true).Visible and string.find(header.Text, "New ones in %d+h %d+m"),
+		"the window lists today's orders and when new ones come: " .. header.Text
+	)
+	-- A claim from the window's own button.
+	onServer(alice, function(data)
+		data.TotalEarned += 1e9
+		data.Stats.ItemsBought += 20
+		data.Stats.PlayTime += 3600
+		data.Orders.Gifts += 5
+		data.Rebirths += 1
+	end)
+	local row = window:FindFirstChild("Daily1", true)
+	boost = alice:GetAttribute("BoostSeconds")
+	expect(row.Claim.Visible and row.Claim.Text == "CLAIM!", "a finished order gets a CLAIM! button in the window")
+	Runtime.Click(row.Claim)
+	Runtime.Advance(1)
+	expect(alice:GetAttribute("BoostSeconds") > boost + 100 and row.Claim.Text == "✓", "which pays it")
+	expect(toastShown(alice, "Order done:"), "and a toast says what it paid")
+	Runtime.Click(window:FindFirstChild("Close", true))
+
+	-- It is all saved, and reported.
+	local wallet = cash(alice)
+	local index = view(alice)[1].Key
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(3)
+	local saved = savedData(alice.UserId)
+	local o = saved and saved.Data.Orders
+	expect(
+		o and tostring(o.Index) == index and o.Collects >= 1 and o.Gifts >= 1 and #o.Picks == 3 and o.Claimed[1] == true and o.Claimed[2] == false,
+		"the orders are in the save"
+	)
+	local events = customEventsOf(alice, "OrderClaimed")
+	local names = {}
+	for _, e in events do
+		table.insert(names, (string.gsub(e, " = 1$", "")))
+	end
+	local list = table.concat(names, ", ")
+	expect(
+		string.sub(list, 1, 59) == "Order 1, Order 2, Order 3, Order 4, Order 5, Order 6, Order"
+			and string.find(list, "Daily Bonus", 1, true)
+			and string.find(list, "Daily Earn", 1, true),
+		"every claim is reported to analytics as a custom event, once: " .. list
+	)
+	local flows, earned, spent = cashFlowsOf(alice)
+	expect(
+		(flows["+Gameplay/Order"] or 0) >= paid and flows["+Gameplay/DailyOrder"] == bonus,
+		string.format("cash rewards are reported as cash in (%s, %s)", tostring(flows["+Gameplay/Order"]), tostring(flows["+Gameplay/DailyOrder"]))
+	)
+	expect(
+		math.abs(earned - spent - (wallet - 200)) < 1,
+		string.format("every dollar in and out is reported: %d in - %d out = %d (wallet %d, of which 200 from the test)", earned, spent, earned - spent, wallet)
+	)
+
+	-- She comes back with a slow save (longer than the old 6 s timer): the
+	-- daily reward isn't ready, so nothing opens.
+	Runtime.DataStores.Latency = 4
+	local back = Runtime.AddPlayer({ Name = "Alice", UserId = alice.UserId, Client = true })
+	Runtime.AdvanceUntil(function()
+		return back:GetAttribute("DataLoaded") == true
+	end, 60)
+	Runtime.DataStores.Latency = 0.15
+	Runtime.Advance(3)
+	expect(view(back)[1].Key == index and #view(back) == 5, "the orders are back after rejoining")
+	expect(not panel(back, "Daily").Visible, "the daily window stays closed when no reward is ready")
+	Runtime.RemovePlayer(back)
+	Runtime.Advance(3)
+
+	-- Bob built his dropper yesterday and never claimed: for him the window
+	-- opens as soon as his save has loaded, however long that took.
+	local bob = Runtime.AddPlayer({ Name = "Bob", Client = true })
+	Runtime.Advance(3)
+	Runtime.Click(menuButton(bob, "Shop"))
+	Runtime.Advance(0.5)
+	touchButton(bob, "A_Dropper1")
+	Runtime.Advance(5)
+	collect(bob)
+	Runtime.RemovePlayer(bob)
+	Runtime.Advance(3)
+	Runtime.DataStores.Latency = 7
+	local bobBack = Runtime.AddPlayer({ Name = "Bob", UserId = bob.UserId, Client = true })
+	local loadedAt = nil
+	local openedAt = nil
+	local joinedAt = Runtime.Now()
+	for _ = 1, 400 do
+		Runtime.Advance(0.1)
+		if not loadedAt and bobBack:GetAttribute("DataLoaded") == true then
+			loadedAt = Runtime.Now() - joinedAt
+		end
+		local window2 = gui(bobBack):FindFirstChild("HUD") and panel(bobBack, "Daily")
+		if window2 and window2.Visible then
+			openedAt = Runtime.Now() - joinedAt
+			break
+		end
+	end
+	Runtime.DataStores.Latency = 0.15
+	expect(
+		loadedAt and openedAt and loadedAt > 6 and openedAt - loadedAt <= 1,
+		string.format("a returning player's daily window opens when the save has loaded, even after 6 s (loaded %.1fs, opened %.1fs)", loadedAt or -1, openedAt or -1)
+	)
+	noUnexpectedWarnings("orders")
+	report("orders")
 end)
 
 scenario("progression", function()
@@ -6459,7 +7014,8 @@ local function menuButtonRects(player: any, W: number, H: number): { [string]: {
 	return rects
 end
 
--- Where the cash counter, income and rebirth bar are on screen ({x0, y0, x1, y1}).
+-- Where the cash counter, income, rebirth bar and goals strip are on screen
+-- ({x0, y0, x1, y1}), those that are showing.
 local function topHudRects(player: any, W: number): { [string]: { number } }
 	local inset = 58
 	local top = gui(player).HUD.Top
@@ -6476,6 +7032,14 @@ local function topHudRects(player: any, W: number): { [string]: { number } }
 			local y = upper + (c.Position.Y.Scale * top.Size.Y.Offset + c.Position.Y.Offset) * s - c.AnchorPoint.Y * h
 			rects[name] = { x, y, x + w, y + h }
 		end
+	end
+	local strip = gui(player).HUD:FindFirstChild("Goals")
+	if strip and strip.Visible then
+		local stripScale = strip.AutoScale.Scale
+		local w, h = strip.Size.X.Offset * stripScale, strip.Size.Y.Offset * stripScale
+		local x = strip.Position.X.Scale * W + strip.Position.X.Offset - strip.AnchorPoint.X * w
+		local y = inset + strip.Position.Y.Offset
+		rects.Goals = { x, y, x + w, y + h }
 	end
 	return rects
 end
@@ -6686,9 +7250,49 @@ scenario("phone", function()
 				end
 			end
 			expect(count == expected, string.format("at %dx%d all %d menu buttons are shown (%d)", W, H, expected, count))
+			-- The goals strip is top left: on screen, beside the cash counter,
+			-- above the thumbstick area, and wide enough to read.
+			local strip = hud.Goals
+			local stripClashes = {}
+			for otherName, otherRect in others do
+				if otherName ~= "Goals" and strip and not apart(strip, otherRect) then
+					table.insert(stripClashes, otherName)
+				end
+			end
+			expect(
+				strip ~= nil and strip[1] >= 0 and strip[2] >= inset and strip[3] <= W / 2 and strip[3] - strip[1] >= 150 and #stripClashes == 0,
+				string.format(
+					"at %dx%d the goals strip is top left, clear of everything else (%s; %s)",
+					W,
+					H,
+					if strip then string.format("%d,%d to %d,%d", strip[1], strip[2], strip[3], strip[4]) else "hidden",
+					table.concat(stripClashes, ", ")
+				)
+			)
 			expect(#clashes == 0, string.format("at %dx%d with %d buttons the menu covers nothing else (%s)", W, H, expected, table.concat(clashes, ", ")))
 		end
+		-- A new player: the strip says what to do, and there is no rebirth bar yet.
+		local _, introShowing = goalsStrip(phone)
+		expect(
+			introShowing == "Buy" and not gui(phone).HUD.Top.RebirthProgress.Visible,
+			string.format("at %dx%d a new player sees the first instruction and no rebirth bar", W, H)
+		)
 		checkLayout(7)
+		-- From here on a player past the intro: the rebirth bar is back and the
+		-- strip shows an order.
+		Runtime.Await(function()
+			local data = DataService.Get(phone)
+			if data then
+				data.Rebirths = 1
+				TycoonService.Refresh(phone)
+			end
+		end, 5)
+		Runtime.Advance(1)
+		local _, orderShowing = goalsStrip(phone)
+		expect(
+			orderShowing == "Order" and gui(phone).HUD.Top.RebirthProgress.Visible,
+			string.format("at %dx%d a player past the intro sees an order and the rebirth bar (%s)", W, H, tostring(orderShowing))
+		)
 		Runtime.AdvanceUntil(function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
@@ -7050,8 +7654,9 @@ local function snapshotTour(prefix: string)
 			expect(#small == 0, string.format("%s: every button is at least %d px (%s)", name, MIN_TAP, table.concat(small, ", ")))
 		end
 	end
+	dumpGui(alice, prefix .. "_intro") -- a new player's first instruction
 	touchButton(alice, "A_Dropper1")
-	Runtime.Advance(6.5) -- the daily window pops up on join
+	Runtime.Advance(6.5) -- the daily window pops up after the first build
 	dumpGui(alice, prefix .. "_daily")
 	local daily = panel(alice, "Daily")
 	if daily and daily.Visible then
@@ -7090,6 +7695,44 @@ local function snapshotTour(prefix: string)
 	end
 	Runtime.Advance(1.2)
 	dumpGui(alice, prefix .. "_gifts")
+	-- The goals strip: the intro's "what comes next", then (past the intro,
+	-- with daily orders) an order in progress and the window with every order.
+	Runtime.Click(giftsPanel:FindFirstChild("Close", true))
+	local strip = gui(alice).HUD.Goals
+	local function claimAll()
+		for _ = 1, 12 do
+			if strip:GetAttribute("Showing") ~= "Claim" then
+				break
+			end
+			Runtime.Click(strip)
+			Runtime.Advance(0.6)
+		end
+	end
+	claimAll()
+	touchButton(alice, "A_Dropper2")
+	Runtime.Advance(8)
+	claimAll()
+	Runtime.Advance(6)
+	dumpGui(alice, prefix .. "_next")
+	local services = Runtime.Game().ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	Runtime.Await(function()
+		local data = DataService.Get(alice)
+		data.Rebirths = 1
+		data.Orders.Index = 11
+		TycoonService.Refresh(alice)
+		data.TotalEarned += 8_000
+		data.Stats.PlayTime += 900
+		TycoonService.Refresh(alice)
+	end, 5)
+	Runtime.Advance(8)
+	dumpGui(alice, prefix .. "_order")
+	Runtime.Click(strip) -- claims the finished daily order
+	Runtime.Advance(8)
+	Runtime.Click(strip)
+	Runtime.Advance(0.6)
+	dumpGui(alice, prefix .. "_orders")
 end
 
 ---------------------------------------------------------------------------

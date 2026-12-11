@@ -11,8 +11,9 @@
 	* Economy: every way cash comes in (income, rewards, codes, cash packs) and
 	  goes out (items, rebirths), as the currency "Cash".
 	* Custom events: rebirths (with the play time each took), Slime Lab
-	  upgrades, daily rewards, free gifts, codes and referral rewards. (Goo,
-	  the Lab's currency, is not cash and is not reported as one.)
+	  upgrades, daily rewards, free gifts, codes, referral rewards and Factory
+	  Orders claimed. (Goo, the Lab's currency, is not cash and is not reported
+	  as one.)
 
 	Only a published game reports anything (Roblox takes no events from Studio).
 	Roblox allows 120 + 20 x CCU (players) analytics requests a minute, so cash
@@ -306,6 +307,13 @@ end
 -- it, "Invitee" (the new player's welcome reward) or "Inviter".
 function Analytics.Referral(player: Player, role: "Invitee" | "Inviter")
 	event(player, "Referral", 1, role)
+end
+
+-- The player claimed a Factory Order. `name`: "Order 7", "Daily Earn",
+-- "Daily Bonus" (a few dozen values). `cash`: the cash part of its reward.
+function Analytics.OrderClaimed(player: Player, data: PlayerData, name: string, cash: number)
+	flow(player, data, true, "Gameplay", if string.sub(name, 1, 5) == "Daily" then "DailyOrder" else "Order", cash)
+	event(player, "OrderClaimed", 1, name)
 end
 
 function Analytics.Start()
