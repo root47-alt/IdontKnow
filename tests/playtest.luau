@@ -3137,7 +3137,69 @@ scenario("ads", function()
 	Runtime.Advance(125)
 	expect(shown(eve), "and the button shows once the check works")
 
-	noUnexpectedWarnings("ads", { "Could not play a rewarded video ad" })
+	-- Tia owns 2x Cash, but Roblox can't confirm it while she watches a video
+	-- and redeems a code: both pay without it, and are topped up once Roblox
+	-- answers. Each top-up is reported like the reward it adds to, with the
+	-- cash she has after it. (Alone, and with no simulated client: the
+	-- stand-in's clients share one world, so their slime would collide.)
+	Runtime.RemovePlayer(dan)
+	Runtime.RemovePlayer(eve)
+	Runtime.Advance(2)
+	Runtime.OwnedPasses[4011] = { [TEST_IDS.DoubleCash] = true }
+	store["Player_4011"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	Runtime.PassOutageUntil = math.huge
+	local tia = Runtime.AddPlayer({ Name = "Tia", UserId = 4011 })
+	Runtime.AdvanceUntil(function()
+		return tia:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(5)
+	local tiaCash = cash(tia)
+	local watched = Runtime.Spawn(function()
+		return watchAd.OnServerInvoke(tia)
+	end)
+	Runtime.AdvanceUntil(function()
+		return cash(tia) > tiaCash
+	end, Runtime.AdSeconds + 90)
+	expect(watched.Done and watched.Results[1] == true and watched.Results[2] == true, "(Tia's video plays to the end)")
+	local videoPaid = cash(tia) - tiaCash
+	tiaCash = cash(tia)
+	local redeemed = Runtime.Await(function()
+		return game.ReplicatedStorage.Remotes.RedeemCode.OnServerInvoke(tia, "SLIME")
+	end, 60)
+	Runtime.Advance(1)
+	local codePaid = cash(tia) - tiaCash
+	tiaCash = cash(tia)
+	expect(redeemed and videoPaid > 0 and codePaid > 0, "(Tia watches a video and redeems a code while Roblox is quiet)")
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return tia:GetAttribute("Pass_DoubleCash") == true and cash(tia) > tiaCash
+	end, 180)
+	local toppedUp = cash(tia) - tiaCash
+	Runtime.Advance(61) -- the next report
+	local videoReported, codeReported = 0, 0
+	for key, amount in (cashFlowsOf(tia)) do
+		if string.sub(key, 1, 10) == "+AdReward/" then
+			videoReported += amount
+		elseif key == "+Code/SLIME" then
+			codeReported += amount
+		end
+	end
+	expect(
+		videoReported > videoPaid and codeReported > codePaid and videoReported + codeReported == videoPaid + codePaid + toppedUp,
+		string.format(
+			"top-ups are reported like the rewards they add to (video %d, code %d: paid %d + %d, then %d)",
+			videoReported,
+			codeReported,
+			videoPaid,
+			codePaid,
+			toppedUp
+		)
+	)
+	local tiaEvents = analyticsFor(tia, "LogEconomyEvent")
+	local lastBalance = if #tiaEvents > 0 then tiaEvents[#tiaEvents].Args[4] else -1
+	expect(lastBalance == math.floor(cash(tia)), string.format("with the cash she has after them (%d, has %d)", lastBalance, cash(tia)))
+
+	noUnexpectedWarnings("ads", { "Could not play a rewarded video ad", "Could not check pass", "Could not confirm pass" })
 	report("ads")
 end)
 
@@ -3392,6 +3454,22 @@ scenario("crowd", function()
 	expect(
 		atOnce < 100 and inOrder and string.find(p1Funnel, "3 Collected cash", 1, true) ~= nil,
 		string.format("events past the limit wait and go in order (%d at once, then all %d; %s)", atOnce, #gifts, p1Funnel)
+	)
+
+	-- A flood of events (five a second for two minutes: far more than play
+	-- ever makes) still stays inside Roblox's limit.
+	local overBefore = Runtime.AnalyticsOverLimit
+	for i = 1, 600 do
+		Runtime.Await(function()
+			Analytics.FreeGift(p1, p1Data, 100 + i, 0)
+		end, 1)
+		Runtime.Advance(0.2)
+	end
+	Runtime.Advance(60)
+	local flood = #customEventsOf(p1, "FreeGift") - 100
+	expect(
+		Runtime.AnalyticsOverLimit == overBefore and flood > 0,
+		string.format("a flood of events stays inside Roblox's limit (%d of 600 sent)", flood)
 	)
 
 	-- Everyone else is busy when the server shuts down (BindToClose starting
