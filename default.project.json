@@ -43,6 +43,11 @@
         }
       }
     },
+    "Players": {
+      "$properties": {
+        "MaxPlayers": 8
+      }
+    },
     "ServerScriptService": {
       "Server": {
         "$path": "src/server"
