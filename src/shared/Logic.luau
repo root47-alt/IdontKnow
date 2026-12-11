@@ -378,6 +378,49 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 end
 
 ---------------------------------------------------------------------------
+-- Prices
+---------------------------------------------------------------------------
+
+function Logic.RebirthMultiplier(rebirths: number): number
+	return 1 + Config.Economy.RebirthMultiplierStep * rebirths
+end
+
+-- How many times their catalog price machines cost for a player with
+-- `rebirths` rebirths, and how the rebirth price grows: 1 up to the last
+-- rebirth with a set price (Config.Economy.RebirthEarlyPrices). After that
+-- prices follow the rebirth multiplier, so that every rebirth is a whole
+-- factory to build again and not a wait, and grow a little more
+-- (RebirthPriceStep), which the Slime Lab's upgrades make up for.
+function Logic.PriceScale(rebirths: number): number
+	local econ = Config.Economy
+	local early = #econ.RebirthEarlyPrices
+	if not (rebirths > early) then
+		return 1
+	end
+	local past = rebirths - early
+	return Logic.RebirthMultiplier(rebirths) / Logic.RebirthMultiplier(early) * (1 + econ.RebirthPriceStep * past)
+end
+
+-- The cash an item costs a player with `rebirths` rebirths.
+function Logic.ItemPrice(rebirths: number, item: Catalog.Item): number
+	return math.floor(item.Price * Logic.PriceScale(rebirths) + 0.5)
+end
+
+-- The cash the next rebirth costs for a player with `rebirths` rebirths.
+function Logic.RebirthPrice(rebirths: number): number
+	local econ = Config.Economy
+	if rebirths <= 0 then
+		return econ.RebirthBasePrice
+	end
+	local early = #econ.RebirthEarlyPrices
+	if rebirths <= early then
+		return econ.RebirthEarlyPrices[rebirths]
+	end
+	local last = if early > 0 then econ.RebirthEarlyPrices[early] else econ.RebirthBasePrice
+	return math.floor(last * Logic.PriceScale(rebirths))
+end
+
+---------------------------------------------------------------------------
 -- Purchasing
 ---------------------------------------------------------------------------
 
@@ -422,10 +465,11 @@ function Logic.TryPurchase(data: PlayerData, itemId: string): (boolean, string?)
 	if not Logic.IsUnlocked(data, item) then
 		return false, "Buy the items before this one first."
 	end
-	if data.Cash < item.Price then
+	local price = Logic.ItemPrice(data.Rebirths, item)
+	if data.Cash < price then
 		return false, "Not enough cash!"
 	end
-	data.Cash -= item.Price
+	data.Cash -= price
 	data.Owned[itemId] = true
 	data.Stats.ItemsBought += 1
 	return true, nil
@@ -481,7 +525,8 @@ function Logic.UpgradeCost(key: string, level: number): number
 	return math.floor(info.BaseCost * info.CostGrowth ^ level + 0.5)
 end
 
--- What an upgrade does at `level`: CashBoost, a multiplier on all cash;
+-- What an upgrade does at `level`: CashBoost, a multiplier on all cash
+-- (levels add up: they don't multiply each other);
 -- DropperSpeed, a multiplier on dropper speed; GooBoost, a multiplier on Goo
 -- from rebirths; HeadStart, the share of a rebirth's price given back as
 -- cash; KeepDecor, how many decorations a rebirth keeps.
@@ -490,9 +535,7 @@ function Logic.UpgradeEffect(key: string, level: number): number
 	if not info then
 		return 0
 	end
-	if key == "CashBoost" then
-		return (1 + info.Step) ^ level
-	elseif key == "DropperSpeed" or key == "GooBoost" then
+	if key == "CashBoost" or key == "DropperSpeed" or key == "GooBoost" then
 		return 1 + info.Step * level
 	end
 	return info.Step * level
@@ -549,6 +592,51 @@ function Logic.BaseIncome(owned: { [string]: boolean }): (number, number)
 	return conveyors, generators
 end
 
+-- How much more a complete factory earns with one more level of an upgrade
+-- (0.08 = 8% more), for a player with `rebirths` rebirths and these upgrade
+-- levels. 0 for upgrades that don't change the income. The Lab window shows
+-- it, so players can compare the rows.
+function Logic.UpgradeIncomeGain(rebirths: number, upgrades: { [string]: number }, key: string): number
+	local info = upgradeInfo(key)
+	if not info then
+		return 0
+	end
+	local level = upgrades[key] or 0
+	if info.MaxLevel > 0 and level >= info.MaxLevel then
+		return 0
+	end
+	if key == "CashBoost" then
+		return info.Step / (1 + info.Step * level)
+	elseif key == "DropperSpeed" then
+		local owned = {}
+		for _, item in Catalog.Items do
+			if item.MinRebirth <= rebirths then
+				owned[item.Id] = true
+			end
+		end
+		local conveyors, generators = Logic.BaseIncome(owned)
+		local speed = 1 + info.Step * level
+		return conveyors * info.Step / (conveyors * speed + generators)
+	end
+	return 0
+end
+
+-- The upgrade whose next level adds the most income for each Goo it costs,
+-- or nil when no upgrade left adds income. The Lab window marks it, so that
+-- a player who doesn't want to do sums can follow the mark.
+function Logic.BestValueUpgrade(rebirths: number, upgrades: { [string]: number }): string?
+	local best: string? = nil
+	local bestValue = 0
+	for key in Config.Lab.Upgrades :: { [string]: Config.UpgradeInfo } do
+		local value = Logic.UpgradeIncomeGain(rebirths, upgrades, key) / Logic.UpgradeCost(key, upgrades[key] or 0)
+		-- (The key breaks ties, so the mark doesn't jump around.)
+		if value > bestValue or (value == bestValue and value > 0 and best ~= nil and key < best) then
+			best, bestValue = key, value
+		end
+	end
+	return best
+end
+
 -- Multiplier applied to blob values on one line (for the client's visuals).
 function Logic.LineMultiplier(owned: { [string]: boolean }, line: string): number
 	local mult = 1
@@ -558,25 +646,6 @@ function Logic.LineMultiplier(owned: { [string]: boolean }, line: string): numbe
 		end
 	end
 	return mult
-end
-
-function Logic.RebirthMultiplier(rebirths: number): number
-	return 1 + Config.Economy.RebirthMultiplierStep * rebirths
-end
-
--- The cash the next rebirth costs for a player with `rebirths` rebirths.
-function Logic.RebirthPrice(rebirths: number): number
-	local econ = Config.Economy
-	if rebirths <= 0 then
-		return econ.RebirthBasePrice
-	end
-	local early = #econ.RebirthEarlyPrices
-	if rebirths <= early then
-		return econ.RebirthEarlyPrices[rebirths]
-	end
-	local last = if early > 0 then econ.RebirthEarlyPrices[early] else econ.RebirthBasePrice
-	local growth = econ.RebirthPriceGrowth ^ (rebirths - early)
-	return math.floor(last * growth * Logic.RebirthMultiplier(rebirths) / Logic.RebirthMultiplier(early))
 end
 
 function Logic.BonusPercent(ctx: Context): number
@@ -612,16 +681,22 @@ function Logic.Multiplier(data: PlayerData, ctx: Context, includeBoost: boolean)
 	return mult
 end
 
+-- What a generator's catalog income is multiplied by. This is
+-- Logic.Multiplier and the Turbo Droppers pass: with the pass droppers drop
+-- faster and generators pump faster, so every machine makes more. The
+-- client shows the generators' "+$" popups with it.
+function Logic.GeneratorMultiplier(data: PlayerData, ctx: Context, includeBoost: boolean): number
+	local mult = Logic.Multiplier(data, ctx, includeBoost)
+	if ctx.TurboDroppers then
+		mult *= Config.Economy.TurboDropperMultiplier
+	end
+	return mult
+end
+
 function Logic.IncomePerSecond(data: PlayerData, ctx: Context, includeBoost: boolean): number
 	local conveyors, generators = Logic.BaseIncome(data.Owned)
 	conveyors *= Logic.DropperSpeed(data)
-	local machines = conveyors + generators
-	-- The Turbo Droppers pass: droppers drop faster and generators pump
-	-- faster, so every machine makes more.
-	if ctx.TurboDroppers then
-		machines *= Config.Economy.TurboDropperMultiplier
-	end
-	return machines * Logic.Multiplier(data, ctx, includeBoost)
+	return (conveyors + generators) * Logic.GeneratorMultiplier(data, ctx, includeBoost)
 end
 
 -- Income used to size rewards (cash packs, codes, daily rewards). The temporary

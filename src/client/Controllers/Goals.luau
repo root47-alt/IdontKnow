@@ -430,7 +430,7 @@ function Goals.Start()
 			local choice = PlotVisuals.GuideChoice()
 			local item = choice and choice.Item
 			if choice and choice.Action == "Buy" and item then
-				local price = if item.Price <= 0 then "FREE" else Format.Money(item.Price)
+				local price = if choice.Price <= 0 then "FREE" else Format.Money(choice.Price)
 				show("Words", Theme.Colors.GreenDark)
 				Components.SetText(words, string.format("Step on the green button: %s (%s)", item.Name, price))
 				strip:SetAttribute("Showing", "Buy")
@@ -441,8 +441,8 @@ function Goals.Start()
 			elseif choice and item then
 				local have = num("Cash")
 				show("Bar", nil)
-				Components.SetText(title, string.format("Next: %s %s", item.Name, Format.Money(item.Price)))
-				barFill.Size = UDim2.fromScale(math.clamp(have / math.max(1, item.Price), 0, 1), 1)
+				Components.SetText(title, string.format("Next: %s %s", item.Name, Format.Money(choice.Price)))
+				barFill.Size = UDim2.fromScale(math.clamp(have / math.max(1, choice.Price), 0, 1), 1)
 				barFill.BackgroundColor3 = Theme.Colors.Green
 				Components.SetText(
 					barText,

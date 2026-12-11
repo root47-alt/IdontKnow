@@ -14,6 +14,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Catalog = require(Shared:WaitForChild("Catalog"))
 local Format = require(Shared:WaitForChild("Format"))
 local Guide = require(Shared:WaitForChild("Guide"))
 local Net = require(Shared:WaitForChild("Net"))
@@ -269,7 +270,14 @@ function PlotVisuals.GuideChoice(): Guide.Choice?
 	for _, button in buttons:GetChildren() do
 		table.insert(ids, button.Name)
 	end
-	return Guide.Choose(ids, num(player, "Cash"), num(plot, "Bank"), num(player, "Income"))
+	-- The buttons carry the price the server will ask, which is more than
+	-- the catalog's after a few rebirths.
+	local function priceOf(item: Catalog.Item): number
+		local button = buttons:FindFirstChild(item.Id)
+		local price = button and button:GetAttribute("Price")
+		return if typeof(price) == "number" then price else item.Price
+	end
+	return Guide.Choose(ids, num(player, "Cash"), num(plot, "Bank"), num(player, "Income"), priceOf)
 end
 
 -- Where the guide beam points: the button to step on, or the collect pad
@@ -328,18 +336,24 @@ end
 -- Generator "+$" popups on the player's own plot
 ---------------------------------------------------------------------------
 
+-- The cash a generator on the player's plot makes in `seconds`. The server
+-- publishes the multiplier for generators, which has the Turbo Droppers pass
+-- in it; the "Multiplier" attribute doesn't.
+function PlotVisuals.GeneratorCash(item: Instance, seconds: number): number
+	return num(item, "Income") * num(player, "GeneratorMultiplier") * seconds
+end
+
 local function generatorPopups()
 	while true do
 		task.wait(2)
 		local plot = ownPlot()
 		local items = plot and plot:FindFirstChild("Items")
 		if items then
-			local mult = num(player, "Multiplier")
 			for _, item in items:GetChildren() do
 				if item:GetAttribute("Kind") == "Generator" then
 					local point = item:FindFirstChild("CashPoint", true)
 					if point and point:IsA("Attachment") then
-						local amount = num(item, "Income") * mult * 2
+						local amount = PlotVisuals.GeneratorCash(item, 2)
 						Effects.FloatText(point.WorldPosition, "+" .. Format.Money(amount), nil, 5)
 					end
 				end

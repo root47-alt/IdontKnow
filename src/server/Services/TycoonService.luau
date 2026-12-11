@@ -183,6 +183,7 @@ function TycoonService.Refresh(player: Player)
 	player:SetAttribute("Cash", data.Cash)
 	player:SetAttribute("Income", income)
 	player:SetAttribute("Multiplier", Logic.Multiplier(data, ctx, true))
+	player:SetAttribute("GeneratorMultiplier", Logic.GeneratorMultiplier(data, ctx, true))
 	player:SetAttribute("Rebirths", data.Rebirths)
 	player:SetAttribute("RebirthPrice", Logic.RebirthPrice(data.Rebirths))
 	player:SetAttribute("NextRebirthMultiplier", Logic.RebirthMultiplier(data.Rebirths + 1))
@@ -344,8 +345,10 @@ local function onBuyUpgrade(player: Player, key: unknown): (boolean, string)
 	end
 	Analytics.UpgradeBought(player, data, key)
 	TycoonService.Refresh(player)
-	local info = Config.Lab.Upgrades[key]
-	return true, info.Name .. " is now level " .. tostring(Logic.UpgradeLevel(data, key)) .. "!"
+	-- No level number in the message: the client shows it as a toast, and a
+	-- text with a number in it would be sent to the translator once for
+	-- every level.
+	return true, Config.Lab.Upgrades[key].Name .. " upgraded!"
 end
 
 local function onChangeSetting(player: Player, key: unknown, value: unknown)

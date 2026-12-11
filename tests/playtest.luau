@@ -1391,6 +1391,7 @@ scenario("progression", function()
 		Runtime.Advance(0.5)
 		local row = panel(alice, "Slime Lab"):FindFirstChild("CashBoost", true)
 		local levels = 0
+		local owned = alice:GetAttribute("Upgrade_CashBoost")
 		for _ = 1, 10 do
 			local before = alice:GetAttribute("Upgrade_CashBoost")
 			Runtime.Click(row.Buy)
@@ -1401,8 +1402,9 @@ scenario("progression", function()
 			levels += 1
 		end
 		expect(
-			levels >= 1 and math.abs(alice:GetAttribute("Multiplier") / multiplier - 1.25 ^ levels) < 1e-6,
-			string.format("the Goo from rebirth %d buys Richer Slime in the Lab: +25%% cash a level (%d)", r, levels)
+			levels >= 1
+				and math.abs(alice:GetAttribute("Multiplier") / multiplier - (1 + 0.03 * (owned + levels)) / (1 + 0.03 * owned)) < 1e-6,
+			string.format("the Goo from rebirth %d buys Richer Slime in the Lab: +3%% cash a level (%d)", r, levels)
 		)
 		Runtime.Click(menuButton(alice, "Lab"))
 		touchButton(alice, "A_Dropper1")
@@ -1600,23 +1602,51 @@ scenario("lab", function()
 	end
 	expect(rows == 5, "every upgrade has a row with its name (translated), level and cost in Goo (not translated): " .. rows .. " of 5")
 	local cashRow = row("CashBoost")
-	expect(string.find(cashRow.Effect.Text, "x1.25 cash", 1, true), "a row says what the next level does: " .. cashRow.Effect.Text)
+	expect(
+		cashRow.Effect.Text == "Next: +3% cash  (about +3% income)" and cashRow.Effect.AutoLocalize == false,
+		"a row says what the next level does, and what that does to her income: " .. cashRow.Effect.Text
+	)
+	-- The rows that change the income say by how much, one of them is marked
+	-- as the best value, and the others are marked as comfort.
+	local dripRow = row("DropperSpeed")
+	local dripGain = string.match(dripRow.Effect.Text, "^Next: %+3%% drop speed  %(about %+([%d%.]+)%% income%)$")
+	expect(
+		dripGain ~= nil and tonumber(dripGain) > 0 and tonumber(dripGain) < 3,
+		"Fast Drip only speeds up droppers, so it adds a little less: " .. dripRow.Effect.Text
+	)
+	expect(
+		dripRow.Tag.Text == "⭐ Best value" and dripRow.Tag.AutoLocalize == true and cashRow.Tag.Text == "" and row("GooBoost").Tag.Text == "",
+		"the row that adds most income for its Goo is marked: Fast Drip, at 4 Goo against 6"
+	)
+	expect(
+		row("HeadStart").Tag.Text == "Comfort" and row("KeepDecor").Tag.Text == "Comfort" and row("HeadStart").Tag.AutoLocalize == true,
+		"Head Start and Slime-proof Decor are marked as comfort"
+	)
+	expect(
+		not string.find(row("HeadStart").Effect.Text, "income", 1, true) and not string.find(row("GooBoost").Effect.Text, "income", 1, true),
+		"and promise no income"
+	)
 	local multiplier, income = zoe:GetAttribute("Multiplier"), zoe:GetAttribute("Income")
 	Runtime.Click(cashRow.Buy)
 	Runtime.Advance(0.5)
-	expect(level("CashBoost") == 1 and zoe:GetAttribute("Goo") == promised - 5, "clicking buys a level of Richer Slime for 5 Goo")
-	expect(toastShown(zoe, "Richer Slime is now level 1"), "and says so")
+	expect(level("CashBoost") == 1 and zoe:GetAttribute("Goo") == promised - 6, "clicking buys a level of Richer Slime for 6 Goo")
+	local toast = findText(gui(zoe).Notifications, "Richer Slime upgraded!")
 	expect(
-		math.abs(zoe:GetAttribute("Multiplier") - multiplier * 1.25) < 1e-6 and cashRow.Level.Text == "Level 1",
-		"all cash is multiplied by 1.25, and the row shows the new level"
+		toast ~= nil and toast.Text == "Richer Slime upgraded!" and not string.find(toast.Text, "%d"),
+		"and says so, without a number in it (the toast is translated, and every level would be a new text)"
 	)
 	expect(
-		cashRow.Buy.Text == "🧪 " .. Logic.UpgradeCost("CashBoost", 1) and string.find(cashRow.Effect.Text, "x1.25 cash  ➜  x1.56 cash", 1, true),
-		"the next level costs more and does more: " .. cashRow.Buy.Text .. ", " .. cashRow.Effect.Text
+		math.abs(zoe:GetAttribute("Multiplier") - multiplier * 1.03) < 1e-6 and cashRow.Level.Text == "Level 1",
+		"all cash is multiplied by 1.03, and the row shows the new level"
+	)
+	expect(
+		cashRow.Buy.Text == "🧪 " .. Logic.UpgradeCost("CashBoost", 1)
+			and cashRow.Effect.Text == "+3% cash  ➜  +6% cash  (about +2.9% income)",
+		"the next level costs more and adds another 3%: " .. cashRow.Buy.Text .. ", " .. cashRow.Effect.Text
 	)
 	touchButton(zoe, "A_Dropper1")
 	Runtime.Advance(1.5)
-	expect(math.abs(zoe:GetAttribute("Income") - 1.5 * 1.25) < 1e-6 and income == 0, "her new factory earns 1.25x more")
+	expect(math.abs(zoe:GetAttribute("Income") - 1.5 * 1.03) < 1e-6 and income == 0, "her new factory earns 3% more")
 
 	-- Two requests at once (a cheat, or a double tap): one level.
 	local first = Runtime.Spawn(function()
@@ -1630,7 +1660,20 @@ scenario("lab", function()
 		first.Done and second.Done and first.Results[2] == true and second.Results[2] == false and second.Results[3] == "Slow down!",
 		"two requests at once: the second is refused"
 	)
-	expect(level("CashBoost") == 2 and zoe:GetAttribute("Goo") == promised - 5 - 6, "and one level is bought, for its price")
+	expect(level("CashBoost") == 2 and zoe:GetAttribute("Goo") == promised - 6 - 10, "and one level is bought, for its price")
+
+	-- The server publishes what an upgrade changed before it answers, not
+	-- at the next income tick: the window never shows the old numbers.
+	data.Goo = 200
+	local answered, levelThen, multiplierThen, gooThen = Runtime.Await(function()
+		local bought = buyUpgrade:InvokeServer("CashBoost")
+		return bought, zoe:GetAttribute("Upgrade_CashBoost"), zoe:GetAttribute("Multiplier"), zoe:GetAttribute("Goo")
+	end, 5, Runtime.Clients[zoe])
+	expect(
+		answered == true and levelThen == 3 and math.abs(multiplierThen - 1.5 * 1.09) < 1e-6 and gooThen == 200 - Logic.UpgradeCost("CashBoost", 2),
+		"when the server answers, her level, multiplier and Goo are already the new ones"
+	)
+	data.Upgrades.CashBoost = 2 -- (back to two levels for the rest)
 
 	-- More Goo than a rebirth gives yet, to try the other upgrades.
 	data.Goo = 200
@@ -1638,11 +1681,11 @@ scenario("lab", function()
 	Runtime.Click(row("DropperSpeed").Buy)
 	Runtime.Advance(0.5)
 	expect(
-		level("DropperSpeed") == 1 and math.abs(zoe:GetAttribute("DropperSpeed") - 1.1) < 1e-6,
-		"Fast Drip makes her droppers 10% faster"
+		level("DropperSpeed") == 1 and math.abs(zoe:GetAttribute("DropperSpeed") - 1.03) < 1e-6,
+		"Fast Drip makes her droppers 3% faster"
 	)
 	expect(
-		math.abs(zoe:GetAttribute("Income") - 1.5 * 1.25 * 1.25 * 1.1) < 1e-6,
+		math.abs(zoe:GetAttribute("Income") - 1.5 * 1.06 * 1.03) < 1e-6,
 		"and her income follows (" .. tostring(zoe:GetAttribute("Income")) .. ")"
 	)
 	for _ = 1, 2 do
@@ -1658,8 +1701,8 @@ scenario("lab", function()
 	local keepTop = Config.Lab.Upgrades.KeepDecor.MaxLevel
 	expect(level("HeadStart") == 2 and level("GooBoost") == 1, "Head Start and Goo Culture are bought")
 	expect(level("KeepDecor") == keepTop and row("KeepDecor").Buy.Text == "MAX", "an upgrade stops at its top level, and its button says MAX")
-	local spent = 5 + 6 + 8 + 6 + 9 + 10 + 15 + 38 + 94
-	expect(zoe:GetAttribute("Goo") == 200 + 11 - spent, "each level took its price in Goo (" .. tostring(zoe:GetAttribute("Goo")) .. " left)")
+	local spent = 4 + 4 + 6 + 10 + 8 + 16 + 32
+	expect(zoe:GetAttribute("Goo") == 200 - spent, "each level took its price in Goo (" .. tostring(zoe:GetAttribute("Goo")) .. " left)")
 	data.Upgrades.KeepDecor = 1 -- (one level, to see what it keeps and what it doesn't)
 	data.Goo = 3
 	setCash(data.Cash)
@@ -1735,7 +1778,7 @@ scenario("lab", function()
 	local upgrades = table.concat(customEventsOf(zoe, "LabUpgrade"), ", ")
 	expect(
 		upgrades
-			== "CashBoost = 1, CashBoost = 2, DropperSpeed = 1, HeadStart = 1, HeadStart = 2, GooBoost = 1, KeepDecor = 1, KeepDecor = 2, KeepDecor = 3",
+			== "CashBoost = 1, CashBoost = 2, CashBoost = 3, DropperSpeed = 1, HeadStart = 1, HeadStart = 2, GooBoost = 1, KeepDecor = 1, KeepDecor = 2, KeepDecor = 3",
 		"each upgrade bought is reported with its new level: " .. upgrades
 	)
 
@@ -1744,13 +1787,95 @@ scenario("lab", function()
 	Runtime.Advance(8)
 	expect(again:GetAttribute("Goo") == 3 + promised, "her Goo loads again on rejoin")
 	expect(
-		again:GetAttribute("Upgrade_CashBoost") == 2 and again:GetAttribute("Upgrade_KeepDecor") == 1 and again:GetAttribute("DropperSpeed") == 1.1,
+		again:GetAttribute("Upgrade_CashBoost") == 2 and again:GetAttribute("Upgrade_KeepDecor") == 1 and again:GetAttribute("DropperSpeed") == 1.03,
 		"and so do her upgrades"
 	)
-	expect(math.abs(again:GetAttribute("Multiplier") - 2 * 1.25 * 1.25) < 1e-6, "her cash multiplier counts her rebirths and Richer Slime")
+	expect(math.abs(again:GetAttribute("Multiplier") - 2 * 1.06) < 1e-6, "her cash multiplier counts her rebirths and Richer Slime")
 	local againButton = menuButton(again, "Lab")
 	expect(againButton and againButton.Visible, "the Lab button is there from the start")
 	expect(hasItem(again, "Floor") and hasItem(again, "A_Dropper2"), "her factory is rebuilt")
+
+	-- The "+$" popups over a generator show what it really makes, with the
+	-- Turbo Droppers pass too (which the "Multiplier" attribute leaves out).
+	local Catalog = Runtime.Require(game.ReplicatedStorage.Shared.Catalog)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format)
+	local PlotService = Runtime.Require(services.PlotService)
+	local function popups(): { string }
+		local texts = {}
+		for _, d in game.Workspace.Terrain:GetDescendants() do
+			if d:IsA("TextLabel") and string.sub(d.Text, 1, 2) == "+$" then
+				table.insert(texts, d.Text)
+			end
+		end
+		return texts
+	end
+	local againData = DataService.Get(again)
+
+	-- From the 5th rebirth on machines cost more than in the catalog: the
+	-- button says the price, and the server takes it.
+	againData.Rebirths = 5
+	againData.Owned = { A_Dropper1 = true }
+	againData.Cash = 15
+	PlotService.Rebuild(again, againData)
+	TycoonService.Refresh(again)
+	Runtime.Advance(0.5)
+	local dearer = Logic.ItemPrice(5, Catalog.Get("A_Dropper2"))
+	local dropperButton = button(again, "A_Dropper2")
+	local priceLabel = dropperButton and dropperButton:FindFirstChild("Price", true)
+	expect(
+		dearer == 25 and dropperButton:GetAttribute("Price") == dearer and priceLabel.Text == "$25",
+		"at Rebirth 5 the $15 dropper's button says $25: " .. tostring(priceLabel and priceLabel.Text)
+	)
+	local shopBefore = cashFlowsOf(again)["-Shop/A_Dropper2"] or 0
+	touchButton(again, "A_Dropper2")
+	expect(not hasItem(again, "A_Dropper2") and cash(again) == 15, "its catalog price doesn't buy it")
+	againData.Cash = 28
+	TycoonService.Refresh(again)
+	touchButton(again, "A_Dropper2")
+	expect(hasItem(again, "A_Dropper2") and cash(again) == 3, "$25 does, and $25 is taken")
+	Runtime.Click(menuButton(again, "Rebirth"))
+	Runtime.Advance(0.5)
+	expect(
+		findText(panel(again, "Rebirth"), "Machines cost more too", "TextLabel") ~= nil,
+		"the rebirth window says that machines will cost more"
+	)
+	Runtime.Click(menuButton(again, "Rebirth"))
+	Runtime.Advance(0.3)
+
+	againData.Owned = { SlimePump = true }
+	PlotService.Rebuild(again, againData)
+	local pump = Catalog.Get("SlimePump").Income
+	for _, turbo in { false, true } do
+		TycoonService.SetPass(again, "TurboDroppers", turbo)
+		TycoonService.Refresh(again)
+		Runtime.Advance(1.2) -- (the popups before the change fade)
+		local shown = {}
+		for _ = 1, 30 do
+			Runtime.Advance(0.1)
+			for _, text in popups() do
+				shown[text] = true
+			end
+		end
+		local real = again:GetAttribute("Income") * 2
+		local list = {}
+		for text in shown do
+			table.insert(list, text)
+		end
+		expect(
+			#list == 1 and list[1] == "+" .. Format.Money(real),
+			string.format("%s Turbo Droppers the pump's popup shows what it makes in 2 s, %s: %s", if turbo then "with" else "without", Format.Money(real), table.concat(list, " "))
+		)
+		expect(
+			math.abs(again:GetAttribute("GeneratorMultiplier") - again:GetAttribute("Multiplier") * (if turbo then 1.5 else 1)) < 1e-6
+				and math.abs(real - pump * again:GetAttribute("GeneratorMultiplier") * 2) < 1e-6,
+			"and the server publishes the generators' multiplier" .. (if turbo then ", 1.5x the cash multiplier" else "")
+		)
+	end
+	-- (Cash flows are reported in batches: the last one goes as she leaves.)
+	Runtime.RemovePlayer(again)
+	Runtime.Advance(2)
+	local shopAfter = cashFlowsOf(again)["-Shop/A_Dropper2"] or 0
+	expect(shopAfter - shopBefore == 25, "the dearer dropper is reported at the price she paid ($" .. tostring(shopAfter - shopBefore) .. ")")
 	noUnexpectedWarnings("lab")
 	report("lab")
 end)
@@ -8728,7 +8853,7 @@ local function labTour(prefix: string)
 	-- which Roblox doesn't, and later rebirths cost more than $2.1B.)
 	data.Rebirths = 4
 	data.Goo = 187
-	data.Upgrades = { CashBoost = 11, DropperSpeed = 1, GooBoost = 2, HeadStart = 10, KeepDecor = 3 }
+	data.Upgrades = { CashBoost = 11, DropperSpeed = 1, GooBoost = 2, HeadStart = 5, KeepDecor = 3 }
 	data.Cash = Logic.RebirthPrice(4) * 1.7
 	Runtime.Await(function()
 		TycoonService.Refresh(alice)

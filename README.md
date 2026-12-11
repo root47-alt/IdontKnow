@@ -137,9 +137,9 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
   `Config.Gifts`, `Config.Offline`, `Config.Ads` and `Config.Offers`. Machine prices are in `Shared → Catalog`.
 - **The Slime Lab**: its upgrades, their costs and the Goo a rebirth gives are
-  in `Config.Lab`. Rebirth prices and the Lab are tuned together: after
-  changing either, run `lune run tests/pacing.luau` to see how long each
-  rebirth now takes.
+  in `Config.Lab`. Rebirth prices, machine prices and the Lab are tuned
+  together: after changing any of them, run `lune run tests/pacing.luau` to
+  see how long each rebirth now takes for five kinds of players.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
 
 ## How a session plays
@@ -150,19 +150,25 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   each is priced so the new machines are worth buying. The third conveyor's
   machines pay for themselves in 1–3 minutes.
 - Every rebirth gives **Goo** for the **Slime Lab** (🧪 button, from the first
-  rebirth on). Its five upgrades are permanent: more cash (+25% a level, no top
-  level), faster droppers, more Goo, cash to start each rebirth with, and
-  decorations that stay through a rebirth. Nothing is thrown away by a
-  rebirth: cash past the price, in the wallet or on the collector pad, turns
-  into extra Goo (4x the price doubles it), and the rebirth window says how
-  much Goo is coming.
-- With the Lab, every rebirth after the first takes **13–17 minutes** of
-  active play for a free player who spends Goo sensibly, and 6–9 minutes
-  with 2x Cash, up to rebirth 35 or so (the first 30 rebirths: about 7.4
-  hours free, 3.9 hours with 2x Cash). After that they slowly get longer
-  (about 25 minutes at rebirth 50). From rebirth 6 on a rebirth is mostly
-  waiting for the price: the factory itself is rebuilt in a minute or two.
-  A player who never spends Goo slows down fast (an hour at rebirth 5).
+  rebirth on). Its five upgrades are permanent: more cash (+3% a level, no top
+  level; levels add up), faster droppers, more Goo, cash to start each
+  rebirth with, and decorations that stay through a rebirth. The window says
+  what each next level does to the income, marks the **best value** and
+  labels the last two as **comfort**. Nothing is thrown away by a rebirth:
+  cash past the price, in the wallet or on the collector pad, turns into
+  extra Goo (4x the price doubles it), and the rebirth window says how much
+  Goo is coming.
+- From the 5th rebirth on, **machines cost more with every rebirth**, in step
+  with the rebirth's price and the cash multiplier. So every rebirth is a
+  factory to build again: buying machines fills about 80% of a rebirth's
+  minutes, and the rest is saving for the rebirth.
+- The Lab is a help, not a must. A free player who **never opens it** takes
+  13–17 minutes for each of rebirths 2 to 7 and about a minute more for
+  every rebirth after that (20 minutes at rebirth 10, 26 at 15, 43 at 30).
+  A player who spends Goo well stays at **10–16 minutes** up to rebirth 30
+  (5–8 minutes with 2x Cash; the first 30 rebirths: about 6.6 hours free,
+  3.3 hours with 2x Cash), and one who spends it without thinking is hardly
+  slower.
 - Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
   per friend, up to +50%) and global leaderboards bring players back.
 - A **goals strip** in the HUD always shows one thing to do. A new player
@@ -213,10 +219,14 @@ doesn't run on the machine I work on. Every build:
 - checks formatting, lint and strict types on all game code;
 - runs 26 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
-- runs a pacing simulation (`tests/pacing.luau`): a bot plays 30 rebirths,
-  free and with 2x Cash, and the build fails if a rebirth takes under 10 or
-  over 25 minutes, if 2x Cash stops being worth it, or if a rebirth's new
-  machines aren't worth buying;
+- runs a pacing simulation (`tests/pacing.luau`): bots play 30 rebirths,
+  spending their Goo well, never, in turns, on comfort first or on the
+  marked row only, and with 2x Cash. The build fails if a rebirth takes
+  under 10 or over 25 minutes for the one who spends well, if the one who
+  never opens the Lab gets slower than 45 minutes (or slower than the game
+  was before the Lab), if any of the others passes 35 minutes, if buying
+  machines fills under 40% of a rebirth, if 2x Cash stops being worth it,
+  or if a rebirth's new machines aren't worth buying;
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
@@ -260,7 +270,7 @@ StyLua, selene and luau-lsp (optional).
 tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every check
 SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
-lune run tests/pacing.luau         # minutes for each rebirth, free and with 2x Cash
+lune run tests/pacing.luau         # minutes for each rebirth, for each kind of player
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 
 # Interface layout previews without Studio (also screens_narrow, ui_small,

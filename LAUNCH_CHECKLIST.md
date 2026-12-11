@@ -221,8 +221,9 @@ game is published and people play; the charts can take a day to fill in.
 If people leave in the first few minutes, make early machines cheaper
 (`Shared → Catalog`). If they stop before the first rebirth, lower
 `Config.Economy.RebirthBasePrice`. If later rebirths take much longer than
-15 minutes (the `Rebirth` event shows the minutes played), lower
-`Config.Economy.RebirthPriceGrowth` a little or make Richer Slime cheaper in
+20 minutes (the `Rebirth` event shows the minutes played), lower
+`Config.Economy.RebirthPriceStep` a little (it makes rebirths and machines
+cost more from the 5th rebirth on) or make Richer Slime cheaper in
 `Config.Lab`, and check with `lune run tests/pacing.luau`. Change one thing
 at a time.
 

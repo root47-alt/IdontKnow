@@ -246,7 +246,7 @@ function Analytics.ItemBought(player: Player, data: PlayerData, itemId: string)
 	if not item then
 		return
 	end
-	flow(player, data, false, "Shop", itemId, item.Price)
+	flow(player, data, false, "Shop", itemId, Logic.ItemPrice(data.Rebirths, item))
 	if data.Rebirths > 0 then
 		return
 	end

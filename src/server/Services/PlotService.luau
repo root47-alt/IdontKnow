@@ -145,7 +145,7 @@ local function buildItem(plot: Plot, itemId: string, fresh: boolean)
 	model.Parent = plot.Items
 end
 
-local function makeButton(plot: Plot, item: Catalog.Item)
+local function makeButton(plot: Plot, item: Catalog.Item, price: number)
 	local pos = item.Button :: { number }
 	local origin = plot.Origin.CFrame
 	local flat = CFrame.Angles(0, 0, math.rad(90))
@@ -153,7 +153,7 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	local model = Instance.new("Model")
 	model.Name = item.Id
 	model:SetAttribute("ItemId", item.Id)
-	model:SetAttribute("Price", item.Price)
+	model:SetAttribute("Price", price)
 
 	local rim = Instance.new("Part")
 	rim.Name = "Rim"
@@ -213,7 +213,7 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	priceLabel.TextScaled = true
 	priceLabel.TextColor3 = Color3.fromRGB(120, 255, 140)
 	priceLabel.TextStrokeTransparency = 0.2
-	priceLabel.Text = if item.Price <= 0 then FREE_TEXT else Format.Money(item.Price)
+	priceLabel.Text = if price <= 0 then FREE_TEXT else Format.Money(price)
 	priceLabel.AutoLocalize = Format.Translatable(priceLabel.Text)
 	priceLabel.Parent = gui
 
@@ -273,16 +273,25 @@ function PlotService.RefreshButtons(player: Player, data: PlayerData)
 			wanted[item.Id] = true
 		end
 	end
+	-- Machines cost more after a few rebirths (Logic.ItemPrice), so a button
+	-- left from before a rebirth is replaced when its price has changed.
+	local prices: { [string]: number } = {}
+	for id in wanted do
+		local item = Catalog.Get(id)
+		if item then
+			prices[id] = Logic.ItemPrice(data.Rebirths, item)
+		end
+	end
 	for _, child in plot.Buttons:GetChildren() do
-		if not wanted[child.Name] then
+		if not wanted[child.Name] or child:GetAttribute("Price") ~= prices[child.Name] then
 			child:Destroy()
 		end
 	end
-	for id in wanted do
+	for id, price in prices do
 		if not plot.Buttons:FindFirstChild(id) then
 			local item = Catalog.Get(id)
 			if item then
-				makeButton(plot, item)
+				makeButton(plot, item, price)
 			end
 		end
 	end

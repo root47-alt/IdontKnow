@@ -93,8 +93,11 @@ function Format.Time(seconds: number): string
 	return string.format("%ds", s)
 end
 
--- 1.5 -> "x1.5", 2 -> "x2"
+-- 1.5 -> "x1.5", 2 -> "x2", 6_077_163.36 -> "x6.07M"
 function Format.Multiplier(x: number): string
+	if x >= 1000 then
+		return "x" .. Format.Number(x)
+	end
 	return "x" .. trimZeros(string.format("%.2f", x))
 end
 

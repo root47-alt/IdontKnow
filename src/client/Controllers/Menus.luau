@@ -171,7 +171,9 @@ local function buildRebirth(screen: ScreenGui)
 		local current = 1 + 0.5 * rebirths
 		Components.SetText(title, string.format("Rebirth %d  ➜  %d", rebirths, rebirths + 1))
 		Components.SetText(mult, string.format("%s cash  ➜  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult)))
-		Components.SetText(unlock, UNLOCKS[rebirths + 1] or "Even bigger multipliers!")
+		-- (Past the rebirths that open something, machines cost more after
+		-- each rebirth: say so before the player rebirths.)
+		Components.SetText(unlock, UNLOCKS[rebirths + 1] or "A bigger multiplier! Machines cost more too.")
 		local progress = if price > 0 then math.clamp(cash / price, 0, 1) else 0
 		fill.Size = UDim2.fromScale(progress, 1)
 		Components.SetText(barText, Format.Money(cash) .. " / " .. Format.Money(price))
@@ -222,17 +224,28 @@ end
 -- Slime Lab: permanent upgrades bought with Goo (Config.Lab)
 ---------------------------------------------------------------------------
 
+-- 0.06 -> "+6%". Big numbers get short forms ("+1.2K%"), as everywhere.
 local function percent(x: number): string
-	return "+" .. tostring(math.floor(x * 100 + 0.5)) .. "%"
+	return "+" .. Format.Number(math.floor(x * 100 + 0.5)) .. "%"
 end
+
+-- 0.0291 -> "2.9", 0.03 -> "3": the Lab's income gains are a few percent, so
+-- they are shown with a decimal.
+local function trimPercent(x: number): string
+	local text = string.format("%.1f", math.floor(x * 1000 + 0.5) / 10)
+	return (string.gsub(text, "%.0$", ""))
+end
+
+-- The rows that make life easier and don't change the income.
+local COMFORT_UPGRADES = { HeadStart = true, KeepDecor = true }
 
 -- What an upgrade does at `level`, in a few words.
 local function describeUpgrade(key: string, level: number): string
 	local effect = Logic.UpgradeEffect(key, level)
 	if key == "CashBoost" then
-		return Format.Multiplier(effect) .. " cash"
+		return percent(effect - 1) .. " cash"
 	elseif key == "DropperSpeed" then
-		return percent(effect - 1) .. " dropper speed"
+		return percent(effect - 1) .. " drop speed"
 	elseif key == "GooBoost" then
 		return percent(effect - 1) .. " Goo"
 	elseif key == "HeadStart" then
@@ -295,6 +308,7 @@ local function buildLab(screen: ScreenGui)
 
 	local busy = false
 	local levels: { [string]: TextLabel } = {}
+	local tags: { [string]: TextLabel } = {}
 	local effects: { [string]: TextLabel } = {}
 	local buttons: { [string]: TextButton } = {}
 	for index, key in keys do
@@ -317,10 +331,23 @@ local function buildLab(screen: ScreenGui)
 		Components.Label({
 			Parent = row,
 			Text = info.Name,
-			Size = UDim2.new(1, -370, 0, 32),
+			Size = UDim2.new(1, -500, 0, 32),
 			Position = UDim2.fromOffset(68, 5),
 			TextSize = 24,
 			Color = Theme.Colors.TextDark,
+			XAlign = Enum.TextXAlignment.Left,
+			Fit = true,
+		})
+		-- "Best value" on the row that adds most income for its Goo, and
+		-- "Comfort" on the rows that add none, so nobody has to do sums.
+		tags[key] = Components.Label({
+			Parent = row,
+			Name = "Tag",
+			Text = if COMFORT_UPGRADES[key] then "Comfort" else "",
+			Size = UDim2.fromOffset(126, 32),
+			Position = UDim2.new(1, -428, 0, 5),
+			TextSize = 19,
+			Color = Theme.Colors.GrayDark,
 			XAlign = Enum.TextXAlignment.Left,
 			Fit = true,
 		})
@@ -371,9 +398,21 @@ local function buildLab(screen: ScreenGui)
 		local goo = num("Goo")
 		local affordable = false
 		setAmountText(gooLabel, "🧪 " .. Format.Number(goo) .. " Goo")
+		local owned: { [string]: number } = {}
+		for _, key in keys do
+			owned[key] = num("Upgrade_" .. key)
+		end
+		local rebirths = num("Rebirths")
+		local bestValue = Logic.BestValueUpgrade(rebirths, owned)
 		for _, key in keys do
 			local info = upgrades[key]
-			local level = num("Upgrade_" .. key)
+			local level = owned[key]
+			if not COMFORT_UPGRADES[key] then
+				local isBest = key == bestValue
+				Components.SetText(tags[key], if isBest then "⭐ Best value" else "")
+				tags[key].TextColor3 = Theme.Colors.GreenDark
+				tags[key]:SetAttribute("Best", isBest)
+			end
 			local button = buttons[key]
 			local top = info.MaxLevel > 0 and level >= info.MaxLevel
 			local levelText = "Level " .. tostring(level)
@@ -388,6 +427,12 @@ local function buildLab(screen: ScreenGui)
 			else
 				local nextText = describeUpgrade(key, level + 1)
 				local now = if level > 0 then describeUpgrade(key, level) .. "  ➜  " else "Next: "
+				-- What the next level does to the whole factory's income, so
+				-- the rows can be compared.
+				local gain = Logic.UpgradeIncomeGain(rebirths, owned, key)
+				if gain > 0 then
+					nextText ..= string.format("  (about +%s%% income)", trimPercent(gain))
+				end
 				setAmountText(effects[key], now .. nextText)
 				local cost = Logic.UpgradeCost(key, level)
 				setAmountText(button, "🧪 " .. Format.Number(cost))
