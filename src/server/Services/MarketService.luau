@@ -447,11 +447,12 @@ local function passAnswered(player: Player, key: string, owns: boolean, late: bo
 				done[key] = nil
 			end
 			TycoonService.SetPass(player, passKey, false)
-			settleTopUps(player, { [key] = false })
 			warnRefused(player, key)
 			TycoonService.Notify(
 				player,
-				"Roblox says you don't own " .. info.Name .. " yet, so it is off for now. If you bought it, it will turn on by itself soon.",
+				"Roblox says you don't own "
+					.. info.Name
+					.. " yet, so it is off for now. If you bought it, it should turn on by itself in a few minutes. If it doesn't, please rejoin.",
 				"error"
 			)
 			return false
@@ -1061,7 +1062,9 @@ function MarketService.Start()
 		-- before asking Roblox, so a background pass check that sees the new
 		-- pass first can't count it for those rewards either.
 		local unknown = unknownPasses[player]
-		if wasHeld or isUnanswered(player, key) then
+		-- (`earlier`: a pass that was switched on on trust and off again may
+		-- still have rewards waiting for it.)
+		if wasHeld or earlier or isUnanswered(player, key) then
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
@@ -1119,7 +1122,9 @@ function MarketService.Start()
 				end
 				TycoonService.Notify(
 					player,
-					"We could not confirm that purchase yet. It will turn on by itself as soon as Roblox confirms it.",
+					"We could not confirm your "
+						.. ((Config.GamePasses :: any)[key] :: Config.GamePassInfo).Name
+						.. " purchase yet. The pass should turn on by itself in a few minutes. If it doesn't, please rejoin.",
 					"error"
 				)
 				return

@@ -2491,7 +2491,7 @@ scenario("fake_pass_reports", function()
 	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
 	local store = stores[SAVE_STORE]
 	local PASSES = { "DoubleCash", "AutoCollect", "TurboDroppers", "VIP", "NightShift" }
-	local NOT_CONFIRMED = "We could not confirm that purchase yet"
+	local NOT_CONFIRMED = "We could not confirm your"
 	local function finished(player: any, passKey: string)
 		Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(player, TEST_IDS[passKey], true)
 	end
@@ -2532,7 +2532,12 @@ scenario("fake_pass_reports", function()
 	Runtime.PassOutageUntil = math.huge
 	store["Player_3002"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
 	local cheat = Runtime.AddPlayer({ Name = "Cheat", UserId = 3002 })
+	-- (Paige and Rita have the same factory as Cheat. Rita really buys 2x Cash
+	-- too, but Roblox will be slow to show her purchase.)
+	store["Player_3006"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_3008"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
 	local paige = Runtime.AddPlayer({ Name = "Paige", UserId = 3006 })
+	local rita = Runtime.AddPlayer({ Name = "Rita", UserId = 3008 })
 	Runtime.Advance(3)
 	local baseIncome = cheat:GetAttribute("Income") or 0
 	for _, key in PASSES do
@@ -2540,6 +2545,7 @@ scenario("fake_pass_reports", function()
 	end
 	Runtime.OwnedPasses[3006] = { [TEST_IDS.DoubleCash] = true }
 	finished(paige, "DoubleCash")
+	finished(rita, "DoubleCash")
 	Runtime.Advance(15)
 	expect(passesOn(cheat) == 5 and paige:GetAttribute("Pass_DoubleCash") == true, "while Roblox can't be reached a reported purchase is trusted (paying players never wait)")
 	expect(
@@ -2551,18 +2557,21 @@ scenario("fake_pass_reports", function()
 		finished(cheat, key)
 	end
 	-- A cash pack bought meanwhile is sized without the unconfirmed passes.
-	local vault = Runtime.Spawn(function()
-		return processReceipt({
-			PlayerId = 3002,
-			ProductId = TEST_IDS.CashLarge,
-			PurchaseId = "cheat-vault",
-			CurrencySpent = 399,
-			CurrencyType = Enum.CurrencyType.Robux,
-			PlaceIdWherePurchased = 0,
-		})
-	end)
+	local function buyVault(userId: number): any
+		return Runtime.Spawn(function()
+			return processReceipt({
+				PlayerId = userId,
+				ProductId = TEST_IDS.CashLarge,
+				PurchaseId = "vault-" .. userId,
+				CurrencySpent = 399,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end)
+	end
+	local vault, paigeVault, ritaVault = buyVault(3002), buyVault(3006), buyVault(3008)
 	Runtime.AdvanceUntil(function()
-		return vault.Done
+		return vault.Done and paigeVault.Done and ritaVault.Done
 	end, 60)
 	Runtime.Advance(1)
 	-- (The faked Auto Collect puts a few seconds of income in his cash too.)
@@ -2584,7 +2593,7 @@ scenario("fake_pass_reports", function()
 	)
 	expect(announcedBuying(cheat) == 0, "a faked purchase is never announced to the server")
 	expect(notified(cheat, "so it is off for now") == 5, "the player is told why each pass went off")
-	expect(warningsWith("Could not confirm pass") == 1, string.format("the server log gets one warning about it, not one per pass (%d)", warningsWith("Could not confirm pass")))
+	expect(warningsWith("for Cheat") == 1, string.format("the server log gets one warning about it, not one per pass (%d)", warningsWith("for Cheat")))
 	expect(
 		paige:GetAttribute("Pass_DoubleCash") == true
 			and announcedBuying(paige) == 1
@@ -2592,8 +2601,46 @@ scenario("fake_pass_reports", function()
 			and notified(paige, "so it is off for now") == 0,
 		"a real purchase made while Roblox was down stays on, and is announced once Roblox confirms it"
 	)
+	local vaultDouble = math.floor(baseIncome * Config.Economy.DoubleCashMultiplier * Config.Products.CashLarge.IncomeMinutes * 60)
+	expect(
+		cash(paige) == vaultDouble and notified(paige, "for your " .. Config.Products.CashLarge.Name) == 1,
+		string.format("a cash pack bought while her pass was only trusted is topped up to its 2x Cash value once Roblox confirms it (%d, expected %d)", cash(paige), vaultDouble)
+	)
+	-- Roblox doesn't show Rita's purchase yet, so her pass went off like
+	-- Cheat's. A few minutes later it does: the pass comes back, and the pack
+	-- she bought meanwhile is topped up after all.
+	local ritaOff = rita:GetAttribute("Pass_DoubleCash") ~= true and notified(rita, "please rejoin") == 1 and cash(rita) == vaultWorth
+	Runtime.Advance(120)
+	Runtime.OwnedPasses[3008] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(70)
+	expect(ritaOff, "(Rita's trusted pass is switched off while Roblox doesn't show her purchase, and she is told what to do if it stays off)")
+	expect(
+		rita:GetAttribute("Pass_DoubleCash") == true and announcedBuying(rita) == 1,
+		"a real purchase Roblox shows minutes late turns back on"
+	)
+	expect(
+		cash(rita) == vaultDouble and notified(rita, "for your " .. Config.Products.CashLarge.Name) == 1,
+		string.format("and the rewards that waited for it are topped up after all (%d, expected %d)", cash(rita), vaultDouble)
+	)
 	Runtime.RemovePlayer(cheat)
 	Runtime.RemovePlayer(paige)
+	Runtime.RemovePlayer(rita)
+	Runtime.Advance(5)
+	local cheatOwed = savedData(3002).Data.PendingTopUps or {}
+	local ritaOwed = savedData(3008).Data.PendingTopUps or {}
+	expect(#ritaOwed == 0, "(nothing is owed to Rita any more)")
+
+	-- Cheat comes back: what waited for his faked passes is settled as not
+	-- owned, and pays nothing.
+	cheat = Runtime.AddPlayer({ Name = "Cheat", UserId = 3002 })
+	Runtime.Advance(10)
+	local cheatCash = cash(cheat)
+	Runtime.RemovePlayer(cheat)
+	Runtime.Advance(5)
+	expect(
+		#cheatOwed > 0 and cheatCash < vaultWorth * 1.05 and #(savedData(3002).Data.PendingTopUps or {}) == 0,
+		string.format("rewards that waited for a faked pass are never topped up (%d records kept while Roblox was still being asked)", #cheatOwed)
+	)
 
 	-- Roblox is fine. Otto fakes one report and leaves it at that: Roblox is
 	-- asked about the pass for ten minutes or so (its answer can lag a real
@@ -3471,7 +3518,7 @@ scenario("pass_prompts", function()
 		end
 		return count
 	end
-	local NOT_CONFIRMED = "We could not confirm that purchase yet"
+	local NOT_CONFIRMED = "We could not confirm your"
 	-- (Without the game running on their devices: the simulated players share
 	-- one Workspace, and their slime visuals would get in each other's way.)
 	local function joinServerOnly(name: string, userId: number): any
