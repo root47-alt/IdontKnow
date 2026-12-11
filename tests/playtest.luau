@@ -655,8 +655,12 @@ end)
 scenario("crowd", function()
 	-- A full server: 8 plots, a 9th player waits, friends boost each other.
 	start({ FrameTime = 0.2 })
-	Runtime.Friends[5001] = { [5002] = true }
+	-- P1 and P2 are friends (P1 has enough friends to fill several friend-list pages).
+	-- IsFriendsWithAsync answers false, as reported on live servers: the bonus
+	-- must still come from the friend lists.
+	Runtime.Friends[5001] = { [5002] = true, [7001] = true, [7002] = true, [7003] = true, [7004] = true }
 	Runtime.Friends[5002] = { [5001] = true }
+	Runtime.IsFriendsWithBroken = true
 	local players = {}
 	for i = 1, 9 do
 		table.insert(players, Runtime.AddPlayer({ Name = "P" .. i, UserId = 5000 + i, Client = i == 1 }))

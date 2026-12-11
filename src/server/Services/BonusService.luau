@@ -21,8 +21,11 @@ local TycoonService = require(Services:WaitForChild("TycoonService"))
 local BonusService = {}
 
 local friends: { [Player]: { [number]: boolean } } = {}
+local friendLists: { [Player]: { [number]: boolean } } = {} -- each player's Roblox friends
 local lastGroupCheck: { [Player]: number } = {}
 local checkedPairs: { [string]: boolean } = {}
+
+local MAX_FRIEND_PAGES = 10
 
 local function pairKey(a: Player, b: Player): string
 	local low, high = math.min(a.UserId, b.UserId), math.max(a.UserId, b.UserId)
@@ -52,16 +55,48 @@ local function updateFriendBonus(player: Player)
 	TycoonService.Refresh(player)
 end
 
+-- The player's friend list, read once on join. It backs up IsFriendsWithAsync,
+-- which has been reported to answer false for real friends on live servers.
+local function loadFriendList(player: Player)
+	local list: { [number]: boolean } = {}
+	local ok = pcall(function()
+		local pages = Players:GetFriendsAsync(player.UserId)
+		for _ = 1, MAX_FRIEND_PAGES do
+			for _, entry in pages:GetCurrentPage() do
+				list[entry.Id] = true
+			end
+			if pages.IsFinished then
+				break
+			end
+			pages:AdvanceToNextPageAsync()
+		end
+	end)
+	if ok and player.Parent == Players then
+		friendLists[player] = list
+	end
+end
+
 local function link(a: Player, b: Player)
 	local key = pairKey(a, b)
 	if checkedPairs[key] then
 		return
 	end
+	local listA, listB = friendLists[a], friendLists[b]
+	local areFriends = (listA ~= nil and listA[b.UserId] == true) or (listB ~= nil and listB[a.UserId] == true)
+	if not areFriends then
+		local ok, result = pcall(function()
+			return a:IsFriendsWithAsync(b.UserId)
+		end)
+		areFriends = ok and result == true
+	end
+	if checkedPairs[key] or a.Parent ~= Players or b.Parent ~= Players then
+		return -- answered meanwhile by the other player's check, or someone left
+	end
+	if not areFriends and listA == nil and listB == nil then
+		return -- no friend list to go on yet: the next list that loads checks again
+	end
 	checkedPairs[key] = true
-	local ok, areFriends = pcall(function()
-		return a:IsFriendsWithAsync(b.UserId)
-	end)
-	if ok and areFriends then
+	if areFriends then
 		local setA = friends[a]
 		local setB = friends[b]
 		if setA then
@@ -118,11 +153,14 @@ local function onPlayerAdded(player: Player)
 		updatePremium(player)
 	end)
 	task.spawn(checkGroup, player, false)
-	for _, other in Players:GetPlayers() do
-		if other ~= player then
-			task.spawn(link, player, other)
+	task.spawn(function()
+		loadFriendList(player)
+		for _, other in Players:GetPlayers() do
+			if other ~= player and player.Parent == Players then
+				task.spawn(link, player, other)
+			end
 		end
-	end
+	end)
 end
 
 function BonusService.Start()
@@ -132,6 +170,7 @@ function BonusService.Start()
 	end
 	Players.PlayerRemoving:Connect(function(player)
 		friends[player] = nil
+		friendLists[player] = nil
 		lastGroupCheck[player] = nil
 		for key in checkedPairs do
 			local a, b = string.match(key, "^(%d+):(%d+)$")

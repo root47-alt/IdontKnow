@@ -47,6 +47,7 @@ Runtime.RemoteLog = {} :: { { Remote: string, Direction: string, Args: { any } }
 -- Fake platform data.
 Runtime.OwnedPasses = {} :: { [number]: { [number]: boolean } }
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
+Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
 Runtime.ProductInfo = {} :: { [number]: { [string]: any } }
 
@@ -1320,7 +1321,36 @@ end)
 roblox.implementMethod("Player", "IsFriendsWithAsync", function(player, userId)
 	taskLib.wait(0.05)
 	local friends = Runtime.Friends[player.UserId]
-	return friends ~= nil and friends[userId] == true
+	return not Runtime.IsFriendsWithBroken and friends ~= nil and friends[userId] == true
+end)
+-- FriendPages with 2 friends per page, so the paging code runs.
+roblox.implementMethod("Players", "GetFriendsAsync", function(_players, userId)
+	taskLib.wait(0.1)
+	local ids = {}
+	for id in Runtime.Friends[userId] or {} do
+		table.insert(ids, id)
+	end
+	table.sort(ids)
+	local pageSize = 2
+	local page = 1
+	local pages = {}
+	local function current()
+		local entries = {}
+		for i = (page - 1) * pageSize + 1, math.min(#ids, page * pageSize) do
+			table.insert(entries, { Id = ids[i], Username = "User" .. ids[i], DisplayName = "User" .. ids[i] })
+		end
+		return entries
+	end
+	pages.IsFinished = #ids <= pageSize
+	function pages.GetCurrentPage(_self)
+		return current()
+	end
+	function pages.AdvanceToNextPageAsync(_self)
+		taskLib.wait(0.05)
+		page += 1
+		pages.IsFinished = page * pageSize >= #ids
+	end
+	return pages
 end)
 roblox.implementMethod("Player", "IsFriendsWith", function(player, userId)
 	local friends = Runtime.Friends[player.UserId]
