@@ -3979,15 +3979,17 @@ scenario("rewards", function()
 
 	-- Uma owns 2x Cash and has just rebirthed. She claims her daily reward
 	-- while Roblox can't confirm the pass: it is sized from her last factory,
-	-- and topped up by the same sum once Roblox answers.
+	-- and topped up by the same sum once Roblox answers. (Her last factory
+	-- earns 13.5 a second, so three minutes of it beat the day's floor.)
+	local umaFactory = { A_Dropper1 = true, A_Dropper2 = true, A_Dropper3 = true, A_Upgrader1 = true, A_Upgrader2 = true }
 	Runtime.OwnedPasses[4204] = { [TEST_IDS.DoubleCash] = true }
-	store["Player_4204"] = { Data = { Cash = 0, Rebirths = 1, LastFactory = SMALL_FACTORY } }
+	store["Player_4204"] = { Data = { Cash = 0, Rebirths = 1, LastFactory = umaFactory } }
 	Runtime.PassOutageUntil = math.huge
 	local uma = Runtime.AddPlayer({ Name = "Uma", UserId = 4204 })
 	loaded(uma)
 	local umaClaimed = invoke("ClaimDaily", uma)
 	local umaDaily = cash(uma)
-	local umaBase = Logic.DailyCash(1, 3 * 1.5, 1)
+	local umaBase = Logic.DailyCash(1, 13.5 * 1.5, 1)
 	expect(
 		umaClaimed == true and umaDaily == umaBase and umaBase > Logic.DailyCash(1, 0, 1),
 		string.format("(Uma's daily reward is paid without the pass: %d)", umaDaily)
@@ -4007,7 +4009,7 @@ scenario("rewards", function()
 		return uma:GetAttribute("Pass_DoubleCash") == true and vic:GetAttribute("Pass_DoubleCash") == true
 	end, 120)
 	Runtime.Advance(2)
-	local umaFull = Logic.DailyCash(1, 2 * 3 * 1.5, 1)
+	local umaFull = Logic.DailyCash(1, 2 * 13.5 * 1.5, 1)
 	expect(
 		cash(uma) == umaFull and umaFull == 2 * umaBase and notified(uma, "+" .. Format.Money(umaFull - umaBase) .. " for your daily reward") == 1,
 		string.format("a reward sized from the last factory is topped up by the same sum (%d, expected %d)", cash(uma), umaFull)
@@ -4919,6 +4921,8 @@ scenario("shop_offers", function()
 	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
 	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format)
 	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local MarketService = Runtime.Require(game.ServerScriptService.Server.Services.MarketService)
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
 	local market = game:GetService("MarketplaceService")
 	local stores = Runtime.DataStores.Stores
 	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
@@ -5130,11 +5134,23 @@ scenario("shop_offers", function()
 	Runtime.Advance(1)
 	local sent = remotesTo(otto, "OfflineEarnings")[1]
 	local paid, withNightShift = sent and sent.Args[1], sent and sent.Args[3]
-	local offline = Config.Offline
-	local ratio = (5 * offline.NightShiftRate) / (offline.FreeMaxHours * offline.FreeRate)
+	-- Both amounts follow the offline rules for the same factory and time
+	-- away; only the Night Shift pass differs.
+	local ottoAway = DataService.GetLoadedAt(otto) - DataService.GetLastSeenAtLoad(otto)
+	local ottoContext = table.clone(MarketService.RewardContext(otto))
+	ottoContext.FriendsInServer = 0
+	local ottoIncome = Logic.ReturnIncome(DataService.Get(otto), ottoContext)
+	local expectPaid = Logic.OfflineEarnings(1, 1 + ottoAway, ottoIncome, false, 2)
+	local expectNightShift = Logic.OfflineEarnings(1, 1 + ottoAway, ottoIncome, true, 2)
 	expect(
-		type(paid) == "number" and type(withNightShift) == "number" and math.abs(withNightShift / paid - ratio) < 0.01,
-		string.format("the server works out what Night Shift would have paid (%s, paid %s)", tostring(withNightShift), tostring(paid))
+		paid == expectPaid and withNightShift == expectNightShift and expectNightShift > expectPaid,
+		string.format(
+			"the server works out what Night Shift would have paid (%s, paid %s; expected %d and %d)",
+			tostring(withNightShift),
+			tostring(paid),
+			expectNightShift,
+			expectPaid
+		)
 	)
 	local popup = gui(otto).Notifications:FindFirstChild("Popup")
 	expect(
@@ -7293,18 +7309,14 @@ scenario("phone", function()
 			orderShowing == "Order" and gui(phone).HUD.Top.RebirthProgress.Visible,
 			string.format("at %dx%d a player past the intro sees an order and the rebirth bar (%s)", W, H, tostring(orderShowing))
 		)
+		-- The player past the intro has rebirthed, so the Slime Lab's button
+		-- has joined the menu.
+		local lab = menuButton(phone, "Lab")
+		expect(lab ~= nil and lab.Visible, string.format("at %dx%d the Slime Lab's button joins the menu at the first rebirth", W, H))
 		Runtime.AdvanceUntil(function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
 		end, 90)
-		checkLayout(8)
-		-- The Slime Lab's button joins the menu at the first rebirth.
-		local phoneData: any = DataService.Get(phone)
-		phoneData.Rebirths = 1
-		Runtime.Await(function()
-			TycoonService.Refresh(phone)
-		end, 5)
-		Runtime.Advance(0.5)
 		checkLayout(9)
 		-- With one announcement up, a stack of toasts stays clear of it, and of
 		-- the top HUD, also when the toasts are long and wrap.
