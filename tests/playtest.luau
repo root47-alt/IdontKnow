@@ -277,6 +277,21 @@ scenario("basic", function()
 	Runtime.Advance(20)
 	local bank = plotOf(alice):GetAttribute("Bank")
 	expect(bank and bank >= 15, "income piles up in the plot bank (got " .. tostring(bank) .. ")")
+	-- The player sees slime blobs riding the belt (client-side visuals).
+	local drops = game.Workspace:FindFirstChild("SlimeDrops")
+	local riding, minX, maxX = 0, math.huge, -math.huge
+	for _, blob in (if drops then drops:GetChildren() else {}) do
+		local p = blob.CFrame.Position
+		if p.Y > -1000 then
+			riding += 1
+			local x = plotOf(alice):FindFirstChild("Origin").CFrame:PointToObjectSpace(p).X
+			minX, maxX = math.min(minX, x), math.max(maxX, x)
+		end
+	end
+	expect(
+		riding >= 2 and maxX - minX > 10,
+		string.format("slime blobs ride along the belt (%d blobs over %.0f studs)", riding, math.max(0, maxX - minX))
+	)
 	local padLabel = plotOf(alice).CollectPad.CollectGui.Amount
 	expect(string.find(padLabel.Text, "%$"), "collector shows the banked cash: " .. padLabel.Text)
 	collect(alice)

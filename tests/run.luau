@@ -476,6 +476,8 @@ end)
 -- real rules. Catches dead ends and broken pacing.
 ---------------------------------------------------------------------------
 
+local milestones: { [string]: number } = {}
+
 local function playUntilRebirth(d: any, c: any, collectEvery: number): (number, number)
 	local t = 0
 	local boughtAll = nil
@@ -497,6 +499,9 @@ local function playUntilRebirth(d: any, c: any, collectEvery: number): (number, 
 				break
 			end
 			assert(Logic.TryPurchase(d, best.Id))
+			if d.Rebirths == 0 and best.Kind == "Line" and not milestones[best.Id] then
+				milestones[best.Id] = t
+			end
 		end
 		if boughtAll == nil and Logic.OwnsEverything(d) then
 			boughtAll = t
@@ -521,6 +526,9 @@ test("Simulated playthrough to rebirth 4", function()
 		)
 		if r == 0 then
 			truthy(rebirthAt > 8 * 60 and rebirthAt < 45 * 60, "first rebirth should take 8-45 minutes")
+			local second = milestones["B_Line"]
+			truthy(second and second < 15 * 60, "the second conveyor should open within 15 minutes")
+			table.insert(summary, string.format("R0: second conveyor at %.1f min", (second or 0) / 60))
 		end
 		truthy(rebirthAt < 90 * 60, "each rebirth should take under 90 minutes of play")
 		-- OwnsEverything covers rebirth-gated items, so by rebirth 3 the bot has bought the rocket.

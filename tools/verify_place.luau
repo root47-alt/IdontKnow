@@ -132,8 +132,18 @@ local NEEDED_ATTACHMENTS = {
 	Decor = {},
 }
 
+-- Template-space position of an attachment (templates are built around the plot origin).
+local function attachmentPoint(template: any, name: string): any
+	local a = template:FindFirstChild(name, true)
+	if a and a:IsA("Attachment") and a.Parent:IsA("BasePart") then
+		return (a.Parent.CFrame * a.CFrame).Position
+	end
+	return nil
+end
+
 local templates = child(ServerStorage, "Templates", "Folder")
 local templateParts = 0
+local attachmentChecks = 0
 for _, item in Catalog.Items do
 	local template = child(templates, item.Id, "Model")
 	if template then
@@ -150,8 +160,41 @@ for _, item in Catalog.Items do
 			local a = template:FindFirstChild(attachmentName, true)
 			check(a and a:IsA("Attachment"), item.Id .. " template needs attachment " .. attachmentName)
 		end
+		-- Attachments must be where the game expects them (the slime visuals
+		-- ride from BeltStart to SellPoint and fall from each DropPoint).
+		local line = item.Line and Catalog.Lines[item.Line]
+		if item.Kind == "Line" and line then
+			local start = attachmentPoint(template, "BeltStart")
+			local sell = attachmentPoint(template, "SellPoint")
+			if start and sell then
+				check(
+					math.abs(start.X - line.BeltStartX) < 1 and (sell - start).Magnitude > 40,
+					item.Id .. " belt attachments are misplaced (BeltStart " .. tostring(start) .. ", SellPoint " .. tostring(sell) .. ")"
+				)
+				attachmentChecks += 1
+			end
+		elseif item.Kind == "Dropper" and line then
+			local drop = attachmentPoint(template, "DropPoint")
+			if drop then
+				check(
+					drop.Y > line.BeltTopY + 2 and math.abs(drop.Z - line.Z) < 1,
+					item.Id .. " DropPoint is not above its belt (" .. tostring(drop) .. ")"
+				)
+				attachmentChecks += 1
+			end
+		elseif item.Kind == "Upgrader" and line then
+			local scan = attachmentPoint(template, "ScanPoint")
+			if scan then
+				check(
+					math.abs(scan.Z - line.Z) < 1 and math.abs(scan.Y - (line.BeltTopY + 0.8)) < 1,
+					item.Id .. " ScanPoint is not on its belt (" .. tostring(scan) .. ")"
+				)
+				attachmentChecks += 1
+			end
+		end
 	end
 end
+check(attachmentChecks >= 20, "the attachment position check matched too few items")
 
 ---------------------------------------------------------------------------
 -- World

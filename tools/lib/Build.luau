@@ -183,12 +183,13 @@ function B.folder(parent: any, name: string): any
 	return f
 end
 
--- Attachment at a world position (the part must not be rotated oddly; we
--- convert through the part's CFrame so any rotation works).
+-- Attachment at a world position (converted through the part's CFrame, so any
+-- rotation works). Set CFrame, not Position: CFrame is what the place file
+-- stores, a Position set here would be lost when the place is saved.
 function B.attachment(part: any, name: string, worldPosition: any): any
 	local a = Instance.new("Attachment")
 	a.Name = name
-	a.Position = part.CFrame:PointToObjectSpace(worldPosition)
+	a.CFrame = CFrame.new(part.CFrame:PointToObjectSpace(worldPosition))
 	a.Parent = part
 	return a
 end

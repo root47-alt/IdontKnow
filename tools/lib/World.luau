@@ -310,11 +310,23 @@ local function mascot(parent: any)
 		B.ball(m, CFrame.new(side * 2.0, 18.2, 6.3), 0.5, P.White, { Name = "Shine", Material = Enum.Material.Neon })
 		B.ball(m, CFrame.new(side * 4.1, 15.4, 3.6), 1.4, { 255, 140, 170 }, { Name = "Cheek" })
 	end
-	-- Smile made of small segments.
+	-- Smile made of small segments, sitting on the surface of the face (the
+	-- body ball or the head ball, whichever is further out at that spot).
 	for i = -2, 2 do
 		local x = i * 0.75
 		local y = 14.6 + (i * i) * 0.12
-		B.box(m, CFrame.new(x, y, 4.95) * CFrame.Angles(0, 0, math.rad(i * 14)), Vector3.new(0.8, 0.35, 0.3), P.Darker, {
+		local best, center = 0, 11.5
+		for _, ball in { { 11.5, 7 }, { 16.5, 5 } } do
+			local d = ball[2] * ball[2] - x * x - (y - ball[1]) ^ 2
+			if d > 0 and math.sqrt(d) > best then
+				best, center = math.sqrt(d), ball[1]
+			end
+		end
+		local pos = Vector3.new(x, y, best)
+		local normal = (pos - Vector3.new(0, center, 0)).Unit
+		-- lookAt turns the segment to face outwards (which mirrors its X axis,
+		-- hence the negative tilt).
+		B.box(m, CFrame.lookAt(pos, pos + normal) * CFrame.Angles(0, 0, math.rad(-i * 14)), Vector3.new(0.8, 0.35, 0.3), P.Darker, {
 			Name = "Smile",
 		})
 	end

@@ -1,0 +1,97 @@
+# Launch checklist
+
+An honest plan for getting Slime Factory Tycoon in front of players and earning
+from it. Nothing here costs money unless it says so.
+
+## 1. Before publishing (about 30 minutes)
+
+- [ ] Open `SlimeFactoryTycoon.rbxl` in Roblox Studio and play solo for 10
+      minutes. Buy machines, collect cash, open every menu, redeem `SLIME`.
+- [ ] **Test → Clients and Servers** with 2–3 players: each gets their own
+      factory and sees the others' slime.
+- [ ] **Test → Device** emulator: try a phone and a tablet. Buttons should be
+      reachable and windows should fit the screen.
+- [ ] Watch the **Output** window: there should be no red errors.
+
+## 2. Publish (15 minutes)
+
+- [ ] **File → Publish to Roblox As…** → new game named *Slime Factory Tycoon*.
+- [ ] Genre: **Tycoon**. Devices: computer, phone, tablet. (Leave console off
+      until you've tested with a controller.)
+- [ ] **Max players: 8** (one factory each).
+- [ ] Fill in the **maturity questionnaire**. The game has no violence, chat
+      beyond Roblox's own, or real-money gambling.
+- [ ] Turn on **Studio Access to API Services** (Game Settings → Security) so
+      saving also works when you test in Studio.
+- [ ] Upload `store/icon.png` and the four `store/thumbnail_*.png` images.
+- [ ] Description, for example:
+
+  > 🧪 Build the slimiest factory on Roblox!
+  > 💰 Droppers make slime, upgraders multiply it, sell it for cash!
+  > ♻️ Rebirth for permanent cash boosts and unlock the Slime Rocket!
+  > 👫 Play with friends for +10% cash each!
+  > 🎟️ Codes: SLIME, RELEASE, GOOEY
+
+## 3. Turn on earning (20 minutes)
+
+- [ ] Create the 5 **game passes** and 4 **developer products** listed in
+      README.md (suggested prices are there). Paste each ID into Config, then
+      publish again.
+- [ ] Buy each item once in a live server (on a test account if you like) and
+      check it works. Roblox lets you test purchases in Studio without being
+      charged.
+- [ ] Optional: enable **paid private servers** (around 50–100 R$/month). Tycoon
+      fans like playing alone with friends.
+- [ ] Optional: create a **Roblox group** and put its ID in `Config.GroupId`.
+      Members get +10% cash, which grows the group you can announce updates to.
+
+Roblox also pays **Premium Payouts** automatically, based on how long Premium
+members play, so keeping players around earns money even without purchases.
+
+## 4. Get the first players (week 1)
+
+Roblox mostly recommends games that keep players playing and coming back, so
+the first goal is good numbers from a small, steady stream of players.
+
+- [ ] Share the game with friends and ask them to play **together** (the friend
+      bonus rewards this).
+- [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
+      going from empty to full, a rebirth celebration, a "how fast can I
+      rebirth" challenge. Put a code in the caption (e.g. `GOOEY`).
+- [ ] Post new codes regularly (Config → Codes). They give people a reason to
+      return and to follow your group or socials.
+- [ ] **Paid, optional:** Roblox **Ads Manager** sponsored ads and search ads.
+      Start small (e.g. a few dollars' worth of credit for a few days), then
+      look at the cost per play before spending more.
+
+## 5. Watch the numbers (Creator Dashboard → Analytics)
+
+| Number | What it tells you | A good first target |
+| --- | --- | --- |
+| Day-1 retention | Did new players come back the next day? | 10%+ |
+| Average session length | Is the early game fun? | 12+ minutes |
+| Thumbnail click-through | Do people click the game when they see it? | Try other thumbnails if it's low |
+| Paying users / revenue per user | Are the shop prices right? | Compare after a price change |
+
+If people leave in the first few minutes, make early machines cheaper
+(`Shared → Catalog`). If they stop before the first rebirth, lower
+`Config.Economy.RebirthBasePrice`. Change one thing at a time.
+
+## 6. Keep it growing (an update every 1–2 weeks)
+
+Small regular updates do better than rare big ones. Ideas that fit the game:
+
+- A fourth conveyor line unlocked at rebirth 4 or 5.
+- Slime pets that follow you and add a small cash bonus (a natural new shop item).
+- Weekend events: 2x cash for everyone, or a limited-time slime colour.
+- A "Super Rebirth" for players with many rebirths.
+- More codes at player milestones (100 favorites, 1,000 visits…).
+
+Change `Config.Version` with each update and mention the update in the game title or description.
+
+## Honest expectations
+
+There's no guaranteed hit on Roblox: thousands of games launch every week. What
+you control is a game that's fun from the first minute, works on phones, gives
+reasons to come back, and has a store page people want to click. The game is
+built for that. The rest is testing, posting clips and steady updates.

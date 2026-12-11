@@ -1,0 +1,139 @@
+# Slime Factory Tycoon
+
+An original Roblox tycoon. Every player gets a slime factory: droppers spit out
+glowing slime, conveyors carry it through upgraders that multiply its value,
+and the seller turns it into cash. Buy more machines, open new conveyor lines,
+then **rebirth** for a permanent cash multiplier and bigger unlocks (a third
+line, a golden statue, the Slime Rocket). Up to 8 players share a server, and
+friends playing together earn more.
+
+![Thumbnail](store/thumbnail_1_factory.png)
+
+## What's in this folder
+
+| File | What it is |
+| --- | --- |
+| `SlimeFactoryTycoon.rbxl` | **The whole game.** Open it in Roblox Studio. |
+| `store/` | Game icon and thumbnails for your game page, rendered from the game's own models. |
+| `LAUNCH_CHECKLIST.md` | Step by step: publish, set up payments, get players. |
+| `src/`, `tools/`, `tests/`, `assets/` | The source code and build tools. You only need these to change the game with code. |
+
+## Try it (2 minutes)
+
+1. Open **Roblox Studio** → **File → Open from File…** → pick `SlimeFactoryTycoon.rbxl`.
+2. Press **Play** (F5).
+3. You spawn in your own factory. Step on a **green button** to buy the machine
+   it names. Cash piles up in the **gold collector pad**: step on it to collect.
+   Follow the glowing arrow if you're not sure what to do next.
+4. A pop-up says progress is **not being saved**. That is normal in Studio. It
+   goes away once the game is published and you turn on *Game Settings →
+   Security → Enable Studio Access to API Services*.
+
+To test with several players: **Test** tab → *Clients and Servers* → choose 2–3
+players → **Start**.
+
+## Publish it
+
+1. **File → Publish to Roblox As…** → *Create new game*. Name it
+   *Slime Factory Tycoon* and set the genre to *Tycoon*.
+2. Set **Max Players to 8**: there are 8 factories. Do this in Studio under
+   *Game Settings → Places*, or in the Creator Dashboard (create.roblox.com)
+   in your place's settings ("server size"). With more than 8 players, extra
+   players wait for a free factory and are told so.
+3. On the Creator Dashboard, upload `store/icon.png` as the game icon and the
+   `store/thumbnail_*.png` images as thumbnails.
+4. Set the game to **Public** when you're happy with it.
+
+## Make money from it
+
+The shop is already built into the game (🛒 button). Each item shows **Soon**
+until you create it on Roblox and paste its ID into the game's settings file.
+
+1. Creator Dashboard → your game → **Monetization → Passes**: create these 5
+   passes. **Developer Products**: create these 4 products. You can upload any
+   square picture as an image.
+2. Copy each item's **ID number**.
+3. In Studio, open **ReplicatedStorage → Shared → Config** and paste each ID
+   into the matching `Id = 0` line. (If you build with the code tools, edit
+   `src/shared/Config.luau` instead.)
+4. **File → Publish to Roblox** again.
+
+| Game pass | What it does | Suggested price |
+| --- | --- | --- |
+| 2x Cash | Doubles all income forever | 199 R$ |
+| Auto Collect | Cash goes straight to the wallet | 149 R$ |
+| Turbo Droppers | Droppers work 50% faster | 129 R$ |
+| VIP | +20% cash, gold [VIP] chat tag, VIP name tag | 249 R$ |
+| Night Shift | Earn 60% offline for up to 12 h (instead of 25% for 2 h) | 99 R$ |
+
+| Developer product (buy again and again) | What it gives | Suggested price |
+| --- | --- | --- |
+| Bucket of Cash | 10 minutes of income | 25 R$ |
+| Barrel of Cash | 1 hour of income | 99 R$ |
+| Vault of Cash | 6 hours of income | 399 R$ |
+| 2x Boost (30 min) | Double cash for 30 minutes | 49 R$ |
+
+Cash packs scale with the player's income, so they stay worth buying all game long.
+Purchases are saved safely: a player is never charged without getting the item,
+and never gets an item twice for one payment.
+
+You also earn **Premium Payouts** automatically when Roblox Premium members play,
+and Premium members get +10% cash in game (a reason for them to stay).
+
+## Change things
+
+Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared → Config):
+
+- **Codes**: `SLIME`, `RELEASE` and `GOOEY` work at launch. Add new ones in
+  `Config.Codes` and post them on your group or socials. Players love codes.
+- **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
+  Members get +10% cash and a "Join our group" button appears in Settings.
+- **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily` and
+  `Config.Offline`. Machine prices are in `Shared → Catalog`.
+- **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
+
+## How a session plays
+
+- The first machines cost almost nothing, so new players see progress in seconds.
+- The second conveyor opens within the first 5–10 minutes, and the **first rebirth** comes after about 20 minutes.
+- Each rebirth adds +0.5x cash and takes about 15–22 minutes. Rebirths 1, 2 and 3 unlock new machines.
+- Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
+  per friend, up to +50%) and global leaderboards bring players back.
+
+## What has been tested, and what still needs you
+
+I build and test the game with code tools, not inside Roblox Studio, which
+doesn't run on the machine I work on. Every build:
+
+- checks formatting, lint and strict types on all game code;
+- runs 22 unit tests (economy, saving, purchases, codes, daily streaks,
+  offline earnings, plus a simulated player who plays to rebirth 4);
+- verifies the place file (every script compiles, every module and remote
+  exists, every machine model is complete and its attachment points are where
+  the scripts expect them);
+- runs 7 **simulated playtests**. The real game scripts run on a stand-in for
+  the Roblox engine, with servers, players, button clicks, network delay,
+  failing DataStores, purchases, a full 9-player server and a phone-sized
+  screen.
+
+What only Studio or real players can confirm: how it *feels* (movement,
+camera, sounds), how the interface looks on real phones and tablets, real
+purchase prompts once your IDs are in, and performance on low-end devices.
+Please do one solo test and one multi-player test in Studio before going public.
+
+## For developers
+
+Tools: [Rojo](https://rojo.space) 7, [Lune](https://lune-org.github.io/docs) 0.11,
+StyLua, selene and luau-lsp (optional).
+
+```bash
+tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every check
+SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
+lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
+tools/render/make_store_art.sh     # re-render store/ (needs Blender 4.2+ and Pillow)
+```
+
+- `src/server`: the services that run the game (saving, plots, economy, shop, rewards, leaderboards).
+- `src/client`: the interface and visual effects.
+- `src/shared`: config, item catalog and the game logic both sides use.
+- `tools/build_world.luau`: builds the map, plots and machine models in code.

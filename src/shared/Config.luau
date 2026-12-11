@@ -6,7 +6,7 @@
 
 	AFTER PUBLISHING: create your Game Passes and Developer Products on the
 	Creator Dashboard (create.roblox.com) and paste their IDs below. Any entry
-	left at 0 is hidden from the in-game shop, so the game works before you do.
+	left at 0 shows as "Soon" in the in-game shop, so the game works before you do.
 ]]
 
 export type GamePassInfo = {
