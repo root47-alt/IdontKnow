@@ -191,3 +191,21 @@ python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.
 - `src/client`: the interface and visual effects.
 - `src/shared`: config, item catalog and the game logic both sides use.
 - `tools/build_world.luau`: builds the map, plots and machine models in code.
+
+### Changing what is saved
+
+A player's save carries a version number (`DATA_VERSION` in `src/shared/Logic.luau`).
+After an update, old servers keep running for a while next to the new ones, and
+a player can land on an old server with a save a new server wrote.
+
+- **Add 1 to `DATA_VERSION` whenever an update adds saved fields or new items.**
+  A server that finds a save with a higher version than its own does not open
+  it and never writes it. It asks the player to rejoin, so nothing the newer
+  version added is lost.
+- Keep `Logic.Reconcile` tolerant: it must still accept saves of every older
+  version (missing fields get their defaults) and survive garbage values.
+- New fields go in `Logic.NewData` and `Logic.Reconcile`, with a unit test.
+
+If Roblox's DataStores are down when a player leaves, the server keeps their
+save and tries again every 30 seconds until it works, for as long as the
+server runs. A player who comes back to the same server carries on from it.
