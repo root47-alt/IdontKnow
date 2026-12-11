@@ -1711,6 +1711,31 @@ scenario("pass_prompts", function()
 	)
 	Runtime.RemovePlayer(bo)
 
+	-- Cal buys 2x Cash long after joining (Roblox said then that he owns no
+	-- passes), and Roblox reports the purchase again while it is being
+	-- confirmed. Roblox only shows the purchase after 7 seconds, later than
+	-- one confirmation looks: the report that came again has it checked once
+	-- more, so the pass still turns on, with thanks, and no "could not
+	-- confirm" message.
+	local cal = join("Cal", 2115)
+	Runtime.Advance(5)
+	local calBought = Runtime.Now()
+	finished(cal, "DoubleCash", true)
+	Runtime.Advance(1.5)
+	finished(cal, "DoubleCash", true)
+	Runtime.Advance(calBought + 7 - Runtime.Now())
+	local calEarly = cal:GetAttribute("Pass_DoubleCash") ~= true
+	Runtime.OwnedPasses[2115] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(20)
+	expect(calEarly, "(Roblox shows Cal's purchase only after the first confirmation has looked)")
+	expect(
+		cal:GetAttribute("Pass_DoubleCash") == true
+			and notified(cal, "Thank you! 2x Cash is now active!") == 1
+			and notified(cal, "We could not confirm that purchase yet") == 0,
+		"a purchase Roblox is slow to show still turns on when it was reported again meanwhile"
+	)
+	Runtime.RemovePlayer(cal)
+
 	noUnexpectedWarnings("pass_prompts", { "Could not check pass" })
 	report("pass_prompts")
 end)

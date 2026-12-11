@@ -77,8 +77,11 @@ local thanked: { [Player]: { [string]: boolean } } = {}
 -- purchase event to say whether that prompt bought the pass.
 local prompting: { [Player]: { [string]: boolean } } = {}
 local held: { [Player]: { [string]: boolean } } = {}
--- Passes whose purchase is being confirmed with Roblox right now.
-local confirming: { [Player]: { [string]: boolean } } = {}
+-- Pass purchases being confirmed with Roblox right now. Again: the purchase
+-- was reported again meanwhile, so if Roblox doesn't show it yet, it is
+-- checked once more.
+type Confirming = { Again: boolean }
+local confirming: { [Player]: { [string]: Confirming } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
 local warnedPasses: { [string]: boolean } = {}
 
@@ -654,9 +657,12 @@ function MarketService.Start()
 			return
 		end
 		-- The same purchase reported again while it is being confirmed: the
-		-- first report finishes the job (rewards paid since are topped up then).
+		-- first report finishes the job (rewards paid since are topped up
+		-- then), and checks once more if Roblox doesn't show the purchase yet.
 		local busy = confirming[player]
-		if busy and busy[key] then
+		local running = busy and busy[key]
+		if running then
+			running.Again = true
 			return
 		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
@@ -669,8 +675,13 @@ function MarketService.Start()
 		if not TycoonService.HasPass(player, key) then
 			local buying = confirming[player] or {}
 			confirming[player] = buying
-			buying[key] = true
+			local run: Confirming = { Again = false }
+			buying[key] = run
 			local confirmed = confirmPass(player, passId)
+			while not confirmed and run.Again and player.Parent == Players do
+				run.Again = false
+				confirmed = confirmPass(player, passId)
+			end
 			buying[key] = nil
 			if next(buying) == nil and confirming[player] == buying then
 				confirming[player] = nil
