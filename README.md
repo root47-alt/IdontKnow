@@ -136,7 +136,7 @@ doesn't run on the machine I work on. Every build:
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 11 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 13 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, with a pass bought while it
@@ -145,14 +145,17 @@ doesn't run on the machine I work on. Every build:
   opened at once, and with a mistyped pass ID), badges (including a mistyped
   or disabled one), video ads (watched, closed early, unavailable, failing to
   play, the player leaving mid-video or rejoining), a full server with a 9th
-  player waiting for a plot, and phone and tablet screens (phones from an
+  player waiting for a plot, a launch-day rush (a full server of new players
+  redeeming codes and buying all at once), and phone and tablet screens (phones from an
   iPhone SE up to a large iPhone, also with a 2x boost running; tablets with
   and without a keyboard; a computer's game window resized while messages are
   on screen). Every playtest also checks the analytics the game reports
-  against Roblox's rules and limits, and six of them check that every dollar
-  a player gets or spends is reported: also cash paid as a player leaves
-  (whatever order Roblox runs its leave handlers in, and with its deferred
-  events), offline earnings, and everyone at a busy server's shutdown.
+  against Roblox's rules and limits, and eight of them check that every
+  dollar a player gets or spends is reported: also cash paid as a player
+  leaves (whatever order Roblox runs its leave handlers in, and with its
+  deferred events), offline earnings, everyone at a busy server's shutdown,
+  and right after the launch-day rush, as the server shuts down or six of its
+  eight players leave together.
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

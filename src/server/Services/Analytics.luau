@@ -90,12 +90,14 @@ local function pendingFor(player: Player): Pending
 	return p
 end
 
--- Roblox's limit is 120 + 20 x CCU requests a minute (its docs don't say
--- whether for each server or the whole game: play makes far fewer either
--- way). A bucket of tokens keeps this server's play inside 3/4 of 120 + 20 x
--- its players over any minute (it refills at half that and holds a quarter),
+-- Roblox's limit is 120 + 20 x CCU requests a minute. Its docs don't say
+-- whether for each server or the whole game (play makes far fewer either
+-- way), nor which player count: the most players in that minute is assumed.
+-- A bucket of tokens keeps this server's play inside 3/4 of 120 + 20 x its
+-- players over any minute (it refills at half that and holds a quarter),
 -- which leaves room for the last events of players who leave: those go at
--- once.
+-- once. (If Roblox counted only the players still in the server, a shutdown
+-- right after a very busy minute could lose its last few events.)
 local tokens = 30
 local refilledAt = os.clock()
 

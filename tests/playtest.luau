@@ -295,6 +295,27 @@ local function buyCheapest(player: any): string?
 	return nil
 end
 
+-- Buys up to n items at once, cheapest first, as fast as a player can click
+-- (no time passes). Returns how many.
+local function buyNow(player: any, n: number): number
+	local bought = 0
+	for _ = 1, n do
+		local best, bestPrice = nil, math.huge
+		for _, b in plotOf(player).Buttons:GetChildren() do
+			local price = b:GetAttribute("Price")
+			if price > 0 and price <= cash(player) and price < bestPrice then
+				best, bestPrice = b, price
+			end
+		end
+		if not best then
+			break
+		end
+		Runtime.Touch(best.Pad, player)
+		bought += 1
+	end
+	return bought
+end
+
 -- Plays like a sensible player: collect often, buy whatever is cheapest.
 local function playUntil(player: any, condition: () -> boolean, maxSeconds: number): boolean
 	local deadline = Runtime.Now() + maxSeconds
@@ -3372,6 +3393,157 @@ scenario("crowd", function()
 	expect(reported, "at a shutdown, everyone's cash flows are reported as they leave: " .. table.concat(lines, "; "))
 	noUnexpectedWarnings("crowd")
 	report("crowd")
+end)
+
+-- The most analytics events sent in any minute so far.
+local function busiestMinute(): number
+	local most = 0
+	local log = Runtime.AnalyticsLog
+	local first = 1
+	for i, e in log do
+		while e.Time - log[first].Time >= 60 do
+			first += 1
+		end
+		most = math.max(most, i - first + 1)
+	end
+	return most
+end
+
+-- Launch day for a full server of new players: each builds the free dropper,
+-- claims the daily reward, redeems the two announced codes and buys
+-- everything they can afford at once, then the minute's analytics report
+-- goes (at 60 s): about as many events in a minute as players can make.
+local function launchRush(firstUserId: number): { any }
+	start({ FrameTime = 0.25 })
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local players = {}
+	for i = 1, 8 do
+		table.insert(players, Runtime.AddPlayer({ Name = "N" .. i, UserId = firstUserId + i }))
+		Runtime.Advance(0.3)
+	end
+	Runtime.Advance(4)
+	for _, p in players do
+		touchButton(p, "A_Dropper1")
+	end
+	Runtime.Await(function()
+		for _, p in players do
+			remotes.ClaimDaily.OnServerInvoke(p)
+			remotes.RedeemCode.OnServerInvoke(p, "SLIME")
+		end
+	end, 5)
+	Runtime.Advance(2.2) -- (codes can be tried every 2 seconds)
+	Runtime.Await(function()
+		for _, p in players do
+			remotes.RedeemCode.OnServerInvoke(p, "RELEASE")
+		end
+	end, 5)
+	Runtime.Advance(8)
+	local bought = 0
+	for _, p in players do
+		collect(p)
+		bought += buyNow(p, 8)
+	end
+	Runtime.Advance(60.5 - Runtime.Now())
+	print(string.format("  launch rush: %d items bought, %d analytics events by the minute's report", bought, #Runtime.AnalyticsLog))
+	return players
+end
+
+-- Whether each player's reported cash flows add up to the cash in their save.
+local function cashAddsUp(players: { any }): (boolean, string)
+	local ok = #players > 0
+	local lines = {}
+	for _, p in players do
+		local save = savedData(p.UserId)
+		local _, earned, spent = cashFlowsOf(p)
+		local left = if save then save.Data.Cash else -1
+		ok = ok and earned > 0 and math.abs(earned - spent - left) < 1
+		table.insert(lines, string.format("%d - %d = %d", earned, spent, left))
+	end
+	return ok, table.concat(lines, "; ")
+end
+
+scenario("launch", function()
+	-- Just after the launch rush's report, an update is published: the
+	-- server shuts down (players out first, then BindToClose) while that
+	-- minute's events still count toward Roblox's limit. What everyone did
+	-- since the report goes as they leave, inside the limit.
+	local players = launchRush(6200)
+	for _, p in players do
+		collect(p)
+		buyNow(p, 2)
+	end
+	local before = #Runtime.AnalyticsLog
+	expect(Runtime.Shutdown(30), "(the server shuts down)")
+	print(string.format("  %d analytics events as the server shut down; busiest minute: %d", #Runtime.AnalyticsLog - before, busiestMinute()))
+	local ok, lines = cashAddsUp(players)
+	expect(ok, "at a shutdown just after the launch rush, everyone's cash flows are reported: " .. lines)
+	local funnel = funnelOf(players[1])
+	expect(
+		string.find(funnel, "^1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader") ~= nil,
+		"a new player's first steps are in the funnel: " .. funnel
+	)
+	noUnexpectedWarnings("launch")
+	report("launch")
+end)
+
+scenario("launch_leave", function()
+	-- Just after the launch rush's report, six of the eight leave together
+	-- (their last cash flows go at once, past what the minute had left), and
+	-- two new players join and redeem a code: their first funnel step and the
+	-- code wait for the limit instead of being lost, also for the one who
+	-- quits a few seconds later.
+	local players = launchRush(6300)
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local leavers = {}
+	for i = 3, 8 do
+		table.insert(leavers, players[i])
+		Runtime.RemovePlayer(players[i])
+	end
+	Runtime.Advance(0.5)
+	local quitter = Runtime.AddPlayer({ Name = "Quick", UserId = 6398 })
+	local newbie = Runtime.AddPlayer({ Name = "New", UserId = 6399 })
+	Runtime.AdvanceUntil(function()
+		return quitter:GetAttribute("DataLoaded") == true and newbie:GetAttribute("DataLoaded") == true
+	end, 10)
+	Runtime.Advance(2.1)
+	local redeemed = Runtime.Await(function()
+		return remotes.RedeemCode.OnServerInvoke(quitter, "SLIME") and remotes.RedeemCode.OnServerInvoke(newbie, "SLIME")
+	end, 5)
+	expect(redeemed, "(the new players redeem a code)")
+	local waited = 0
+	for _, p in { quitter, newbie } do
+		if funnelOf(p) == "" and #customEventsOf(p, "CodeRedeemed") == 0 then
+			waited += 1
+		end
+	end
+	Runtime.Advance(5)
+	Runtime.RemovePlayer(quitter)
+	table.insert(leavers, quitter)
+	-- The two who stayed keep playing for two minutes.
+	local deadline = Runtime.Now() + 120
+	while Runtime.Now() < deadline do
+		for _, p in { players[1], players[2] } do
+			collect(p)
+			buyCheapest(p)
+		end
+		Runtime.Advance(2)
+	end
+	local ok, lines = cashAddsUp(leavers)
+	expect(ok, "when players leave just after the rush, their cash flows are all reported: " .. lines)
+	local reported = true
+	local seen = {}
+	for _, p in { quitter, newbie } do
+		local funnel, codes = funnelOf(p), customEventsOf(p, "CodeRedeemed")
+		reported = reported and string.find(funnel, "1 Joined", 1, true) ~= nil and #codes == 1
+		table.insert(seen, string.format("%s: '%s', codes '%s'", p.Name, funnel, table.concat(codes, ", ")))
+	end
+	expect(reported, string.format("players who join then are reported (%d of 2 waited): %s", waited, table.concat(seen, "; ")))
+	expect(Runtime.Shutdown(30), "(the server shuts down)")
+	ok, lines = cashAddsUp({ players[1], players[2], newbie })
+	expect(ok, "at the shutdown, the others' cash flows are all reported: " .. lines)
+	print(string.format("  %d of 2 new players' events waited; busiest minute: %d analytics events", waited, busiestMinute()))
+	noUnexpectedWarnings("launch_leave")
+	report("launch_leave")
 end)
 
 -- Where the HUD menu is on screen: x, y, width, height in pixels.
