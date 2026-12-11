@@ -40,12 +40,19 @@ local warned = false
 -- After a try that played no video to the end, the player's next try waits a
 -- little (os.clock() time in retryAt), and longer each time Roblox's ad
 -- service fails outright. Without this, a client asking over and over would
--- have the server ask Roblox for an ad every time.
+-- have the server ask Roblox for an ad every time. The client reads the hold
+-- from the "AdRetryAt" attribute (server time, like "AdReadyAt"), so its
+-- button counts it down and doesn't ask Roblox for an ad meanwhile.
 local RETRY_SECONDS = 8
 local ERROR_RETRY_SECONDS = 30
 local ERROR_RETRY_MAX_SECONDS = 5 * 60
 local retryAt: { [Player]: number } = {}
 local errorsInARow: { [Player]: number } = {}
+
+local function holdRetry(player: Player, seconds: number)
+	retryAt[player] = os.clock() + seconds
+	player:SetAttribute("AdRetryAt", Workspace:GetServerTimeNow() + seconds)
+end
 
 -- The developer product a watched ad gives, if its Id has been set.
 function AdRewardService.RewardProduct(): Config.ProductInfo?
@@ -98,7 +105,10 @@ local function onWatchAd(player: Player): (boolean, string)
 	if wait > 0 then
 		return false, "Your next free video is ready in " .. Format.Time(math.ceil(wait)) .. "."
 	end
-	if (retryAt[player] or 0) > os.clock() then
+	local hold = (retryAt[player] or 0) - os.clock()
+	if hold > 10 then
+		return false, "Videos aren't working right now. Try again in " .. Format.Time(math.ceil(hold)) .. "."
+	elseif hold > 0 then
 		return false, "Give it a moment, then try again!"
 	end
 	playing[player] = true
@@ -122,13 +132,14 @@ local function onWatchAd(player: Player): (boolean, string)
 		if completed then
 			retryAt[player] = nil
 			errorsInARow[player] = nil
+			player:SetAttribute("AdRetryAt", nil)
 		elseif ok then
-			retryAt[player] = os.clock() + RETRY_SECONDS
+			holdRetry(player, RETRY_SECONDS)
 			errorsInARow[player] = nil
 		else
 			local errors = (errorsInARow[player] or 0) + 1
 			errorsInARow[player] = errors
-			retryAt[player] = os.clock() + math.min(ERROR_RETRY_MAX_SECONDS, ERROR_RETRY_SECONDS * 2 ^ (errors - 1))
+			holdRetry(player, math.min(ERROR_RETRY_MAX_SECONDS, ERROR_RETRY_SECONDS * 2 ^ (errors - 1)))
 		end
 	end
 	if completed then

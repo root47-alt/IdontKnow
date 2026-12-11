@@ -4334,7 +4334,23 @@ scenario("ads", function()
 	expect(showsFor(ben) == 2, "the second video plays")
 	expect(#receiptsFor(ben) == 1 and cash(ben) == before, "a video closed early pays nothing")
 	expect(toastShown(ben, "before the end"), "and the player is told why")
-	expect(caption(ben) == "Free!", "and the button stays ready")
+	-- The server holds the next try for a few seconds, and says so: the button
+	-- counts the hold down, and taps during it don't ask Roblox for an ad.
+	expect(
+		type(ben:GetAttribute("AdRetryAt")) == "number" and ben:GetAttribute("AdRetryAt") > Runtime.Epoch + Runtime.Now(),
+		"the server tells the player's device how long the next try is held"
+	)
+	expect(watch and string.find(watch.Text, "Try again in %d:%d%d"), "the Watch button counts the hold down (" .. (watch and watch.Text or "?") .. ")")
+	expect(caption(ben) == "Video" and badge and not badge.Visible, "and the menu button doesn't say Free! meanwhile (" .. caption(ben) .. ")")
+	local heldChecks, heldInvokes = checksFor(ben), #remotesTo(ben, "WatchAd")
+	for _ = 1, 3 do
+		Runtime.Click(watch)
+		Runtime.Advance(0.5)
+	end
+	expect(
+		checksFor(ben) == heldChecks and #remotesTo(ben, "WatchAd") == heldInvokes and showsFor(ben) == 2,
+		"taps during the hold ask neither Roblox nor the server for a video"
+	)
 
 	-- A try that played no video to the end holds the next one for a few
 	-- seconds, so a client asking over and over (200 times in 10 seconds here)
@@ -4346,6 +4362,7 @@ scenario("ads", function()
 		"right after a video that didn't finish, the server asks the player to wait a moment: " .. tostring(early.Results and early.Results[3])
 	)
 	Runtime.Advance(10)
+	expect(caption(ben) == "Free!" and watch and string.find(watch.Text, "Watch video", 1, true), "after the hold the button is ready again (" .. caption(ben) .. ")")
 	local adSeconds = Runtime.AdSeconds
 	Runtime.AdSeconds = 0
 	Runtime.AdResult = "AdNotReady"
@@ -4381,6 +4398,10 @@ scenario("ads", function()
 	local soon = invoke(ben)
 	Runtime.Advance(1)
 	expect(soon.Done and soon.Results[2] == false and showsFor(ben) == showsBefore, "after an error the next try waits longer than a few seconds")
+	expect(
+		string.find(tostring(soon.Results[3]), "Try again in %d+s") ~= nil and watch and string.find(watch.Text, "Try again in", 1, true),
+		"a long hold is named, by the server and on the button: " .. tostring(soon.Results[3])
+	)
 	Runtime.Advance(20)
 	local later = invoke(ben)
 	Runtime.Advance(1)
@@ -4695,10 +4716,16 @@ scenario("ads", function()
 	Runtime.Advance(55)
 	local jonWatch = panel(jon, "Free Cash")
 	jonWatch = jonWatch and jonWatch:FindFirstChild("Watch", true)
-	Runtime.Click(menuButton(jon, "Video"))
-	Runtime.Advance(0.5)
+	-- Jon taps Watch the moment the window opens, while its own check with
+	-- Roblox is still running: the tap waits for the answer, then plays.
+	local jonChecks = checksFor(jon)
 	Runtime.AdResult = "ShowInterrupted"
+	Runtime.Click(menuButton(jon, "Video"))
+	Runtime.Advance(0.05)
 	Runtime.Click(jonWatch)
+	expect(checksFor(jon) == jonChecks + 1 and showsFor(jon) == 0, "(Jon taps Watch while the window's own check is running)")
+	Runtime.Advance(1.5)
+	expect(showsFor(jon) == 1, "a tap on Watch while the window's check is running plays one video once Roblox answers (" .. showsFor(jon) .. ")")
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	Runtime.AdResult = "ShowCompleted"
 	expect(showsFor(jon) == 1 and jon:GetAttribute("AdReadyAt") == nil, "(Jon closes his video early: no reward and no wait)")
@@ -4802,8 +4829,19 @@ scenario("ads", function()
 	Runtime.Click(danWatch)
 	Runtime.Advance(1)
 	expect(checksFor(dan) == danChecks, "tapping again straight away doesn't ask Roblox again")
+	-- The button is showing, so Roblox isn't asked again in the background,
+	-- though its last answer was "no ad". Opening the window asks, and brings
+	-- the badge back.
 	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
-	Runtime.Advance(15)
+	Runtime.Click(menuButton(dan, "Video")) -- closes the window
+	Runtime.Advance(11 * 60, 0.5)
+	expect(
+		shown(dan) and caption(dan) == "Video" and checksFor(dan) == danChecks,
+		"with the button showing, Roblox isn't asked in the background after a no-ad answer (" .. checksFor(dan) - danChecks .. " checks in 11 minutes)"
+	)
+	Runtime.Click(menuButton(dan, "Video"))
+	Runtime.Advance(0.5)
+	expect(checksFor(dan) == danChecks + 1 and caption(dan) == "Free!", "opening the window asks, and the button says Free! again (" .. caption(dan) .. ")")
 	Runtime.AdResult = "AdNotReady"
 	Runtime.Click(danWatch)
 	Runtime.Advance(Runtime.AdSeconds + 3)
@@ -4827,6 +4865,7 @@ scenario("ads", function()
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	Runtime.AdResult = "ShowCompleted"
 	expect(showsFor(dan) == 2, "and the next try plays (" .. showsFor(dan) .. " videos)")
+	Runtime.Advance(10)
 	-- Roblox saying it won't show this player ads after all hides the button
 	-- and closes the window.
 	Runtime.AdAvailabilityFor[4004] = "PlayerIneligible"

@@ -790,8 +790,8 @@ end
 -- Roblox asks games to check for an ad as close as possible to showing one,
 -- not all the time. So: one check early in a visit decides whether the button
 -- shows at all, then a check each time the window opens and one right before a
--- video plays. Only while Roblox has no ad just now (no fill) is it asked
--- again in the background, and then rarely.
+-- video plays. Only while the button is hidden because Roblox has no ad just
+-- now (no fill) is it asked again in the background, and then rarely.
 local AD_FIRST_CHECK = 45 -- seconds into a visit before the button can first show
 local AD_RETRY = 300 -- seconds between background checks while Roblox has no ad to show
 local AD_FRESH = 5 -- an answer this new isn't asked for again when the window opens
@@ -871,11 +871,18 @@ local function buildVideo(screen: ScreenGui)
 	local checking = false
 	local busy = false
 	local readyAt = 0 -- server time of the next ad reward (the "AdReadyAt" attribute)
+	-- Server time before which the server refuses another try, after a video
+	-- that didn't finish or couldn't play (the "AdRetryAt" attribute).
+	local retryAt = 0
 	local nextCheck = AD_FIRST_CHECK -- os.clock() of the next background check
 	local lastChecked = -math.huge -- os.clock() of Roblox's last answer
 
 	local function waitLeft(): number
 		return math.max(0, readyAt - Workspace:GetServerTimeNow())
+	end
+
+	local function holdLeft(): number
+		return math.max(0, retryAt - Workspace:GetServerTimeNow())
 	end
 
 	local watch: TextButton
@@ -901,13 +908,16 @@ local function buildVideo(screen: ScreenGui)
 			panel.Close()
 		end
 		local wait = waitLeft()
-		local ready = availability == "ready" and wait <= 0 and not busy
+		local hold = holdLeft()
+		local ready = availability == "ready" and wait <= 0 and hold <= 0 and not busy
 		Hud.SetBadge("Video", ready)
 		Hud.SetCaption("Video", if wait > 0 then clock(wait) elseif ready then "Free!" else "Video")
 		if busy then
 			Components.SetText(watch, "Playing...")
 		elseif wait > 0 then
 			Components.SetText(watch, "Next in " .. clock(wait))
+		elseif hold > 0 then
+			Components.SetText(watch, "Try again in " .. clock(hold))
 		elseif ready then
 			Components.SetText(watch, "▶ Watch video")
 		else
@@ -957,8 +967,8 @@ local function buildVideo(screen: ScreenGui)
 				task.wait(0.1)
 			end
 			busy = false
-			if waitLeft() > 0 or (availability ~= "ready" and availability ~= "later") then
-				return
+			if waitLeft() > 0 or holdLeft() > 0 or (availability ~= "ready" and availability ~= "later") then
+				return -- (during the server's hold Roblox isn't asked for an ad either)
 			end
 			if availability == "later" and os.clock() - lastChecked < AD_ASK_AGAIN then
 				-- Roblox has just said it has no ad: don't ask again on every tap.
@@ -990,10 +1000,14 @@ local function buildVideo(screen: ScreenGui)
 		readyAt = num("AdReadyAt")
 		refresh()
 	end)
+	player:GetAttributeChangedSignal("AdRetryAt"):Connect(function()
+		retryAt = num("AdRetryAt")
+		refresh()
+	end)
 	panel.OnOpen(function()
 		refresh()
 		-- The player is about to choose a video: see what Roblox has now.
-		if not busy and waitLeft() <= 0 and os.clock() - lastChecked >= AD_FRESH then
+		if not busy and waitLeft() <= 0 and holdLeft() <= 0 and os.clock() - lastChecked >= AD_FRESH then
 			task.spawn(check)
 		end
 	end)
@@ -1001,15 +1015,17 @@ local function buildVideo(screen: ScreenGui)
 		Components.Toggle(panel)
 	end)
 	readyAt = num("AdReadyAt")
+	retryAt = num("AdRetryAt")
 	nextCheck = os.clock() + AD_FIRST_CHECK
 	refresh()
 	task.spawn(function()
 		while availability ~= "never" do
 			task.wait(1)
-			-- In the background only before Roblox's first answer and while its
-			-- last one was "no ad right now".
-			local asks = availability == "unknown" or availability == "later"
-			if asks and not busy and waitLeft() <= 0 and os.clock() >= nextCheck then
+			-- In the background only before Roblox's first answer, and while the
+			-- button is hidden because its last one was "no ad right now". Once
+			-- the button shows, opening the window asks.
+			local asks = availability == "unknown" or (availability == "later" and not everReady)
+			if asks and not busy and waitLeft() <= 0 and holdLeft() <= 0 and os.clock() >= nextCheck then
 				check()
 			end
 			refresh()

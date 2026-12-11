@@ -149,11 +149,13 @@ players Roblox doesn't show ads to (for example under-13s).
 Roblox mostly recommends games that keep players playing and coming back, so
 the first goal is good numbers from a small, steady stream of players.
 
-- [ ] Make a **Share Link** for the game (Creator Hub docs → *Creator
-      Rewards* says how) and use it everywhere you point people at the game.
-      New and returning Roblox users who arrive through it earn you the
-      Audience Expansion Reward (step 3). Its results are under Creator
-      Dashboard → Analytics → **Share Links**.
+- [ ] Make a **Share Link** for the game: Creator Dashboard → **Creations**
+      → **Share Links** tab → **Experience Links** → *Create link*, enter a
+      campaign name, pick the game, then *Generate link* (Creator Hub docs →
+      *Share links*). Use it everywhere you point people at the game. New
+      and returning Roblox users who arrive through it earn you the Audience
+      Expansion Reward (step 3). Its results are under Creator Dashboard →
+      Analytics → **Share Links**.
 - [ ] Share the game with friends and ask them to play **together** (the friend
       bonus rewards this, and the in-game **Invite** button makes it one tap).
 - [ ] Optional, free: turn on Roblox's **Referral Rewards banner**. The game
