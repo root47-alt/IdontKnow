@@ -1720,8 +1720,9 @@ scenario("pass_prompts", function()
 	-- pass still turns on, with thanks and no "could not confirm" message.
 	-- Roblox never shows Dee's: after the second look it isn't checked any
 	-- more, and she is told. Eve's is reported a third time during the second
-	-- look and Roblox shows it only after that: it is checked a third time,
-	-- and her pass turns on.
+	-- look, and Roblox shows it only after that: a purchase reported again
+	-- gets one more look, not more, so she is told too. Reported once more,
+	-- her purchase is confirmed afresh and her pass turns on.
 	local function callsSince(userId: number, since: number): number
 		local count = 0
 		for _, call in Runtime.PassCalls do
@@ -1767,7 +1768,9 @@ scenario("pass_prompts", function()
 	end, 60)
 	Runtime.Advance(0.5)
 	local eveEarly = eve:GetAttribute("Pass_DoubleCash") ~= true and notified(dee, NOT_CONFIRMED) == 1
+	local eveTold = notified(eve, NOT_CONFIRMED) == 1
 	Runtime.OwnedPasses[2117] = { [TEST_IDS.DoubleCash] = true }
+	finished(eve, "DoubleCash", true)
 	Runtime.Advance(30)
 	local deeCalls = callsSince(2116, slowBought)
 	Runtime.Advance(60)
@@ -1792,10 +1795,11 @@ scenario("pass_prompts", function()
 		string.format("a purchase reported twice that Roblox never shows is checked once more, then no longer (%d checks)", deeCalls)
 	)
 	expect(
-		eve:GetAttribute("Pass_DoubleCash") == true
+		eveTold
+			and eve:GetAttribute("Pass_DoubleCash") == true
 			and notified(eve, "Thank you! 2x Cash is now active!") == 1
-			and notified(eve, NOT_CONFIRMED) == 0,
-		"a purchase reported again during its second look is checked once more after it"
+			and notified(eve, NOT_CONFIRMED) == 1,
+		"a purchase gets one more look however often it is reported meanwhile, and is confirmed afresh when reported after that"
 	)
 	for _, buyer in { cal, dot, dee, eve } do
 		Runtime.RemovePlayer(buyer)
@@ -1836,15 +1840,16 @@ scenario("pass_prompts", function()
 
 	-- Gil joins while Roblox can't check passes. Roblox is back when he buys
 	-- 2x Cash and claims his daily reward, but slow to show the purchase: the
-	-- confirmation gives up, then Roblox reports the purchase again. That
-	-- report doesn't cancel the reward's top-up: the reward is topped up once
-	-- the purchase is confirmed.
+	-- confirmation gives up. Roblox then shows the purchase and reports it
+	-- again: his pass turns on, with thanks, but the reward stays as it was
+	-- paid. (A faked report followed by a real purchase would look the same,
+	-- and that reward would be from before the purchase.)
 	Runtime.PassOutageUntil = math.huge
 	store["Player_2119"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
 	local gil = Runtime.AddPlayer({ Name = "Gil", UserId = 2119 })
 	Runtime.AdvanceUntil(function()
-		return gil:GetAttribute("DataLoaded") == true
-	end, 30)
+		return notified(gil, "Roblox is slow right now") > 0
+	end, 60)
 	-- Just after a background pass check (the next one is a minute away).
 	Runtime.Advance(nextCheck(2119) + 1 - Runtime.Now())
 	Runtime.PassOutageUntil = 0
@@ -1862,22 +1867,143 @@ scenario("pass_prompts", function()
 	local gilWaited = gil:GetAttribute("Pass_DoubleCash") ~= true and notified(gil, "for your daily reward") == 0
 	Runtime.OwnedPasses[2119] = { [TEST_IDS.DoubleCash] = true }
 	finished(gil, "DoubleCash", true)
-	Runtime.Advance(15)
+	Runtime.Advance(70) -- past the next background check too
 	expect(gilClaimed and gilPaid > 0 and gilWaited, "(Gil's purchase is reported again after its confirmation gave up)")
 	expect(
 		gil:GetAttribute("Pass_DoubleCash") == true
 			and notified(gil, "Thank you! 2x Cash is now active!") == 1
-			and notified(gil, "for your daily reward") == 1
-			and cash(gil) - gilBefore >= 2 * gilPaid - 1,
-		string.format("a purchase reported again after its confirmation gave up still tops up a reward claimed meanwhile (paid %d, now %d)", gilPaid, cash(gil) - gilBefore)
+			and notified(gil, "for your daily reward") == 0
+			and cash(gil) - gilBefore == gilPaid,
+		string.format(
+			"a purchase reported again after its confirmation gave up turns the pass on, without topping up rewards paid during that confirmation (paid %d, now %d)",
+			gilPaid,
+			cash(gil) - gilBefore
+		)
 	)
 	Runtime.RemovePlayer(gil)
+
+	-- Faked purchase reports. Kip, back after 12 hours, fakes a Night Shift
+	-- purchase report the moment he joins (an exploit can send one), so his
+	-- offline earnings are paid while it is being confirmed. Roblox shows no
+	-- purchase, and he is told. When he then really buys Night Shift, his
+	-- offline earnings (from before that purchase) are not topped up for it.
+	local function joinFaking(name: string, userId: number, passKey: string): any
+		local now = Runtime.Epoch + math.floor(Runtime.Now())
+		store["Player_" .. userId] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = now - 12 * 3600 } }
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
+		finished(player, passKey, true) -- before Roblox has answered about any pass
+		Runtime.AdvanceUntil(function()
+			return #remotesTo(player, "OfflineEarnings") > 0
+		end, 60)
+		return player
+	end
+	local kip = joinFaking("Kip", 2122, "NightShift")
+	local kipOffline = remotesTo(kip, "OfflineEarnings")[1].Args[1]
+	local kipEarly = notified(kip, NOT_CONFIRMED) == 0
+	Runtime.AdvanceUntil(function()
+		return notified(kip, NOT_CONFIRMED) > 0
+	end, 60)
+	Runtime.Advance(3)
+	local kipTold = notified(kip, NOT_CONFIRMED) == 1 and kip:GetAttribute("Pass_NightShift") ~= true
+	local kipBank = bankOf(kip)
+	Runtime.OwnedPasses[2122] = { [TEST_IDS.NightShift] = true }
+	finished(kip, "NightShift", true)
+	Runtime.Advance(10)
+	expect(kipOffline > 0 and kipEarly and kipTold, "(Kip's offline earnings are paid while his faked report is being confirmed, and it isn't)")
+	expect(
+		kip:GetAttribute("Pass_NightShift") == true
+			and notified(kip, "Thank you! Night Shift is now active!") == 1
+			and notified(kip, "for your offline earnings") == 0
+			and bankOf(kip) < kipBank + kipOffline,
+		string.format(
+			"a real purchase after a faked report doesn't top up rewards paid while that report was being confirmed (offline %d, bank %d, now %d)",
+			kipOffline,
+			kipBank,
+			bankOf(kip)
+		)
+	)
+	Runtime.RemovePlayer(kip)
+
+	-- Lux does the same, and sends the faked report again every 4 seconds. A
+	-- confirmation gets one more look however often the purchase is reported
+	-- meanwhile, so it gives up, and a minute later his real purchase doesn't
+	-- top up his offline earnings either.
+	local lux = joinFaking("Lux", 2123, "NightShift")
+	local luxOffline = remotesTo(lux, "OfflineEarnings")[1].Args[1]
+	for _ = 1, 15 do
+		Runtime.Advance(4)
+		finished(lux, "NightShift", true)
+	end
+	local luxTold = notified(lux, NOT_CONFIRMED)
+	local luxBank = bankOf(lux)
+	Runtime.OwnedPasses[2123] = { [TEST_IDS.NightShift] = true }
+	finished(lux, "NightShift", true)
+	Runtime.Advance(15)
+	expect(luxOffline > 0 and luxTold >= 1, string.format("(Lux's faked reports aren't confirmed: told %d times)", luxTold))
+	expect(
+		lux:GetAttribute("Pass_NightShift") == true
+			and notified(lux, "Thank you! Night Shift is now active!") == 1
+			and notified(lux, "for your offline earnings") == 0
+			and bankOf(lux) < luxBank + luxOffline,
+		string.format("repeating a faked report doesn't keep rewards waiting for a real purchase (offline %d, bank %d, now %d)", luxOffline, luxBank, bankOf(lux))
+	)
+	Runtime.RemovePlayer(lux)
+
+	-- Mo fakes a 2x Cash purchase report the moment he joins. Roblox shows no
+	-- purchase, which settles 2x Cash for this session: the daily reward he
+	-- claims next doesn't wait on it, so buying the pass on the game's web
+	-- page then doesn't top that reward up.
+	store["Player_2124"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local mo = Runtime.AddPlayer({ Name = "Mo", UserId = 2124 })
+	finished(mo, "DoubleCash", true) -- before Roblox has answered about any pass
+	Runtime.AdvanceUntil(function()
+		return notified(mo, NOT_CONFIRMED) > 0
+	end, 60)
+	local moBefore = cash(mo)
+	local moClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(mo)
+	end, 5)
+	local moPaid = cash(mo) - moBefore
+	Runtime.OwnedPasses[2124] = { [TEST_IDS.DoubleCash] = true } -- bought on the web page
+	Runtime.Advance(130)
+	expect(moClaimed and moPaid > 0, "(Mo claims his daily reward after his faked report wasn't confirmed)")
+	expect(
+		notified(mo, "for your daily reward") == 0 and cash(mo) - moBefore == moPaid,
+		string.format("a reward claimed after a faked report wasn't confirmed isn't topped up for a later purchase (paid %d, now %d)", moPaid, cash(mo) - moBefore)
+	)
+	Runtime.RemovePlayer(mo)
+
+	-- Nell fakes a 2x Cash purchase report just as one of Roblox's answers
+	-- fails: the first look at it fails, the next two say "not owned". Roblox
+	-- could be reached, so the report isn't trusted.
+	store["Player_2125"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local nell = Runtime.AddPlayer({ Name = "Nell", UserId = 2125 })
+	Runtime.AdvanceUntil(function()
+		return nell:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(2)
+	local nellFaked = Runtime.Now()
+	Runtime.PassOutageUntil = nellFaked + 1
+	finished(nell, "DoubleCash", true)
+	Runtime.Advance(15)
+	Runtime.PassOutageUntil = 0
+	expect(callsSince(2125, nellFaked) == 3, string.format("(Roblox is asked about Nell's purchase 3 times: %d)", callsSince(2125, nellFaked)))
+	expect(
+		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 1 and notified(nell, "Thank you!") == 0,
+		"a faked report isn't trusted because one of Roblox's answers failed, once it has said the pass isn't owned"
+	)
+	Runtime.RemovePlayer(nell)
 
 	noUnexpectedWarnings("pass_prompts", {
 		"Could not check pass",
 		"Could not confirm pass DoubleCash for Dot",
 		"Could not confirm pass DoubleCash for Dee",
+		"Could not confirm pass DoubleCash for Eve",
 		"Could not confirm pass DoubleCash for Gil",
+		"Could not confirm pass NightShift for Kip",
+		"Could not confirm pass NightShift for Lux",
+		"Could not confirm pass DoubleCash for Mo",
+		"Could not confirm pass DoubleCash for Nell",
 	})
 	report("pass_prompts")
 end)

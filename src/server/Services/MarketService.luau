@@ -72,19 +72,16 @@ local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has been thanked for, so a repeated purchase event is
 -- thanked and announced only once.
 local thanked: { [Player]: { [string]: boolean } } = {}
--- Passes each player's purchase has been reported for this session. Rewards
--- paid before the first report are settled then, so a later report (Roblox
--- repeating it after its confirmation gave up, say) leaves rewards paid since
--- waiting for the purchase to be confirmed.
-local reported: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has a purchase prompt open for (the shop says so just
 -- before it opens one), and "owned" answers about them that wait for the
 -- purchase event to say whether that prompt bought the pass.
 local prompting: { [Player]: { [string]: boolean } } = {}
 local held: { [Player]: { [string]: boolean } } = {}
 -- Pass purchases being confirmed with Roblox right now. Again: the purchase
--- was reported again meanwhile, so if Roblox doesn't show it yet, it is
--- checked once more.
+-- was reported again meanwhile, so if Roblox doesn't show it yet, it gets one
+-- more look. Only one: rewards paid during a confirmation are topped up if it
+-- succeeds, so a client repeating a faked report must not keep one going
+-- until a real purchase comes along.
 type Confirming = { Again: boolean }
 local confirming: { [Player]: { [string]: Confirming } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
@@ -406,9 +403,11 @@ end
 
 -- Confirms a pass purchase with Roblox before granting it, so a faked purchase
 -- event cannot hand out perks. If Roblox cannot be reached the purchase event
--- is trusted, so paying players are never left waiting.
+-- is trusted, so paying players are never left waiting. Only if it can't be
+-- reached at all: once it has said "not owned", a failed request (which a
+-- busy server can cause) doesn't turn a faked report into a free pass.
 local function confirmPass(player: Player, passId: number): boolean
-	local unreachable = false
+	local reached = false
 	for attempt = 1, 3 do
 		local ok, owns = pcall(function()
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
@@ -416,7 +415,7 @@ local function confirmPass(player: Player, passId: number): boolean
 		if ok and owns then
 			return true
 		end
-		unreachable = unreachable or not ok
+		reached = reached or ok
 		if player.Parent ~= Players then
 			return false
 		end
@@ -424,7 +423,7 @@ local function confirmPass(player: Player, passId: number): boolean
 			task.wait(attempt * 2)
 		end
 	end
-	return unreachable
+	return not reached
 end
 
 -- Waits until the first check of the player's game passes has finished: a
@@ -666,7 +665,7 @@ function MarketService.Start()
 		end
 		-- The same purchase reported again while it is being confirmed: the
 		-- first report finishes the job (rewards paid since are topped up
-		-- then), and checks once more if Roblox doesn't show the purchase yet.
+		-- then), and looks once more if Roblox doesn't show the purchase yet.
 		local busy = confirming[player]
 		local running = busy and busy[key]
 		if running then
@@ -675,14 +674,9 @@ function MarketService.Start()
 		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
 		-- before asking Roblox, so a background pass check that sees the new
-		-- pass first can't count it for those rewards either. Only at the first
-		-- report: rewards paid after it came after the purchase.
-		local seen = reported[player] or {}
-		reported[player] = seen
-		local first = not seen[key]
-		seen[key] = true
+		-- pass first can't count it for those rewards either.
 		local unknown = unknownPasses[player]
-		if first and (wasHeld or (unknown and unknown[key])) then
+		if wasHeld or (unknown and unknown[key]) then
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
@@ -691,8 +685,7 @@ function MarketService.Start()
 			local run: Confirming = { Again = false }
 			buying[key] = run
 			local confirmed = confirmPass(player, passId)
-			while not confirmed and run.Again and player.Parent == Players do
-				run.Again = false
+			if not confirmed and run.Again and player.Parent == Players then
 				confirmed = confirmPass(player, passId)
 			end
 			buying[key] = nil
@@ -700,14 +693,20 @@ function MarketService.Start()
 				confirming[player] = nil
 			end
 			if not confirmed then
-				-- Rewards paid meanwhile keep waiting for this purchase. Roblox
-				-- reporting it again tops them up once it is confirmed (as does
-				-- the background check, if Roblox has yet to answer about the
-				-- pass); otherwise they stay as they were paid.
 				warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
-				if player.Parent == Players then
-					TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
+				if player.Parent ~= Players then
+					return
 				end
+				-- Roblox says the player doesn't own the pass, and that settles
+				-- it: rewards paid while it was being confirmed stay as they
+				-- were paid. A purchase reported after this is confirmed afresh,
+				-- without topping them up: they may be from before it (if this
+				-- report was faked, say).
+				if unknown and unknown[key] then
+					unknown[key] = nil
+				end
+				settleTopUps(player, { [key] = false })
+				TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
 				return
 			end
 			if player.Parent ~= Players then
@@ -769,7 +768,6 @@ function MarketService.Start()
 		unknownPasses[player] = nil
 		topUps[player] = nil
 		thanked[player] = nil
-		reported[player] = nil
 		toldOnTheWay[player] = nil
 		unannounced[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
