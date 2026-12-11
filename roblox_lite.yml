@@ -1,0 +1,31 @@
+---
+# Minimal Roblox globals for selene (the full API is checked by luau-lsp).
+base: luau
+globals:
+  game: {any: true}
+  workspace: {any: true}
+  script: {any: true}
+  Instance: {any: true}
+  Vector3: {any: true}
+  Vector2: {any: true}
+  CFrame: {any: true}
+  Color3: {any: true}
+  ColorSequence: {any: true}
+  ColorSequenceKeypoint: {any: true}
+  NumberSequence: {any: true}
+  NumberSequenceKeypoint: {any: true}
+  NumberRange: {any: true}
+  UDim: {any: true}
+  UDim2: {any: true}
+  TweenInfo: {any: true}
+  Enum: {any: true}
+  task: {any: true}
+  typeof: {any: true}
+  Font: {any: true}
+  Ray: {any: true}
+  Rect: {any: true}
+  PhysicalProperties: {any: true}
+  BrickColor: {any: true}
+  DateTime: {any: true}
+  tick: {any: true}
+  warn: {any: true}

@@ -1,0 +1,439 @@
+--!strict
+--[[
+	PlotService
+	===========
+	Hands every player a factory plot, builds the items they own (cloned from
+	ServerStorage.Templates), shows the buy buttons they can afford to unlock
+	next, and reports button / collector touches to TycoonService.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Catalog = require(Shared:WaitForChild("Catalog"))
+local Format = require(Shared:WaitForChild("Format"))
+local Logic = require(Shared:WaitForChild("Logic"))
+local Net = require(Shared:WaitForChild("Net"))
+
+type PlayerData = Logic.PlayerData
+
+type Plot = {
+	Id: number,
+	Model: Model,
+	Origin: BasePart,
+	Items: Folder,
+	Buttons: Folder,
+	Owner: Player?,
+}
+
+local PlotService = {}
+
+-- Set by TycoonService.
+PlotService.OnButtonTouched = nil :: ((player: Player, itemId: string) -> ())?
+PlotService.OnCollectTouched = nil :: ((player: Player) -> ())?
+PlotService.OnPlotAssigned = nil :: ((player: Player) -> ())?
+
+local plots: { Plot } = {}
+local plotByPlayer: { [Player]: Plot } = {}
+local waiting: { Player } = {}
+local templates: Folder
+local touchDebounce: { [Player]: { [string]: number } } = {}
+local wrongPlotNotice: { [Player]: number } = {}
+
+local BUTTON_COLOR = Color3.fromRGB(80, 230, 120)
+local BUTTON_RIM = Color3.fromRGB(40, 44, 60)
+local FREE_TEXT = "FREE"
+
+local function playerFromHit(hit: BasePart): Player?
+	local model = hit:FindFirstAncestorOfClass("Model")
+	if not model then
+		return nil
+	end
+	local player = Players:GetPlayerFromCharacter(model)
+	if not player then
+		return nil
+	end
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return nil
+	end
+	return player
+end
+
+local function debounce(player: Player, key: string, seconds: number): boolean
+	local map = touchDebounce[player]
+	if not map then
+		map = {}
+		touchDebounce[player] = map
+	end
+	local now = os.clock()
+	if map[key] and now - map[key] < seconds then
+		return false
+	end
+	map[key] = now
+	return true
+end
+
+local function notifyWrongPlot(player: Player, plot: Plot)
+	local last = wrongPlotNotice[player]
+	if last and os.clock() - last < 6 then
+		return
+	end
+	wrongPlotNotice[player] = os.clock()
+	local own = plotByPlayer[player]
+	local ownerName = if plot.Owner then plot.Owner.DisplayName else "nobody"
+	local text = string.format("This factory belongs to %s!", ownerName)
+	if own then
+		text ..= " Yours is Factory #" .. tostring(own.Id) .. "."
+	end
+	Net.Event("Notify"):FireClient(player, text, "error")
+end
+
+---------------------------------------------------------------------------
+-- Owner sign
+---------------------------------------------------------------------------
+
+local function setSign(plot: Plot)
+	local text = if plot.Owner then plot.Owner.DisplayName .. "'s Slime Factory" else "Empty Factory"
+	plot.Model:SetAttribute("OwnerUserId", if plot.Owner then plot.Owner.UserId else 0)
+	plot.Model:SetAttribute("OwnerName", if plot.Owner then plot.Owner.DisplayName else "")
+	for _, d in plot.Model:GetDescendants() do
+		if d:IsA("TextLabel") and d.Name == "OwnerLabel" then
+			d.Text = text
+		end
+	end
+end
+
+---------------------------------------------------------------------------
+-- Building
+---------------------------------------------------------------------------
+
+local function buildItem(plot: Plot, itemId: string, fresh: boolean)
+	if plot.Items:FindFirstChild(itemId) then
+		return
+	end
+	local template = templates:FindFirstChild(itemId)
+	if not template or not template:IsA("Model") then
+		warn("[PlotService] Missing template for item " .. itemId)
+		return
+	end
+	local model = template:Clone()
+	model:PivotTo(plot.Origin.CFrame)
+	model:SetAttribute("Fresh", fresh)
+	model.Parent = plot.Items
+end
+
+local function makeButton(plot: Plot, item: Catalog.Item)
+	local pos = item.Button :: { number }
+	local origin = plot.Origin.CFrame
+	local flat = CFrame.Angles(0, 0, math.rad(90))
+
+	local model = Instance.new("Model")
+	model.Name = item.Id
+	model:SetAttribute("ItemId", item.Id)
+	model:SetAttribute("Price", item.Price)
+
+	local rim = Instance.new("Part")
+	rim.Name = "Rim"
+	rim.Shape = Enum.PartType.Cylinder
+	rim.Size = Vector3.new(0.5, 5.6, 5.6)
+	rim.CFrame = origin * CFrame.new(pos[1], 0.25, pos[2]) * flat
+	rim.Color = BUTTON_RIM
+	rim.Material = Enum.Material.SmoothPlastic
+	rim.Anchored = true
+	rim.CanCollide = false
+	rim.CanQuery = false
+	rim.Parent = model
+
+	local pad = Instance.new("Part")
+	pad.Name = "Pad"
+	pad.Shape = Enum.PartType.Cylinder
+	pad.Size = Vector3.new(0.6, 4.6, 4.6)
+	pad.CFrame = origin * CFrame.new(pos[1], 0.35, pos[2]) * flat
+	pad.Color = BUTTON_COLOR
+	pad.Material = Enum.Material.Neon
+	pad.Anchored = true
+	pad.CanCollide = false
+	pad.Parent = model
+
+	local anchor = Instance.new("Attachment")
+	anchor.Name = "GuideTarget"
+	anchor.Parent = pad
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "Label"
+	gui.Adornee = pad
+	gui.Size = UDim2.fromScale(9, 3.2)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, 3.6, 0)
+	gui.MaxDistance = 70
+	gui.LightInfluence = 0
+	gui.Parent = pad
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Name = "ItemName"
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Size = UDim2.fromScale(1, 0.5)
+	nameLabel.Font = Enum.Font.FredokaOne
+	nameLabel.TextScaled = true
+	nameLabel.TextColor3 = Color3.new(1, 1, 1)
+	nameLabel.TextStrokeTransparency = 0.2
+	nameLabel.Text = item.Name
+	nameLabel.Parent = gui
+
+	local priceLabel = Instance.new("TextLabel")
+	priceLabel.Name = "Price"
+	priceLabel.BackgroundTransparency = 1
+	priceLabel.Position = UDim2.fromScale(0, 0.5)
+	priceLabel.Size = UDim2.fromScale(1, 0.5)
+	priceLabel.Font = Enum.Font.FredokaOne
+	priceLabel.TextScaled = true
+	priceLabel.TextColor3 = Color3.fromRGB(120, 255, 140)
+	priceLabel.TextStrokeTransparency = 0.2
+	priceLabel.Text = if item.Price <= 0 then FREE_TEXT else Format.Money(item.Price)
+	priceLabel.Parent = gui
+
+	pad.Touched:Connect(function(hit)
+		local player = playerFromHit(hit)
+		if not player then
+			return
+		end
+		if plot.Owner ~= player then
+			notifyWrongPlot(player, plot)
+			return
+		end
+		if not debounce(player, item.Id, 0.6) then
+			return
+		end
+		local callback = PlotService.OnButtonTouched
+		if callback then
+			callback(player, item.Id)
+		end
+	end)
+
+	model.Parent = plot.Buttons
+end
+
+local function clearPlot(plot: Plot)
+	plot.Items:ClearAllChildren()
+	plot.Buttons:ClearAllChildren()
+	plot.Model:SetAttribute("Bank", 0)
+	plot.Model:SetAttribute("Rebirths", 0)
+end
+
+---------------------------------------------------------------------------
+-- Public API
+---------------------------------------------------------------------------
+
+function PlotService.GetPlot(player: Player): Plot?
+	return plotByPlayer[player]
+end
+
+function PlotService.GetPlotModel(player: Player): Model?
+	local plot = plotByPlayer[player]
+	return if plot then plot.Model else nil
+end
+
+-- Shows exactly the buttons the player may buy next.
+function PlotService.RefreshButtons(player: Player, data: PlayerData)
+	local plot = plotByPlayer[player]
+	if not plot then
+		return
+	end
+	local wanted: { [string]: boolean } = {}
+	for _, item in Catalog.Items do
+		if Logic.IsUnlocked(data, item) then
+			wanted[item.Id] = true
+		end
+	end
+	for _, child in plot.Buttons:GetChildren() do
+		if not wanted[child.Name] then
+			child:Destroy()
+		end
+	end
+	for id in wanted do
+		if not plot.Buttons:FindFirstChild(id) then
+			local item = Catalog.Get(id)
+			if item then
+				makeButton(plot, item)
+			end
+		end
+	end
+end
+
+-- Builds one newly bought item (with the client's build animation).
+function PlotService.BuildItem(player: Player, itemId: string)
+	local plot = plotByPlayer[player]
+	if plot then
+		buildItem(plot, itemId, true)
+	end
+end
+
+-- Rebuilds the whole plot from save data (on join and after a rebirth).
+function PlotService.Rebuild(player: Player, data: PlayerData)
+	local plot = plotByPlayer[player]
+	if not plot then
+		return
+	end
+	clearPlot(plot)
+	for _, item in Catalog.Items do
+		if data.Owned[item.Id] then
+			buildItem(plot, item.Id, false)
+		end
+	end
+	plot.Model:SetAttribute("Rebirths", data.Rebirths)
+	PlotService.RefreshButtons(player, data)
+end
+
+function PlotService.SetBank(player: Player, amount: number)
+	local plot = plotByPlayer[player]
+	if plot then
+		plot.Model:SetAttribute("Bank", math.floor(amount))
+	end
+end
+
+function PlotService.TeleportHome(player: Player)
+	local plot = plotByPlayer[player]
+	local character = player.Character
+	if not plot or not character then
+		return
+	end
+	local spawn = plot.Model:FindFirstChild("Spawn")
+	if spawn and spawn:IsA("BasePart") then
+		character:PivotTo(spawn.CFrame + Vector3.new(0, 3.5, 0))
+	end
+end
+
+local function onCharacterAdded(player: Player, character: Model)
+	character:WaitForChild("HumanoidRootPart", 10)
+	task.wait(0.1)
+	if character.Parent and plotByPlayer[player] then
+		PlotService.TeleportHome(player)
+	end
+end
+
+local function assign(player: Player): boolean
+	for _, plot in plots do
+		if plot.Owner == nil then
+			plot.Owner = player
+			plotByPlayer[player] = plot
+			clearPlot(plot)
+			setSign(plot)
+			player:SetAttribute("PlotId", plot.Id)
+			if player.Character then
+				task.spawn(PlotService.TeleportHome, player)
+			end
+			-- Let TycoonService build the plot if the save is already loaded.
+			task.defer(function()
+				local callback = PlotService.OnPlotAssigned
+				if callback and plotByPlayer[player] == plot then
+					callback(player)
+				end
+			end)
+			return true
+		end
+	end
+	return false
+end
+
+local function release(player: Player)
+	local plot = plotByPlayer[player]
+	plotByPlayer[player] = nil
+	touchDebounce[player] = nil
+	wrongPlotNotice[player] = nil
+	local index = table.find(waiting, player)
+	if index then
+		table.remove(waiting, index)
+	end
+	if not plot then
+		return
+	end
+	plot.Owner = nil
+	clearPlot(plot)
+	setSign(plot)
+	-- Somebody waiting for a plot? (Only happens if the server holds more
+	-- players than there are plots.)
+	local nextPlayer = table.remove(waiting, 1)
+	if nextPlayer and nextPlayer.Parent == Players then
+		assign(nextPlayer)
+	end
+end
+
+function PlotService.Start()
+	local folder = Workspace:WaitForChild("Plots")
+	templates = ServerStorage:WaitForChild("Templates") :: Folder
+
+	-- Templates are modelled around the plot origin (0, 0, 0).
+	for _, template in templates:GetChildren() do
+		if template:IsA("Model") then
+			template.WorldPivot = CFrame.new()
+		end
+	end
+
+	for _, model in folder:GetChildren() do
+		if model:IsA("Model") then
+			local origin = model:FindFirstChild("Origin")
+			local items = model:FindFirstChild("Items")
+			local buttons = model:FindFirstChild("Buttons")
+			if origin and origin:IsA("BasePart") and items and items:IsA("Folder") and buttons and buttons:IsA("Folder") then
+				local id = model:GetAttribute("PlotId")
+				table.insert(plots, {
+					Id = if type(id) == "number" then id else #plots + 1,
+					Model = model,
+					Origin = origin,
+					Items = items,
+					Buttons = buttons,
+					Owner = nil,
+				})
+			else
+				warn("[PlotService] Plot is missing parts: " .. model:GetFullName())
+			end
+		end
+	end
+	table.sort(plots, function(a: Plot, b: Plot): boolean
+		return a.Id < b.Id
+	end)
+
+	for _, plot in plots do
+		clearPlot(plot)
+		setSign(plot)
+		local pad = plot.Model:FindFirstChild("CollectPad")
+		if pad and pad:IsA("BasePart") then
+			pad.Touched:Connect(function(hit)
+				local player = playerFromHit(hit)
+				if not player or plot.Owner ~= player then
+					return
+				end
+				if not debounce(player, "Collect", 0.5) then
+					return
+				end
+				local callback = PlotService.OnCollectTouched
+				if callback then
+					callback(player)
+				end
+			end)
+		end
+	end
+
+	local function onPlayerAdded(player: Player)
+		if not assign(player) then
+			table.insert(waiting, player)
+		end
+		player.CharacterAdded:Connect(function(character)
+			onCharacterAdded(player, character)
+		end)
+		if player.Character then
+			task.spawn(onCharacterAdded, player, player.Character)
+		end
+	end
+
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	Players.PlayerRemoving:Connect(release)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+end
+
+return PlotService

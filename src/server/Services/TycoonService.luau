@@ -1,0 +1,358 @@
+--!strict
+--[[
+	TycoonService
+	=============
+	The heart of the game on the server: income ticks, buying items, collecting
+	cash, rebirths, the stats the client UI reads (player attributes), the
+	leaderboard on the player list and the name tags above heads.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Format = require(Shared:WaitForChild("Format"))
+local Logic = require(Shared:WaitForChild("Logic"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local Services = script.Parent
+local DataService = require(Services:WaitForChild("DataService"))
+local PlotService = require(Services:WaitForChild("PlotService"))
+
+type PlayerData = Logic.PlayerData
+type Context = Logic.Context
+
+export type PassKey = "DoubleCash" | "AutoCollect" | "TurboDroppers" | "VIP" | "NightShift"
+
+local TycoonService = {}
+
+local contexts: { [Player]: Context } = {}
+local passes: { [Player]: { [string]: boolean } } = {}
+local lastError: { [Player]: number } = {}
+local lastRemote: { [Player]: { [string]: number } } = {}
+
+local notifyRemote: RemoteEvent
+local announceRemote: RemoteEvent
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+
+local function rateLimit(player: Player, key: string, seconds: number): boolean
+	local map = lastRemote[player]
+	if not map then
+		map = {}
+		lastRemote[player] = map
+	end
+	local now = os.clock()
+	if map[key] and now - map[key] < seconds then
+		return false
+	end
+	map[key] = now
+	return true
+end
+
+function TycoonService.Notify(player: Player, text: string, kind: string?)
+	notifyRemote:FireClient(player, text, kind or "info")
+end
+
+function TycoonService.Announce(text: string)
+	announceRemote:FireAllClients(text)
+end
+
+function TycoonService.GetContext(player: Player): Context
+	local ctx = contexts[player]
+	if not ctx then
+		ctx = Logic.NewContext()
+		contexts[player] = ctx
+	end
+	return ctx
+end
+
+function TycoonService.HasPass(player: Player, key: PassKey): boolean
+	local owned = passes[player]
+	return owned ~= nil and owned[key] == true
+end
+
+local function ensureLeaderstats(player: Player): (IntValue, StringValue)
+	local folder = player:FindFirstChild("leaderstats")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "leaderstats"
+		local rebirths = Instance.new("IntValue")
+		rebirths.Name = "Rebirths"
+		rebirths.Parent = folder
+		local cash = Instance.new("StringValue")
+		cash.Name = "Cash"
+		cash.Value = "$0"
+		cash.Parent = folder
+		folder.Parent = player
+	end
+	return (folder :: Instance):WaitForChild("Rebirths") :: IntValue, (folder :: Instance):WaitForChild("Cash") :: StringValue
+end
+
+local function updateNameTag(player: Player)
+	local character = player.Character
+	if not character then
+		return
+	end
+	local head = character:FindFirstChild("Head")
+	if not head or not head:IsA("BasePart") then
+		return
+	end
+	local data = DataService.Get(player)
+	local vip = TycoonService.HasPass(player, "VIP")
+	local tag = head:FindFirstChild("NameTag")
+	if not tag then
+		local gui = Instance.new("BillboardGui")
+		gui.Name = "NameTag"
+		gui.Size = UDim2.fromOffset(220, 56)
+		gui.StudsOffset = Vector3.new(0, 2.6, 0)
+		gui.MaxDistance = 90
+		gui.LightInfluence = 0
+		gui.ResetOnSpawn = false
+
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Name = "PlayerName"
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Size = UDim2.new(1, 0, 0.55, 0)
+		nameLabel.Font = Enum.Font.FredokaOne
+		nameLabel.TextScaled = true
+		nameLabel.TextStrokeTransparency = 0.3
+		nameLabel.Parent = gui
+
+		local info = Instance.new("TextLabel")
+		info.Name = "Info"
+		info.BackgroundTransparency = 1
+		info.Position = UDim2.fromScale(0, 0.55)
+		info.Size = UDim2.new(1, 0, 0.45, 0)
+		info.Font = Enum.Font.FredokaOne
+		info.TextScaled = true
+		info.TextColor3 = Color3.fromRGB(140, 255, 150)
+		info.TextStrokeTransparency = 0.3
+		info.Parent = gui
+
+		gui.Parent = head
+		tag = gui
+	end
+	local gui = tag :: BillboardGui
+	local nameLabel = gui:FindFirstChild("PlayerName") :: TextLabel
+	local info = gui:FindFirstChild("Info") :: TextLabel
+	nameLabel.Text = if vip then "👑 " .. player.DisplayName else player.DisplayName
+	nameLabel.TextColor3 = if vip then Color3.fromRGB(255, 215, 70) else Color3.new(1, 1, 1)
+	local rebirths = if data then data.Rebirths else 0
+	info.Text = if rebirths > 0 then "♻️ Rebirth " .. tostring(rebirths) else "🟢 Slime Rookie"
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	end
+end
+
+-- Pushes the latest numbers to the player's attributes (the client UI reads them).
+function TycoonService.Refresh(player: Player)
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local ctx = TycoonService.GetContext(player)
+	local income = Logic.IncomePerSecond(data, ctx, true)
+	player:SetAttribute("Cash", data.Cash)
+	player:SetAttribute("Income", income)
+	player:SetAttribute("Multiplier", Logic.Multiplier(data, ctx, true))
+	player:SetAttribute("Rebirths", data.Rebirths)
+	player:SetAttribute("RebirthPrice", Logic.RebirthPrice(data.Rebirths))
+	player:SetAttribute("NextRebirthMultiplier", Logic.RebirthMultiplier(data.Rebirths + 1))
+	player:SetAttribute("BoostSeconds", data.BoostSeconds)
+	player:SetAttribute("TotalEarned", data.TotalEarned)
+	player:SetAttribute("BonusPercent", Logic.BonusPercent(ctx))
+	player:SetAttribute("FriendsInServer", ctx.FriendsInServer)
+	player:SetAttribute("OwnsEverything", Logic.OwnsEverything(data))
+	PlotService.SetBank(player, data.Bank)
+	local rebirthValue, cashValue = ensureLeaderstats(player)
+	rebirthValue.Value = data.Rebirths
+	cashValue.Value = Format.Money(data.Cash)
+end
+
+function TycoonService.SetPass(player: Player, key: PassKey, owned: boolean)
+	local map = passes[player]
+	if not map then
+		map = {}
+		passes[player] = map
+	end
+	map[key] = owned
+	local ctx = TycoonService.GetContext(player)
+	if key == "DoubleCash" then
+		ctx.DoubleCash = owned
+	elseif key == "TurboDroppers" then
+		ctx.TurboDroppers = owned
+	elseif key == "VIP" then
+		ctx.VIP = owned
+		player:SetAttribute("VIP", owned)
+		updateNameTag(player)
+	end
+	player:SetAttribute("Pass_" .. key, owned)
+	TycoonService.Refresh(player)
+end
+
+---------------------------------------------------------------------------
+-- Gameplay
+---------------------------------------------------------------------------
+
+local function onButtonTouched(player: Player, itemId: string)
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local ok, reason = Logic.TryPurchase(data, itemId)
+	if ok then
+		PlotService.BuildItem(player, itemId)
+		PlotService.RefreshButtons(player, data)
+		Net.Event("ItemBuilt"):FireClient(player, itemId)
+		TycoonService.Refresh(player)
+	else
+		local last = lastError[player]
+		if not last or os.clock() - last > 1.5 then
+			lastError[player] = os.clock()
+			TycoonService.Notify(player, reason or "You can't buy that yet.", "error")
+		end
+	end
+end
+
+local function onCollectTouched(player: Player)
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local amount = Logic.Collect(data)
+	if amount >= 1 then
+		Net.Event("CashPopup"):FireClient(player, amount)
+		TycoonService.Refresh(player)
+	end
+end
+
+local function onRebirth(player: Player): (boolean, string)
+	if not rateLimit(player, "Rebirth", 1) then
+		return false, "Slow down!"
+	end
+	local data = DataService.Get(player)
+	if not data then
+		return false, "Your save is still loading."
+	end
+	local ok, reason = Logic.Rebirth(data)
+	if not ok then
+		return false, reason or "You can't rebirth yet."
+	end
+	PlotService.Rebuild(player, data)
+	TycoonService.Refresh(player)
+	updateNameTag(player)
+	Net.Event("Rebirthed"):FireAllClients(player, data.Rebirths)
+	TycoonService.Announce(string.format("♻️ %s just reached Rebirth %d!", player.DisplayName, data.Rebirths))
+	task.spawn(DataService.SaveNow, player)
+	local mult = Format.Multiplier(Logic.RebirthMultiplier(data.Rebirths))
+	local unlock = ""
+	if data.Rebirths == 1 then
+		unlock = " You unlocked the Third Conveyor!"
+	elseif data.Rebirths == 2 then
+		unlock = " You unlocked the Golden Slime Statue!"
+	elseif data.Rebirths == 3 then
+		unlock = " You unlocked the Slime Rocket!"
+	end
+	return true, "Rebirth complete! Your factory now earns " .. mult .. " cash." .. unlock
+end
+
+local function onChangeSetting(player: Player, key: unknown, value: unknown)
+	if type(key) ~= "string" or type(value) ~= "boolean" then
+		return
+	end
+	if not rateLimit(player, "Setting" .. key, 0.2) then
+		return
+	end
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local settings = data.Settings :: any
+	if type(settings[key]) == "boolean" then
+		settings[key] = value
+		player:SetAttribute("Setting_" .. key, value)
+	end
+end
+
+local function onDataLoaded(player: Player, data: PlayerData, persistent: boolean)
+	TycoonService.GetContext(player)
+	for _, key in Logic.SETTING_KEYS do
+		player:SetAttribute("Setting_" .. key, (data.Settings :: any)[key])
+	end
+	PlotService.Rebuild(player, data)
+	TycoonService.Refresh(player)
+	updateNameTag(player)
+	if not persistent then
+		TycoonService.Notify(
+			player,
+			"Progress is NOT being saved (Studio: turn on Game Settings > Security > Studio Access to API Services).",
+			"error"
+		)
+	end
+end
+
+function TycoonService.Start()
+	notifyRemote = Net.Event("Notify")
+	announceRemote = Net.Event("Announce")
+
+	PlotService.OnButtonTouched = onButtonTouched
+	PlotService.OnCollectTouched = onCollectTouched
+	PlotService.OnPlotAssigned = function(player: Player)
+		local data = DataService.Get(player)
+		if data then
+			PlotService.Rebuild(player, data)
+			TycoonService.Refresh(player)
+		end
+	end
+
+	Net.Function("RequestRebirth").OnServerInvoke = onRebirth
+	Net.Event("ChangeSetting").OnServerEvent:Connect(onChangeSetting)
+
+	DataService.OnLoaded(onDataLoaded)
+
+	local function onPlayerAdded(player: Player)
+		TycoonService.GetContext(player)
+		ensureLeaderstats(player)
+		player.CharacterAdded:Connect(function(character)
+			character:WaitForChild("Head", 10)
+			updateNameTag(player)
+		end)
+		if player.Character then
+			task.spawn(updateNameTag, player)
+		end
+	end
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+	Players.PlayerRemoving:Connect(function(player)
+		contexts[player] = nil
+		passes[player] = nil
+		lastError[player] = nil
+		lastRemote[player] = nil
+	end)
+
+	-- Income loop.
+	task.spawn(function()
+		while true do
+			local dt = task.wait(Config.Economy.IncomeTickSeconds)
+			dt = math.min(dt, 5) -- never pay out a huge lump after a server hitch
+			for _, player in Players:GetPlayers() do
+				local data = DataService.Get(player)
+				if data and PlotService.GetPlot(player) then
+					local ctx = TycoonService.GetContext(player)
+					Logic.Tick(data, ctx, dt, TycoonService.HasPass(player, "AutoCollect"))
+					TycoonService.Refresh(player)
+				end
+			end
+		end
+	end)
+end
+
+return TycoonService

@@ -1,0 +1,272 @@
+--!strict
+-- Always-visible HUD: cash, income, boost timer, rebirth progress and the side menu.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Format = require(Shared:WaitForChild("Format"))
+
+local UI = script.Parent.Parent:WaitForChild("UI")
+local Components = require(UI:WaitForChild("Components"))
+local Theme = require(UI:WaitForChild("Theme"))
+
+local player = Players.LocalPlayer
+
+local Hud = {}
+
+Hud.Screen = nil :: ScreenGui?
+
+local menu: Frame
+local badges: { [string]: Frame } = {}
+
+local function num(name: string): number
+	local v = player:GetAttribute(name)
+	return if type(v) == "number" then v else 0
+end
+
+-- Adds a big square button to the left-hand menu.
+function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Color3, order: number, onClick: () -> ())
+	local button = Components.Button({
+		Parent = menu,
+		Name = key,
+		Text = "",
+		Size = UDim2.fromOffset(84, 84),
+		Color = color,
+		OnClick = onClick,
+	})
+	button.LayoutOrder = order
+	Components.Label({
+		Parent = button,
+		Name = "Icon",
+		Text = icon,
+		Size = UDim2.new(1, 0, 0.66, 0),
+		TextSize = 40,
+	})
+	Components.Label({
+		Parent = button,
+		Name = "Caption",
+		Text = caption,
+		Size = UDim2.new(1, 0, 0.34, 0),
+		Position = UDim2.fromScale(0, 0.64),
+		TextSize = 17,
+	})
+	local badge = Instance.new("Frame")
+	badge.Name = "Badge"
+	badge.Size = UDim2.fromOffset(30, 30)
+	badge.Position = UDim2.new(1, 6, 0, -6)
+	badge.AnchorPoint = Vector2.new(1, 0)
+	badge.BackgroundColor3 = Theme.Colors.Red
+	badge.Visible = false
+	badge.ZIndex = 5
+	Components.Corner(badge, 15)
+	Components.Stroke(badge, 2)
+	Components.Label({ Parent = badge, Text = "!", Size = UDim2.fromScale(1, 1), TextSize = 22, ZIndex = 6 })
+	badge.Parent = button
+	badges[key] = badge
+end
+
+function Hud.SetBadge(key: string, visible: boolean)
+	local badge = badges[key]
+	if badge then
+		badge.Visible = visible
+	end
+end
+
+function Hud.Start()
+	local screen = Instance.new("ScreenGui")
+	screen.Name = "HUD"
+	screen.ResetOnSpawn = false
+	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screen.Parent = player:WaitForChild("PlayerGui")
+	Hud.Screen = screen
+	Components.WatchViewport()
+
+	-- Top centre: cash + income.
+	local top = Instance.new("Frame")
+	top.Name = "Top"
+	top.BackgroundTransparency = 1
+	top.AnchorPoint = Vector2.new(0.5, 0)
+	top.Position = UDim2.new(0.5, 0, 0, 6)
+	top.Size = UDim2.fromOffset(360, 150)
+	top.Parent = screen
+	Components.AutoScale(top)
+
+	local cashPill = Instance.new("Frame")
+	cashPill.Name = "Cash"
+	cashPill.AnchorPoint = Vector2.new(0.5, 0)
+	cashPill.Position = UDim2.fromScale(0.5, 0)
+	cashPill.Size = UDim2.fromOffset(340, 66)
+	cashPill.BackgroundColor3 = Color3.new(1, 1, 1)
+	Components.Corner(cashPill, 33)
+	Components.Stroke(cashPill, 4)
+	Components.Gradient(cashPill, Theme.Colors.Green, Theme.Colors.GreenDark)
+	cashPill.Parent = top
+	Components.Label({
+		Parent = cashPill,
+		Text = "💰",
+		Size = UDim2.fromOffset(60, 66),
+		Position = UDim2.fromOffset(8, 0),
+		TextSize = 40,
+	})
+	local cashLabel = Components.Label({
+		Parent = cashPill,
+		Name = "Amount",
+		Text = "$0",
+		Size = UDim2.new(1, -80, 1, 0),
+		Position = UDim2.fromOffset(66, 0),
+		TextSize = 46,
+		XAlign = Enum.TextXAlignment.Left,
+	})
+
+	local incomePill = Instance.new("Frame")
+	incomePill.Name = "Income"
+	incomePill.AnchorPoint = Vector2.new(0.5, 0)
+	incomePill.Position = UDim2.new(0.5, 0, 0, 70)
+	incomePill.Size = UDim2.fromOffset(250, 34)
+	incomePill.BackgroundColor3 = Theme.Colors.Outline
+	incomePill.BackgroundTransparency = 0.25
+	Components.Corner(incomePill, 17)
+	incomePill.Parent = top
+	local incomeLabel = Components.Label({
+		Parent = incomePill,
+		Text = "+$0/s",
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 24,
+		Color = Theme.Colors.Money,
+	})
+
+	local boostPill = Instance.new("Frame")
+	boostPill.Name = "Boost"
+	boostPill.AnchorPoint = Vector2.new(0.5, 0)
+	boostPill.Position = UDim2.new(0.5, 0, 0, 108)
+	boostPill.Size = UDim2.fromOffset(230, 34)
+	boostPill.BackgroundColor3 = Color3.new(1, 1, 1)
+	boostPill.Visible = false
+	Components.Corner(boostPill, 17)
+	Components.Stroke(boostPill, 3)
+	Components.Gradient(boostPill, Theme.Colors.Gold, Theme.Colors.GoldDark)
+	boostPill.Parent = top
+	local boostLabel = Components.Label({
+		Parent = boostPill,
+		Text = "🚀 2x CASH",
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 22,
+	})
+
+	-- Right side: rebirth progress.
+	local rebirthBox = Instance.new("TextButton")
+	rebirthBox.Name = "RebirthProgress"
+	rebirthBox.AutoButtonColor = false
+	rebirthBox.Text = ""
+	rebirthBox.AnchorPoint = Vector2.new(1, 0)
+	rebirthBox.Position = UDim2.new(1, -12, 0, 8)
+	rebirthBox.Size = UDim2.fromOffset(250, 62)
+	rebirthBox.BackgroundColor3 = Theme.Colors.Outline
+	rebirthBox.BackgroundTransparency = 0.2
+	Components.Corner(rebirthBox, 14)
+	Components.Stroke(rebirthBox, 3)
+	rebirthBox.Parent = screen
+	Components.AutoScale(rebirthBox)
+	local rebirthTitle = Components.Label({
+		Parent = rebirthBox,
+		Text = "♻️ Next rebirth",
+		Size = UDim2.new(1, -16, 0, 26),
+		Position = UDim2.fromOffset(8, 4),
+		TextSize = 20,
+	})
+	local barBack = Instance.new("Frame")
+	barBack.Name = "Bar"
+	barBack.Position = UDim2.fromOffset(10, 34)
+	barBack.Size = UDim2.new(1, -20, 0, 18)
+	barBack.BackgroundColor3 = Color3.fromRGB(70, 60, 110)
+	Components.Corner(barBack, 9)
+	barBack.Parent = rebirthBox
+	local barFill = Instance.new("Frame")
+	barFill.Name = "Fill"
+	barFill.Size = UDim2.fromScale(0, 1)
+	barFill.BackgroundColor3 = Theme.Colors.Purple
+	Components.Corner(barFill, 9)
+	barFill.Parent = barBack
+	local barText = Components.Label({
+		Parent = barBack,
+		Text = "0%",
+		Size = UDim2.fromScale(1, 1),
+		TextSize = 16,
+		ZIndex = 2,
+	})
+
+	-- Left menu.
+	menu = Instance.new("Frame")
+	menu.Name = "Menu"
+	menu.BackgroundTransparency = 1
+	menu.AnchorPoint = Vector2.new(0, 0.5)
+	menu.Position = UDim2.new(0, 14, 0.5, 0)
+	menu.Size = UDim2.fromOffset(96, 500)
+	menu.Parent = screen
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 12)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Parent = menu
+	Components.AutoScale(menu)
+
+	Hud.RebirthButton = rebirthBox
+
+	-- Smoothly count the cash display up/down to the real value.
+	local shownCash = num("Cash")
+	local pulse = 0
+	RunService.RenderStepped:Connect(function(dt)
+		local target = num("Cash")
+		local diff = target - shownCash
+		if math.abs(diff) < 1 then
+			shownCash = target
+		else
+			shownCash += diff * math.min(1, dt * 10)
+		end
+		cashLabel.Text = Format.Money(shownCash)
+
+		local income = num("Income")
+		incomeLabel.Text = "+" .. Format.Money(income) .. "/s"
+
+		local boost = num("BoostSeconds")
+		boostPill.Visible = boost > 0
+		if boost > 0 then
+			boostLabel.Text = "🚀 2x CASH " .. Format.Time(boost)
+		end
+
+		local price = num("RebirthPrice")
+		local progress = if price > 0 then math.clamp(target / price, 0, 1) else 0
+		barFill.Size = UDim2.fromScale(progress, 1)
+		if progress >= 1 then
+			pulse += dt * 4
+			local glow = (math.sin(pulse) + 1) / 2
+			barFill.BackgroundColor3 = Theme.Colors.Gold:Lerp(Theme.Colors.Green, glow)
+			barText.Text = "REBIRTH READY! (click)"
+			rebirthTitle.Text = "♻️ Rebirth " .. tostring(num("Rebirths") + 1)
+		else
+			barFill.BackgroundColor3 = Theme.Colors.Purple
+			barText.Text = string.format("%d%%  (%s)", math.floor(progress * 100), Format.Money(price))
+			rebirthTitle.Text = "♻️ Next rebirth"
+		end
+	end)
+
+	-- Little bounce whenever cash goes up a lot.
+	local lastCash = num("Cash")
+	local cashScale = Instance.new("UIScale")
+	cashScale.Parent = cashPill
+	player:GetAttributeChangedSignal("Cash"):Connect(function()
+		local now = num("Cash")
+		if now > lastCash * 1.02 + 5 then
+			cashScale.Scale = 1.08
+			TweenService:Create(cashScale, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+		end
+		lastCash = now
+	end)
+end
+
+Hud.RebirthButton = nil :: TextButton?
+
+return Hud

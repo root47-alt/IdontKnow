@@ -1,0 +1,149 @@
+{
+  "name": "SlimeFactoryTycoon",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      },
+      "Remotes": {
+        "$className": "Folder",
+        "Notify": {
+          "$className": "RemoteEvent"
+        },
+        "CashPopup": {
+          "$className": "RemoteEvent"
+        },
+        "ItemBuilt": {
+          "$className": "RemoteEvent"
+        },
+        "Rebirthed": {
+          "$className": "RemoteEvent"
+        },
+        "OfflineEarnings": {
+          "$className": "RemoteEvent"
+        },
+        "Announce": {
+          "$className": "RemoteEvent"
+        },
+        "ChangeSetting": {
+          "$className": "RemoteEvent"
+        },
+        "RecheckGroup": {
+          "$className": "RemoteEvent"
+        },
+        "RequestRebirth": {
+          "$className": "RemoteFunction"
+        },
+        "ClaimDaily": {
+          "$className": "RemoteFunction"
+        },
+        "RedeemCode": {
+          "$className": "RemoteFunction"
+        }
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "ServerStorage": {
+      "Templates": {
+        "$path": "assets/Templates.rbxm"
+      }
+    },
+    "StarterPlayer": {
+      "$properties": {
+        "CharacterWalkSpeed": 20,
+        "CameraMaxZoomDistance": 80
+      },
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "StreamingEnabled": false
+      },
+      "Map": {
+        "$path": "assets/Map.rbxm"
+      },
+      "Plots": {
+        "$path": "assets/Plots.rbxm"
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Technology": "Future",
+        "Brightness": 2.6,
+        "ClockTime": 14.5,
+        "GeographicLatitude": 35,
+        "Ambient": [
+          0.36,
+          0.36,
+          0.42
+        ],
+        "OutdoorAmbient": [
+          0.55,
+          0.55,
+          0.6
+        ],
+        "EnvironmentDiffuseScale": 1,
+        "EnvironmentSpecularScale": 1,
+        "ExposureCompensation": 0.1,
+        "ShadowSoftness": 0.25,
+        "GlobalShadows": true
+      },
+      "Atmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.28,
+          "Offset": 0.2,
+          "Color": [
+            0.78,
+            0.87,
+            1.0
+          ],
+          "Decay": [
+            0.42,
+            0.44,
+            0.49
+          ],
+          "Glare": 0.3,
+          "Haze": 1.2
+        }
+      },
+      "Bloom": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Intensity": 0.6,
+          "Size": 24,
+          "Threshold": 1.6
+        }
+      },
+      "ColorCorrection": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Saturation": 0.18,
+          "Contrast": 0.06,
+          "Brightness": 0.02
+        }
+      },
+      "SunRays": {
+        "$className": "SunRaysEffect",
+        "$properties": {
+          "Intensity": 0.04,
+          "Spread": 0.6
+        }
+      }
+    },
+    "SoundService": {
+      "$properties": {
+        "RespectFilteringEnabled": true
+      }
+    }
+  }
+}

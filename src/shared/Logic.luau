@@ -1,0 +1,523 @@
+--!strict
+--[[
+	Logic
+	=====
+	The game's rules as plain functions over a player's save data. Nothing in
+	here touches Roblox services, so the whole economy can be unit-tested
+	outside Roblox (see tests/). The server services are thin wrappers around it.
+]]
+
+local Catalog = require(script.Parent.Catalog)
+local Config = require(script.Parent.Config)
+
+export type Settings = {
+	Music: boolean,
+	Sounds: boolean,
+	Guide: boolean,
+}
+
+export type Stats = {
+	PlayTime: number,
+	Joins: number,
+	ItemsBought: number,
+	RobuxSpent: number,
+}
+
+export type PlayerData = {
+	Version: number,
+	Cash: number,
+	Bank: number,
+	TotalEarned: number,
+	Rebirths: number,
+	Owned: { [string]: boolean },
+	LastSeen: number,
+	FirstJoin: number,
+	DailyStreak: number,
+	LastDailyClaim: number,
+	RedeemedCodes: { [string]: boolean },
+	BoostSeconds: number,
+	Receipts: { string },
+	Settings: Settings,
+	Stats: Stats,
+}
+
+-- Things that change the income multiplier but are not saved.
+export type Context = {
+	DoubleCash: boolean,
+	TurboDroppers: boolean,
+	VIP: boolean,
+	Premium: boolean,
+	InGroup: boolean,
+	FriendsInServer: number,
+}
+
+export type Reward = {
+	Cash: number,
+	BoostSeconds: number,
+}
+
+local DATA_VERSION = 1
+
+local Logic = {}
+
+Logic.DATA_VERSION = DATA_VERSION
+Logic.SETTING_KEYS = { "Music", "Sounds", "Guide" }
+
+local function isFiniteNumber(v: any): boolean
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+function Logic.NewContext(): Context
+	return {
+		DoubleCash = false,
+		TurboDroppers = false,
+		VIP = false,
+		Premium = false,
+		InGroup = false,
+		FriendsInServer = 0,
+	}
+end
+
+function Logic.NewData(now: number): PlayerData
+	return {
+		Version = DATA_VERSION,
+		Cash = Config.Economy.StartingCash,
+		Bank = 0,
+		TotalEarned = 0,
+		Rebirths = 0,
+		Owned = Catalog.DefaultOwned(),
+		LastSeen = 0,
+		FirstJoin = now,
+		DailyStreak = 0,
+		LastDailyClaim = 0,
+		RedeemedCodes = {},
+		BoostSeconds = 0,
+		Receipts = {},
+		Settings = { Music = true, Sounds = true, Guide = true },
+		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
+	}
+end
+
+-- Repairs a loaded save: fills in anything missing (older saves, new fields)
+-- and throws away corrupt values. Always returns a usable table.
+function Logic.Reconcile(raw: any, now: number): PlayerData
+	local fresh = Logic.NewData(now)
+	if type(raw) ~= "table" then
+		return fresh
+	end
+	local data = fresh
+
+	local function num(key: string, minimum: number)
+		local v = raw[key]
+		if isFiniteNumber(v) then
+			(data :: any)[key] = math.max(minimum, v)
+		end
+	end
+	num("Cash", 0)
+	num("Bank", 0)
+	num("TotalEarned", 0)
+	num("Rebirths", 0)
+	num("LastSeen", 0)
+	num("FirstJoin", 0)
+	num("DailyStreak", 0)
+	num("LastDailyClaim", 0)
+	num("BoostSeconds", 0)
+	data.Rebirths = math.floor(data.Rebirths)
+	data.DailyStreak = math.floor(data.DailyStreak)
+
+	if type(raw.Owned) == "table" then
+		for id, owned in raw.Owned do
+			if type(id) == "string" and owned == true and Catalog.Get(id) then
+				data.Owned[id] = true
+			end
+		end
+	end
+	if type(raw.RedeemedCodes) == "table" then
+		for code, used in raw.RedeemedCodes do
+			if type(code) == "string" and used == true then
+				data.RedeemedCodes[code] = true
+			end
+		end
+	end
+	if type(raw.Receipts) == "table" then
+		for _, id in raw.Receipts do
+			if type(id) == "string" then
+				table.insert(data.Receipts, id)
+			end
+		end
+	end
+	if type(raw.Settings) == "table" then
+		for _, key in Logic.SETTING_KEYS do
+			local v = raw.Settings[key]
+			if type(v) == "boolean" then
+				(data.Settings :: any)[key] = v
+			end
+		end
+	end
+	if type(raw.Stats) == "table" then
+		for _, key in { "PlayTime", "Joins", "ItemsBought", "RobuxSpent" } do
+			local v = raw.Stats[key]
+			if isFiniteNumber(v) then
+				(data.Stats :: any)[key] = math.max(0, v)
+			end
+		end
+	end
+	data.Version = DATA_VERSION
+	return data
+end
+
+---------------------------------------------------------------------------
+-- Purchasing
+---------------------------------------------------------------------------
+
+-- Can this item's buy button be shown right now?
+function Logic.IsUnlocked(data: PlayerData, item: Catalog.Item): boolean
+	if data.Owned[item.Id] then
+		return false
+	end
+	if item.Button == nil then
+		return false
+	end
+	if data.Rebirths < item.MinRebirth then
+		return false
+	end
+	for _, req in item.Requires do
+		if not data.Owned[req] then
+			return false
+		end
+	end
+	return true
+end
+
+function Logic.UnlockedItems(data: PlayerData): { Catalog.Item }
+	local list = {}
+	for _, item in Catalog.Items do
+		if Logic.IsUnlocked(data, item) then
+			table.insert(list, item)
+		end
+	end
+	return list
+end
+
+-- Returns true, or false plus a reason the player can be shown.
+function Logic.TryPurchase(data: PlayerData, itemId: string): (boolean, string?)
+	local item = Catalog.Get(itemId)
+	if not item then
+		return false, "That item does not exist."
+	end
+	if data.Owned[itemId] then
+		return false, "You already own this!"
+	end
+	if not Logic.IsUnlocked(data, item) then
+		return false, "Buy the items before this one first."
+	end
+	if data.Cash < item.Price then
+		return false, "Not enough cash!"
+	end
+	data.Cash -= item.Price
+	data.Owned[itemId] = true
+	data.Stats.ItemsBought += 1
+	return true, nil
+end
+
+-- True once every item available at the player's rebirth level is owned.
+function Logic.OwnsEverything(data: PlayerData): boolean
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= data.Rebirths and not data.Owned[item.Id] then
+			return false
+		end
+	end
+	return true
+end
+
+---------------------------------------------------------------------------
+-- Income
+---------------------------------------------------------------------------
+
+-- Cash per second from conveyors (before any multiplier) and from generators.
+function Logic.BaseIncome(owned: { [string]: boolean }): (number, number)
+	local lineRate: { [string]: number } = {}
+	local lineMult: { [string]: number } = {}
+	local generators = 0
+	for _, item in Catalog.Items do
+		if owned[item.Id] then
+			if item.Kind == "Dropper" and item.Line and item.Value and item.Interval then
+				lineRate[item.Line] = (lineRate[item.Line] or 0) + item.Value / item.Interval
+			elseif item.Kind == "Upgrader" and item.Line and item.Multiplier then
+				lineMult[item.Line] = (lineMult[item.Line] or 1) * item.Multiplier
+			elseif item.Kind == "Generator" and item.Income then
+				generators += item.Income
+			end
+		end
+	end
+	local conveyors = 0
+	for line, rate in lineRate do
+		conveyors += rate * (lineMult[line] or 1)
+	end
+	return conveyors, generators
+end
+
+-- Multiplier applied to blob values on one line (for the client's visuals).
+function Logic.LineMultiplier(owned: { [string]: boolean }, line: string): number
+	local mult = 1
+	for _, item in Catalog.Items do
+		if owned[item.Id] and item.Kind == "Upgrader" and item.Line == line and item.Multiplier then
+			mult *= item.Multiplier
+		end
+	end
+	return mult
+end
+
+function Logic.RebirthMultiplier(rebirths: number): number
+	return 1 + Config.Economy.RebirthMultiplierStep * rebirths
+end
+
+function Logic.RebirthPrice(rebirths: number): number
+	return math.floor(Config.Economy.RebirthBasePrice * Config.Economy.RebirthPriceGrowth ^ rebirths)
+end
+
+function Logic.BonusPercent(ctx: Context): number
+	local econ = Config.Economy
+	local bonus = math.min(econ.FriendBonusMax, econ.FriendBonusPerFriend * math.max(0, ctx.FriendsInServer))
+	if ctx.InGroup then
+		bonus += econ.GroupBonus
+	end
+	if ctx.Premium then
+		bonus += econ.PremiumBonus
+	end
+	return bonus
+end
+
+-- Total multiplier on everything the factory makes.
+function Logic.Multiplier(data: PlayerData, ctx: Context, includeBoost: boolean): number
+	local econ = Config.Economy
+	local mult = Logic.RebirthMultiplier(data.Rebirths)
+	if ctx.DoubleCash then
+		mult *= econ.DoubleCashMultiplier
+	end
+	if ctx.VIP then
+		mult *= econ.VipMultiplier
+	end
+	mult *= 1 + Logic.BonusPercent(ctx)
+	if includeBoost and data.BoostSeconds > 0 then
+		mult *= econ.BoostMultiplier
+	end
+	return mult
+end
+
+function Logic.IncomePerSecond(data: PlayerData, ctx: Context, includeBoost: boolean): number
+	local conveyors, generators = Logic.BaseIncome(data.Owned)
+	if ctx.TurboDroppers then
+		conveyors *= Config.Economy.TurboDropperMultiplier
+	end
+	return (conveyors + generators) * Logic.Multiplier(data, ctx, includeBoost)
+end
+
+-- Income used to size rewards (cash packs, codes, daily rewards). The temporary
+-- 2x boost is left out so rewards do not swing around.
+function Logic.RewardIncome(data: PlayerData, ctx: Context): number
+	return Logic.IncomePerSecond(data, ctx, false)
+end
+
+-- Advances the factory by dt seconds. Returns the cash earned.
+function Logic.Tick(data: PlayerData, ctx: Context, dt: number, autoCollect: boolean): number
+	local earned = Logic.IncomePerSecond(data, ctx, true) * dt
+	if not isFiniteNumber(earned) or earned < 0 then
+		earned = 0
+	end
+	if autoCollect then
+		data.Cash += earned + data.Bank
+		data.Bank = 0
+	else
+		data.Bank += earned
+	end
+	data.TotalEarned += earned
+	if data.BoostSeconds > 0 then
+		data.BoostSeconds = math.max(0, data.BoostSeconds - dt)
+	end
+	data.Stats.PlayTime += dt
+	return earned
+end
+
+-- Moves the plot's uncollected cash into the wallet. Returns the amount.
+function Logic.Collect(data: PlayerData): number
+	local amount = data.Bank
+	if amount <= 0 then
+		return 0
+	end
+	data.Cash += amount
+	data.Bank = 0
+	return amount
+end
+
+function Logic.AddCash(data: PlayerData, amount: number)
+	if isFiniteNumber(amount) and amount > 0 then
+		data.Cash += amount
+		data.TotalEarned += amount
+	end
+end
+
+---------------------------------------------------------------------------
+-- Rebirth
+---------------------------------------------------------------------------
+
+function Logic.CanRebirth(data: PlayerData): (boolean, string?)
+	local price = Logic.RebirthPrice(data.Rebirths)
+	if data.Cash < price then
+		return false, "You need more cash to rebirth."
+	end
+	return true, nil
+end
+
+function Logic.Rebirth(data: PlayerData): (boolean, string?)
+	local ok, reason = Logic.CanRebirth(data)
+	if not ok then
+		return false, reason
+	end
+	data.Rebirths += 1
+	data.Cash = 0
+	data.Bank = 0
+	data.Owned = Catalog.DefaultOwned()
+	return true, nil
+end
+
+---------------------------------------------------------------------------
+-- Rewards
+---------------------------------------------------------------------------
+
+local function incomeReward(income: number, minutes: number?, minimum: number?): number
+	local amount = 0
+	if minutes then
+		amount = math.floor(math.max(0, income) * minutes * 60)
+	end
+	if minimum then
+		amount = math.max(amount, minimum)
+	end
+	return amount
+end
+
+function Logic.CashPackAmount(product: Config.ProductInfo, income: number): number
+	return incomeReward(income, product.IncomeMinutes, product.Minimum)
+end
+
+-- Offline earnings for the time since the last save. Returns amount and the
+-- number of seconds that were paid for.
+function Logic.OfflineEarnings(data: PlayerData, now: number, income: number, nightShift: boolean): (number, number)
+	if data.LastSeen <= 0 then
+		return 0, 0
+	end
+	local away = now - data.LastSeen
+	if away < Config.Offline.MinSecondsAway then
+		return 0, 0
+	end
+	local cfg = Config.Offline
+	local maxSeconds = (if nightShift then cfg.NightShiftMaxHours else cfg.FreeMaxHours) * 3600
+	local rate = if nightShift then cfg.NightShiftRate else cfg.FreeRate
+	local paid = math.min(away, maxSeconds)
+	return math.floor(math.max(0, income) * paid * rate), paid
+end
+
+-- Returns: can claim now, seconds until claimable, which day (1-7) is next.
+function Logic.DailyStatus(data: PlayerData, now: number): (boolean, number, number)
+	local cfg = Config.Daily
+	local days = #cfg.Rewards
+	local streak = data.DailyStreak
+	if data.LastDailyClaim <= 0 then
+		return true, 0, 1
+	end
+	local elapsed = now - data.LastDailyClaim
+	local cooldown = cfg.CooldownHours * 3600
+	if elapsed < cooldown then
+		return false, cooldown - elapsed, (streak % days) + 1
+	end
+	if elapsed > cfg.StreakResetHours * 3600 then
+		streak = 0
+	end
+	return true, 0, (streak % days) + 1
+end
+
+function Logic.ClaimDaily(data: PlayerData, now: number, income: number): (Reward?, string?)
+	local canClaim, wait = Logic.DailyStatus(data, now)
+	if not canClaim then
+		return nil, "Come back in " .. tostring(math.ceil(wait / 60)) .. " minutes!"
+	end
+	local cfg = Config.Daily
+	local streak = data.DailyStreak
+	if data.LastDailyClaim > 0 and now - data.LastDailyClaim > cfg.StreakResetHours * 3600 then
+		streak = 0
+	end
+	local day = (streak % #cfg.Rewards) + 1
+	local def = cfg.Rewards[day]
+	local reward: Reward = {
+		Cash = incomeReward(income, def.IncomeMinutes, def.Minimum),
+		BoostSeconds = def.BoostSeconds or 0,
+	}
+	data.DailyStreak = streak + 1
+	data.LastDailyClaim = now
+	Logic.AddCash(data, reward.Cash)
+	data.BoostSeconds += reward.BoostSeconds
+	return reward, nil
+end
+
+function Logic.NormalizeCode(code: any): string?
+	if type(code) ~= "string" or #code > 40 then
+		return nil
+	end
+	local cleaned = string.upper((string.gsub(code, "%s", "")))
+	if #cleaned == 0 or #cleaned > 32 or string.find(cleaned, "[^%w_]") then
+		return nil
+	end
+	return cleaned
+end
+
+function Logic.RedeemCode(data: PlayerData, rawCode: any, now: number, income: number): (Reward?, string?)
+	local code = Logic.NormalizeCode(rawCode)
+	if not code then
+		return nil, "That code is not valid."
+	end
+	local def = Config.Codes[code]
+	if not def then
+		return nil, "That code is not valid."
+	end
+	if def.ExpiresAt and now > def.ExpiresAt then
+		return nil, "That code has expired."
+	end
+	if data.RedeemedCodes[code] then
+		return nil, "You already used this code."
+	end
+	local reward: Reward = {
+		Cash = if def.IncomeMinutes or def.Minimum then incomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
+		BoostSeconds = def.BoostSeconds or 0,
+	}
+	data.RedeemedCodes[code] = true
+	Logic.AddCash(data, reward.Cash)
+	data.BoostSeconds += reward.BoostSeconds
+	return reward, nil
+end
+
+---------------------------------------------------------------------------
+-- Robux purchases (idempotency bookkeeping)
+---------------------------------------------------------------------------
+
+function Logic.HasReceipt(data: PlayerData, purchaseId: string): boolean
+	return table.find(data.Receipts, purchaseId) ~= nil
+end
+
+function Logic.RecordReceipt(data: PlayerData, purchaseId: string)
+	if Logic.HasReceipt(data, purchaseId) then
+		return
+	end
+	table.insert(data.Receipts, purchaseId)
+	while #data.Receipts > Config.Data.MaxReceiptsKept do
+		table.remove(data.Receipts, 1)
+	end
+end
+
+function Logic.ForgetReceipt(data: PlayerData, purchaseId: string)
+	local index = table.find(data.Receipts, purchaseId)
+	if index then
+		table.remove(data.Receipts, index)
+	end
+end
+
+return Logic

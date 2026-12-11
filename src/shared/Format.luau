@@ -1,0 +1,83 @@
+--!strict
+-- Number and time formatting shared by server and client.
+
+local Format = {}
+
+local SUFFIXES = { "", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc" }
+
+local function trimZeros(s: string): string
+	if string.find(s, ".", 1, true) then
+		s = string.gsub(s, "0+$", "")
+		s = string.gsub(s, "%.$", "")
+	end
+	return s
+end
+
+-- 1234 -> "1.23K", 15_600_000 -> "15.6M". Always rounds down so we never show
+-- more money than the player really has.
+function Format.Number(n: number): string
+	if n ~= n then
+		return "0"
+	end
+	if n == math.huge then
+		return "∞"
+	end
+	local sign = ""
+	if n < 0 then
+		sign = "-"
+		n = -n
+	end
+	if n < 1000 then
+		return sign .. tostring(math.floor(n + 1e-9))
+	end
+	local tier = 0
+	while tier < #SUFFIXES - 1 and n >= 1000 ^ (tier + 1) do
+		tier += 1
+	end
+	local scaled = n / 1000 ^ tier
+	local text
+	if scaled >= 100 then
+		text = string.format("%d", math.floor(scaled + 1e-9))
+	elseif scaled >= 10 then
+		text = trimZeros(string.format("%.1f", math.floor(scaled * 10 + 1e-9) / 10))
+	else
+		text = trimZeros(string.format("%.2f", math.floor(scaled * 100 + 1e-9) / 100))
+	end
+	return sign .. text .. SUFFIXES[tier + 1]
+end
+
+function Format.Money(n: number): string
+	return "$" .. Format.Number(n)
+end
+
+-- 1234567 -> "1,234,567"
+function Format.Commas(n: number): string
+	local s = tostring(math.floor(math.abs(n) + 1e-9))
+	local out = string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,")))
+	out = string.gsub(out, "^,", "")
+	if n < 0 then
+		out = "-" .. out
+	end
+	return out
+end
+
+-- 75 -> "1m 15s", 7200 -> "2h 0m"
+function Format.Time(seconds: number): string
+	seconds = math.max(0, math.floor(seconds))
+	local h = seconds // 3600
+	local m = (seconds % 3600) // 60
+	local s = seconds % 60
+	if h > 0 then
+		return string.format("%dh %dm", h, m)
+	elseif m > 0 then
+		return string.format("%dm %ds", m, s)
+	end
+	return string.format("%ds", s)
+end
+
+-- 1.5 -> "x1.5", 2 -> "x2"
+function Format.Multiplier(x: number): string
+	return "x" .. trimZeros(string.format("%.2f", x))
+end
+
+return Format

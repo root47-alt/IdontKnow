@@ -1,0 +1,471 @@
+--!strict
+-- Rebirth, Daily Reward, Codes and Settings windows.
+
+local GroupService = game:GetService("GroupService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Format = require(Shared:WaitForChild("Format"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local UI = script.Parent.Parent:WaitForChild("UI")
+local Components = require(UI:WaitForChild("Components"))
+local Theme = require(UI:WaitForChild("Theme"))
+local Hud = require(script.Parent:WaitForChild("Hud"))
+local Notify = require(script.Parent:WaitForChild("Notify"))
+
+local player = Players.LocalPlayer
+
+local Menus = {}
+
+local function num(name: string): number
+	local v = player:GetAttribute(name)
+	return if type(v) == "number" then v else 0
+end
+
+local UNLOCKS = {
+	[1] = "Unlocks the Third Conveyor (Lava & Golden droppers)!",
+	[2] = "Unlocks the Golden Slime Statue!",
+	[3] = "Unlocks the Slime Rocket ($60K/s)!",
+}
+
+---------------------------------------------------------------------------
+-- Rebirth
+---------------------------------------------------------------------------
+
+local function buildRebirth(screen: ScreenGui)
+	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, Vector2.new(660, 500))
+	local c = panel.Content
+
+	local title = Components.Label({
+		Parent = c,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 50),
+		TextSize = 40,
+		Color = Theme.Colors.PurpleDark,
+	})
+	local mult = Components.Label({
+		Parent = c,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 44),
+		Position = UDim2.fromOffset(0, 54),
+		TextSize = 32,
+		Color = Theme.Colors.GreenDark,
+	})
+	local unlock = Components.Label({
+		Parent = c,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 34),
+		Position = UDim2.fromOffset(0, 100),
+		TextSize = 24,
+		Color = Theme.Colors.PinkDark,
+		Wrapped = true,
+	})
+	local barBack = Instance.new("Frame")
+	barBack.Position = UDim2.fromOffset(20, 150)
+	barBack.Size = UDim2.new(1, -40, 0, 40)
+	barBack.BackgroundColor3 = Color3.fromRGB(210, 204, 240)
+	Components.Corner(barBack, 20)
+	Components.Stroke(barBack, 3)
+	barBack.Parent = c
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = Theme.Colors.Purple
+	Components.Corner(fill, 20)
+	fill.Parent = barBack
+	local barText = Components.Label({ Parent = barBack, Text = "", Size = UDim2.fromScale(1, 1), TextSize = 24, ZIndex = 2 })
+	Components.Label({
+		Parent = c,
+		Text = "Rebirthing resets your cash and machines.\nYou keep your rebirths, game passes, codes and daily streak.",
+		Size = UDim2.new(1, -20, 0, 70),
+		Position = UDim2.fromOffset(10, 200),
+		TextSize = 20,
+		Color = Theme.Colors.GrayDark,
+		Wrapped = true,
+	})
+	local busy = false
+	local button: TextButton
+	button = Components.Button({
+		Parent = c,
+		Text = "REBIRTH!",
+		Size = UDim2.fromOffset(320, 76),
+		Position = UDim2.new(0.5, 0, 1, -6),
+		AnchorPoint = Vector2.new(0.5, 1),
+		Color = Theme.Colors.Green,
+		TextSize = 40,
+		OnClick = function()
+			if busy then
+				return
+			end
+			busy = true
+			local ok, message = Net.Function("RequestRebirth"):InvokeServer()
+			busy = false
+			if ok then
+				panel.Close()
+			else
+				Notify.Toast(tostring(message), "error")
+			end
+		end,
+	})
+
+	local function refresh()
+		local rebirths = num("Rebirths")
+		local price = num("RebirthPrice")
+		local cash = num("Cash")
+		local nextMult = num("NextRebirthMultiplier")
+		local current = 1 + 0.5 * rebirths
+		title.Text = string.format("Rebirth %d  ➜  %d", rebirths, rebirths + 1)
+		mult.Text = string.format("%s cash  ➜  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult))
+		unlock.Text = UNLOCKS[rebirths + 1] or "Even bigger multipliers!"
+		local progress = if price > 0 then math.clamp(cash / price, 0, 1) else 0
+		fill.Size = UDim2.fromScale(progress, 1)
+		barText.Text = Format.Money(cash) .. " / " .. Format.Money(price)
+		if progress >= 1 then
+			Components.Recolor(button, Theme.Colors.Green)
+			button.Text = "REBIRTH!"
+		else
+			Components.Recolor(button, Theme.Colors.Gray)
+			button.Text = "Need " .. Format.Money(price - cash)
+		end
+		Hud.SetBadge("Rebirth", progress >= 1)
+	end
+	panel.OnOpen(refresh)
+	player:GetAttributeChangedSignal("Cash"):Connect(function()
+		if panel.IsOpen() then
+			refresh()
+		else
+			local price = num("RebirthPrice")
+			Hud.SetBadge("Rebirth", price > 0 and num("Cash") >= price)
+		end
+	end)
+	player:GetAttributeChangedSignal("Rebirths"):Connect(refresh)
+
+	Hud.AddMenuButton("Rebirth", "♻️", "Rebirth", Theme.Colors.Purple, 2, function()
+		Components.Toggle(panel)
+	end)
+	local rebirthButton = Hud.RebirthButton
+	if rebirthButton then
+		rebirthButton.Activated:Connect(function()
+			Components.Toggle(panel)
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Daily rewards
+---------------------------------------------------------------------------
+
+local function describeDaily(index: number): string
+	local def = Config.Daily.Rewards[index]
+	local text = tostring(def.IncomeMinutes) .. " min of cash"
+	if def.BoostSeconds then
+		text ..= "\n+ 2x boost"
+	end
+	return text
+end
+
+local function buildDaily(screen: ScreenGui)
+	local panel = Components.Panel(screen, "🎁 Daily Reward", Theme.Colors.Green, Vector2.new(820, 440))
+	local c = panel.Content
+
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, 0, 0, 170)
+	row.Parent = c
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.Padding = UDim.new(0, 10)
+	layout.Parent = row
+
+	local tiles: { Frame } = {}
+	for day = 1, #Config.Daily.Rewards do
+		local tile = Instance.new("Frame")
+		tile.Name = "Day" .. tostring(day)
+		tile.LayoutOrder = day
+		tile.Size = UDim2.fromOffset(100, 160)
+		tile.BackgroundColor3 = Theme.Colors.PanelAlt
+		Components.Corner(tile, 14)
+		Components.Stroke(tile, 3)
+		tile.Parent = row
+		Components.Label({
+			Parent = tile,
+			Text = "Day " .. tostring(day),
+			Size = UDim2.new(1, 0, 0, 34),
+			Position = UDim2.fromOffset(0, 6),
+			TextSize = 24,
+			Color = Theme.Colors.TextDark,
+		})
+		Components.Label({
+			Parent = tile,
+			Text = if day == #Config.Daily.Rewards then "🏆" else "💰",
+			Size = UDim2.new(1, 0, 0, 50),
+			Position = UDim2.fromOffset(0, 38),
+			TextSize = 40,
+		})
+		Components.Label({
+			Parent = tile,
+			Text = describeDaily(day),
+			Size = UDim2.new(1, -8, 0, 60),
+			Position = UDim2.fromOffset(4, 92),
+			TextSize = 16,
+			Color = Theme.Colors.GrayDark,
+			Wrapped = true,
+		})
+		tiles[day] = tile
+	end
+
+	local status = Components.Label({
+		Parent = c,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 40),
+		Position = UDim2.fromOffset(0, 180),
+		TextSize = 26,
+		Color = Theme.Colors.TextDark,
+	})
+	local busy = false
+	local claim: TextButton
+	claim = Components.Button({
+		Parent = c,
+		Text = "CLAIM!",
+		Size = UDim2.fromOffset(300, 72),
+		Position = UDim2.new(0.5, 0, 1, -6),
+		AnchorPoint = Vector2.new(0.5, 1),
+		Color = Theme.Colors.Green,
+		TextSize = 36,
+		OnClick = function()
+			if busy then
+				return
+			end
+			busy = true
+			local ok, message = Net.Function("ClaimDaily"):InvokeServer()
+			busy = false
+			Notify.Toast(tostring(message), if ok then "reward" else "error")
+		end,
+	})
+
+	local waitStarted = os.clock()
+	local function refresh()
+		local ready = player:GetAttribute("DailyReady") == true
+		local day = num("DailyDay")
+		for d, tile in tiles do
+			local stroke = tile:FindFirstChildOfClass("UIStroke")
+			if stroke then
+				stroke.Color = if d == day then Theme.Colors.Gold else Theme.Colors.Outline
+				stroke.Thickness = if d == day then 5 else 3
+			end
+			tile.BackgroundColor3 = if d < day then Color3.fromRGB(200, 240, 200) else Theme.Colors.PanelAlt
+		end
+		if ready then
+			status.Text = "Your Day " .. tostring(day) .. " reward is ready!"
+			Components.Recolor(claim, Theme.Colors.Green)
+			claim.Text = "CLAIM!"
+		else
+			local remaining = math.max(0, num("DailyWait") - (os.clock() - waitStarted))
+			status.Text = "Next reward in " .. Format.Time(remaining)
+			Components.Recolor(claim, Theme.Colors.Gray)
+			claim.Text = "Come back later"
+		end
+		Hud.SetBadge("Daily", ready)
+	end
+	player:GetAttributeChangedSignal("DailyWait"):Connect(function()
+		waitStarted = os.clock()
+		refresh()
+	end)
+	player:GetAttributeChangedSignal("DailyReady"):Connect(refresh)
+	player:GetAttributeChangedSignal("DailyDay"):Connect(refresh)
+	panel.OnOpen(refresh)
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			if panel.IsOpen() then
+				refresh()
+			end
+		end
+	end)
+
+	Hud.AddMenuButton("Daily", "🎁", "Daily", Theme.Colors.Green, 3, function()
+		Components.Toggle(panel)
+	end)
+	refresh()
+	-- Pop the window open on join when a reward is waiting.
+	task.delay(6, function()
+		if player:GetAttribute("DailyReady") == true then
+			panel.Open()
+		end
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Codes
+---------------------------------------------------------------------------
+
+local function buildCodes(screen: ScreenGui)
+	local panel = Components.Panel(screen, "🎟️ Codes", Theme.Colors.Blue, Vector2.new(580, 340))
+	local c = panel.Content
+	Components.Label({
+		Parent = c,
+		Text = "Got a code? Type it here!",
+		Size = UDim2.new(1, 0, 0, 36),
+		TextSize = 26,
+		Color = Theme.Colors.TextDark,
+	})
+	local box = Instance.new("TextBox")
+	box.Name = "CodeBox"
+	box.Size = UDim2.new(1, -40, 0, 64)
+	box.Position = UDim2.fromOffset(20, 50)
+	box.BackgroundColor3 = Color3.new(1, 1, 1)
+	box.Font = Theme.Font
+	box.TextSize = 30
+	box.TextColor3 = Theme.Colors.TextDark
+	box.PlaceholderText = "ENTER CODE"
+	box.PlaceholderColor3 = Theme.Colors.Gray
+	box.Text = ""
+	box.ClearTextOnFocus = false
+	Components.Corner(box, 14)
+	Components.Stroke(box, 3)
+	box.Parent = c
+	local busy = false
+	Components.Button({
+		Parent = c,
+		Text = "REDEEM",
+		Size = UDim2.fromOffset(260, 64),
+		Position = UDim2.new(0.5, 0, 0, 130),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Color = Theme.Colors.Blue,
+		TextSize = 32,
+		OnClick = function()
+			if busy or box.Text == "" then
+				return
+			end
+			busy = true
+			local ok, message = Net.Function("RedeemCode"):InvokeServer(box.Text)
+			busy = false
+			Notify.Toast(tostring(message), if ok then "reward" else "error")
+			if ok then
+				box.Text = ""
+			end
+		end,
+	})
+	Components.Label({
+		Parent = c,
+		Text = "New codes are posted on our group page. Try SLIME!",
+		Size = UDim2.new(1, 0, 0, 30),
+		Position = UDim2.new(0, 0, 1, -30),
+		TextSize = 18,
+		Color = Theme.Colors.GrayDark,
+	})
+	Hud.AddMenuButton("Codes", "🎟️", "Codes", Theme.Colors.Blue, 4, function()
+		Components.Toggle(panel)
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+
+local function goHome()
+	local plotId = player:GetAttribute("PlotId")
+	local character = player.Character
+	if type(plotId) ~= "number" or not character then
+		return
+	end
+	local plots = Workspace:FindFirstChild("Plots")
+	local plot = plots and plots:FindFirstChild("Plot" .. tostring(plotId))
+	local spawn = plot and plot:FindFirstChild("Spawn")
+	if spawn and spawn:IsA("BasePart") then
+		character:PivotTo(spawn.CFrame + Vector3.new(0, 3.5, 0))
+	end
+end
+
+local function buildSettings(screen: ScreenGui)
+	local hasGroup = Config.GroupId > 0
+	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, Vector2.new(540, if hasGroup then 520 else 440))
+	local c = panel.Content
+	local list = Instance.new("UIListLayout")
+	list.Padding = UDim.new(0, 12)
+	list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.Parent = c
+
+	local function toggle(key: string, label: string, order: number)
+		local button: TextButton
+		local function render()
+			local on = player:GetAttribute("Setting_" .. key) ~= false
+			button.Text = label .. ": " .. (if on then "ON" else "OFF")
+			Components.Recolor(button, if on then Theme.Colors.Green else Theme.Colors.Red)
+		end
+		button = Components.Button({
+			Parent = c,
+			Text = label,
+			Size = UDim2.new(1, -40, 0, 64),
+			TextSize = 28,
+			OnClick = function()
+				local on = player:GetAttribute("Setting_" .. key) ~= false
+				player:SetAttribute("Setting_" .. key, not on) -- instant feedback; server confirms
+				Net.Event("ChangeSetting"):FireServer(key, not on)
+				render()
+			end,
+		})
+		button.LayoutOrder = order
+		player:GetAttributeChangedSignal("Setting_" .. key):Connect(render)
+		render()
+	end
+	toggle("Music", "🎵 Music", 1)
+	toggle("Sounds", "🔊 Sounds", 2)
+	toggle("Guide", "➡️ Guide arrow", 3)
+
+	local home = Components.Button({
+		Parent = c,
+		Text = "🏠 Go to my factory",
+		Size = UDim2.new(1, -40, 0, 64),
+		Color = Theme.Colors.Blue,
+		TextSize = 28,
+		OnClick = function()
+			goHome()
+			panel.Close()
+		end,
+	})
+	home.LayoutOrder = 4
+
+	if hasGroup then
+		local join = Components.Button({
+			Parent = c,
+			Text = "⭐ Join our group: +10% cash",
+			Size = UDim2.new(1, -40, 0, 64),
+			Color = Theme.Colors.Gold,
+			TextSize = 26,
+			OnClick = function()
+				if player:GetAttribute("GroupMember") == true then
+					Notify.Toast("You already get the group bonus. Thank you!", "success")
+					return
+				end
+				local ok = pcall(function()
+					GroupService:PromptJoinAsync(Config.GroupId)
+				end)
+				if ok then
+					task.wait(1)
+					Net.Event("RecheckGroup"):FireServer()
+				end
+			end,
+		})
+		join.LayoutOrder = 5
+	end
+
+	Hud.AddMenuButton("Settings", "⚙️", "Settings", Theme.Colors.Gray, 5, function()
+		Components.Toggle(panel)
+	end)
+end
+
+function Menus.Start()
+	local screen = Hud.Screen :: ScreenGui
+	buildRebirth(screen)
+	buildDaily(screen)
+	buildCodes(screen)
+	buildSettings(screen)
+end
+
+return Menus

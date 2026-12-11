@@ -1,0 +1,52 @@
+--!strict
+--[[
+	Net
+	===
+	Names of every RemoteEvent / RemoteFunction. The instances themselves are
+	declared in default.project.json (ReplicatedStorage.Remotes) so they exist
+	before any script runs.
+]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Net = {}
+
+Net.Events = {
+	"Notify", -- server -> client: (text: string, kind: string)
+	"CashPopup", -- server -> client: (amount: number)
+	"ItemBuilt", -- server -> client: (itemId: string)
+	"Rebirthed", -- server -> all: (player: Player, rebirths: number)
+	"OfflineEarnings", -- server -> client: (amount: number, seconds: number)
+	"Announce", -- server -> all: (text: string)
+	"ChangeSetting", -- client -> server: (key: string, value: boolean)
+	"RecheckGroup", -- client -> server: ()
+}
+
+Net.Functions = {
+	"RequestRebirth", -- client -> server: () -> (ok: boolean, message: string)
+	"ClaimDaily", -- client -> server: () -> (ok: boolean, message: string)
+	"RedeemCode", -- client -> server: (code: string) -> (ok: boolean, message: string)
+}
+
+local folder: Instance? = nil
+
+local function getFolder(): Instance
+	if folder then
+		return folder
+	end
+	local found = ReplicatedStorage:WaitForChild("Remotes")
+	folder = found
+	return found
+end
+
+function Net.Event(name: string): RemoteEvent
+	assert(table.find(Net.Events, name), "Unknown remote event: " .. name)
+	return getFolder():WaitForChild(name) :: RemoteEvent
+end
+
+function Net.Function(name: string): RemoteFunction
+	assert(table.find(Net.Functions, name), "Unknown remote function: " .. name)
+	return getFolder():WaitForChild(name) :: RemoteFunction
+end
+
+return Net

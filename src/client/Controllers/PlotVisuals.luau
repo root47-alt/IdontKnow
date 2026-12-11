@@ -1,0 +1,305 @@
+--!strict
+--[[
+	Client-side plot polish:
+	  * collector / cash register read-outs on every plot
+	  * build animation when an item is bought
+	  * own buy buttons turn red when unaffordable
+	  * the guide beam pointing at the next thing to do
+	  * floating "+$" over generators
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Format = require(Shared:WaitForChild("Format"))
+local Net = require(Shared:WaitForChild("Net"))
+
+local Effects = require(script.Parent:WaitForChild("Effects"))
+local Sound = require(script.Parent:WaitForChild("Sound"))
+
+local player = Players.LocalPlayer
+
+local PlotVisuals = {}
+
+local AFFORD = Color3.fromRGB(80, 230, 120)
+local TOO_EXPENSIVE = Color3.fromRGB(235, 80, 90)
+
+local function num(instance: Instance, name: string): number
+	local v = instance:GetAttribute(name)
+	return if type(v) == "number" then v else 0
+end
+
+local function ownPlot(): Model?
+	local id = player:GetAttribute("PlotId")
+	if type(id) ~= "number" then
+		return nil
+	end
+	local plots = Workspace:FindFirstChild("Plots")
+	local plot = plots and plots:FindFirstChild("Plot" .. tostring(id))
+	return if plot and plot:IsA("Model") then plot else nil
+end
+
+---------------------------------------------------------------------------
+-- Build animation
+---------------------------------------------------------------------------
+
+local function animateBuild(model: Instance)
+	local parts: { BasePart } = {}
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+		end
+	end
+	local center: Vector3? = nil
+	for i, part in parts do
+		local targetCF = part.CFrame
+		local targetT = part.Transparency
+		-- Parts holding attachments stay put (the slime visuals read them).
+		if not part:FindFirstChildOfClass("Attachment") then
+			part.CFrame = targetCF + Vector3.new(0, 4, 0)
+		end
+		part.Transparency = 1
+		local delayTime = math.min(0.6, i * 0.015)
+		task.delay(delayTime, function()
+			local info = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			TweenService:Create(part, info, { CFrame = targetCF, Transparency = targetT }):Play()
+		end)
+		center = if center then center:Lerp(targetCF.Position, 1 / i) else targetCF.Position
+	end
+	if center then
+		task.delay(0.3, function()
+			Effects.Sparkle(center :: Vector3, Color3.fromRGB(150, 255, 140), 40)
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Read-outs
+---------------------------------------------------------------------------
+
+local function hookPlot(plot: Model)
+	local pad = plot:FindFirstChild("CollectPad")
+	local gui = pad and pad:FindFirstChild("CollectGui")
+	local amountLabel = gui and gui:FindFirstChild("Amount")
+	local register = plot:FindFirstChild("CashRegister")
+	local bankLabel = register and register:FindFirstChild("BankAmount", true)
+
+	local function updateBank()
+		local text = Format.Money(num(plot, "Bank"))
+		if amountLabel and amountLabel:IsA("TextLabel") then
+			amountLabel.Text = text
+		end
+		if bankLabel and bankLabel:IsA("TextLabel") then
+			bankLabel.Text = text
+		end
+	end
+	plot:GetAttributeChangedSignal("Bank"):Connect(updateBank)
+	updateBank()
+
+	local items = plot:WaitForChild("Items", 10)
+	if items then
+		items.ChildAdded:Connect(function(child)
+			task.defer(function()
+				if child:GetAttribute("Fresh") == true then
+					animateBuild(child)
+				end
+			end)
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Buttons + guide
+---------------------------------------------------------------------------
+
+local function colorButtons()
+	local plot = ownPlot()
+	if not plot then
+		return
+	end
+	local buttons = plot:FindFirstChild("Buttons")
+	if not buttons then
+		return
+	end
+	local cash = num(player, "Cash")
+	for _, button in buttons:GetChildren() do
+		local price = num(button, "Price")
+		local affordable = cash >= price
+		local pad = button:FindFirstChild("Pad")
+		if pad and pad:IsA("BasePart") then
+			pad.Color = if affordable then AFFORD else TOO_EXPENSIVE
+		end
+		local priceLabel = button:FindFirstChild("Price", true)
+		if priceLabel and priceLabel:IsA("TextLabel") then
+			priceLabel.TextColor3 = if affordable then Color3.fromRGB(120, 255, 140) else Color3.fromRGB(255, 120, 120)
+		end
+	end
+end
+
+local beam: Beam? = nil
+local fromAttachment: Attachment? = nil
+
+local function ensureBeam(): (Beam?, Attachment?)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return nil, nil
+	end
+	if not fromAttachment or fromAttachment.Parent ~= root then
+		local a = Instance.new("Attachment")
+		a.Name = "GuideFrom"
+		a.Position = Vector3.new(0, -2, 0)
+		a.Parent = root
+		fromAttachment = a
+	end
+	if not beam then
+		local b = Instance.new("Beam")
+		b.Name = "GuideBeam"
+		b.Color = ColorSequence.new(Color3.fromRGB(120, 255, 120), Color3.fromRGB(255, 240, 120))
+		b.Width0 = 1.4
+		b.Width1 = 0.6
+		b.FaceCamera = true
+		b.LightEmission = 1
+		b.LightInfluence = 0
+		b.Segments = 12
+		b.CurveSize0 = 4
+		b.CurveSize1 = -4
+		b.Transparency = NumberSequence.new(0.25)
+		b.Parent = Workspace.Terrain
+		beam = b
+	end
+	return beam, fromAttachment
+end
+
+local function findGuideTarget(): Attachment?
+	if player:GetAttribute("Setting_Guide") == false then
+		return nil
+	end
+	local plot = ownPlot()
+	if not plot then
+		return nil
+	end
+	local buttons = plot:FindFirstChild("Buttons")
+	if not buttons then
+		return nil
+	end
+	local cheapest: Instance? = nil
+	local cheapestPrice = math.huge
+	for _, button in buttons:GetChildren() do
+		local price = num(button, "Price")
+		if price < cheapestPrice then
+			cheapest = button
+			cheapestPrice = price
+		end
+	end
+	if not cheapest then
+		return nil
+	end
+	local cash = num(player, "Cash")
+	if cash >= cheapestPrice then
+		local target = cheapest:FindFirstChild("GuideTarget", true)
+		return if target and target:IsA("Attachment") then target else nil
+	end
+	local bank = num(plot, "Bank")
+	if bank >= 1 and cash + bank >= cheapestPrice then
+		local pad = plot:FindFirstChild("CollectPad")
+		if pad and pad:IsA("BasePart") then
+			local target = pad:FindFirstChild("GuideTarget")
+			if not target then
+				local a = Instance.new("Attachment")
+				a.Name = "GuideTarget"
+				a.Parent = pad
+				target = a
+			end
+			return target :: Attachment
+		end
+	end
+	return nil
+end
+
+local function updateGuide()
+	local target = findGuideTarget()
+	local b, from = ensureBeam()
+	if not b or not from then
+		return
+	end
+	if target then
+		local distance = (target.WorldPosition - from.WorldPosition).Magnitude
+		if distance < 7 then
+			b.Enabled = false
+			return
+		end
+		b.Attachment0 = from
+		b.Attachment1 = target
+		b.Enabled = true
+	else
+		b.Enabled = false
+	end
+end
+
+---------------------------------------------------------------------------
+-- Generator "+$" popups on the player's own plot
+---------------------------------------------------------------------------
+
+local function generatorPopups()
+	while true do
+		task.wait(2)
+		local plot = ownPlot()
+		local items = plot and plot:FindFirstChild("Items")
+		if items then
+			local mult = num(player, "Multiplier")
+			for _, item in items:GetChildren() do
+				if item:GetAttribute("Kind") == "Generator" then
+					local point = item:FindFirstChild("CashPoint", true)
+					if point and point:IsA("Attachment") then
+						local amount = num(item, "Income") * mult * 2
+						Effects.FloatText(point.WorldPosition, "+" .. Format.Money(amount), nil, 5)
+					end
+				end
+			end
+		end
+	end
+end
+
+function PlotVisuals.Start()
+	local plots = Workspace:WaitForChild("Plots")
+	for _, plot in plots:GetChildren() do
+		if plot:IsA("Model") then
+			task.spawn(hookPlot, plot)
+		end
+	end
+
+	-- Button colours follow the player's cash and the plot's button list.
+	player:GetAttributeChangedSignal("Cash"):Connect(colorButtons)
+	local hookedButtons: Instance? = nil
+	local function hookButtons()
+		local plot = ownPlot()
+		local buttons = plot and plot:WaitForChild("Buttons", 10)
+		if buttons and buttons ~= hookedButtons then
+			hookedButtons = buttons
+			buttons.ChildAdded:Connect(function()
+				task.defer(colorButtons)
+			end)
+			colorButtons()
+		end
+	end
+	player:GetAttributeChangedSignal("PlotId"):Connect(hookButtons)
+	task.spawn(hookButtons)
+
+	Net.Event("ItemBuilt").OnClientEvent:Connect(function()
+		Sound.Play("Purchase", 1 + math.random() * 0.15)
+	end)
+
+	task.spawn(function()
+		while true do
+			pcall(updateGuide)
+			task.wait(0.4)
+		end
+	end)
+	task.spawn(generatorPopups)
+end
+
+return PlotVisuals
