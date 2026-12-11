@@ -10,7 +10,9 @@
 	Rewards worth minutes of income (cash packs, daily rewards, codes, offline
 	earnings) depend on the passes the player owns. They wait a moment for
 	Roblox to say which ones (never more than PASS_WAIT_SECONDS), then pay with
-	what it has confirmed; a pass it confirms later tops them up.
+	what it has confirmed; a pass it confirms later tops them up. What is still
+	owed is kept in the save, so it is paid on the next visit if the player
+	leaves first.
 
 	A rewarded video ad's reward (see AdRewardService) comes through
 	ProcessReceipt too, as a developer product, and is granted the same way.
@@ -51,13 +53,27 @@ export type TopUpRequest = {
 }
 
 type TopUp = {
-	Request: TopUpRequest,
-	Basis: Logic.PlayerData,
-	Context: Logic.Context,
-	Had: { [string]: boolean }, -- passes that were on when it was paid
+	Label: string,
+	ToBank: boolean,
+	Report: { Transaction: Analytics.Transaction, Sku: string }?,
+	Keys: { string }, -- the passes it was waiting for when it was paid
+	-- What the reward is worth for each set of Keys the player turns out to
+	-- own (worked out when it was paid, from the factory as it was then):
+	-- bit i - 1 of the entry number stands for Keys[i].
+	Amounts: { number },
 	Waiting: { [string]: boolean }, -- passes Roblox has not answered about yet
 	Owned: { [string]: boolean }, -- passes Roblox has since said the player owns
 	Paid: number,
+}
+
+-- A pass purchase the player's client reported that Roblox has not confirmed.
+type Reported = {
+	-- Switched on on trust, because Roblox could not be reached at all. It is
+	-- switched off again if Roblox then says the player doesn't own it.
+	Provisional: boolean,
+	Since: number, -- os.clock() of the report
+	Until: number, -- Roblox is asked about the pass until then (os.clock())
+	RefusedAt: number?, -- os.clock() when Roblox last said "not owned"
 }
 
 local passKeyById: { [number]: TycoonService.PassKey } = {}
@@ -73,9 +89,16 @@ local topUps: { [Player]: { TopUp } } = {}
 -- Purchases whose buyer was told they are on their way (so a repeat delivery
 -- of the same purchase doesn't say it again), by buyer.
 local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
--- Passes each player has been thanked for, so a repeated purchase event is
--- thanked and announced only once.
-local thanked: { [Player]: { [string]: boolean } } = {}
+-- Passes each player has been thanked for ("thanked"), and those announced
+-- to the server too ("announced"), so each happens only once.
+local thanked: { [Player]: { [string]: string } } = {}
+-- Reported pass purchases Roblox has not confirmed yet (see Reported).
+local reported: { [Player]: { [string]: Reported } } = {}
+-- Players whose passes are being checked again in the background.
+local watching: { [Player]: boolean } = {}
+-- Players a refused purchase report has been warned about (once each: a
+-- cheat can send as many faked reports as it likes).
+local warnedRefused: { [Player]: boolean } = {}
 -- Passes each player has a purchase prompt open for (the shop says so just
 -- before it opens one), and "owned" answers about them that wait for the
 -- purchase event to say whether that prompt bought the pass.
@@ -83,18 +106,31 @@ local prompting: { [Player]: { [string]: boolean } } = {}
 local held: { [Player]: { [string]: boolean } } = {}
 -- Pass purchases being confirmed with Roblox right now. Again: the purchase
 -- was reported again meanwhile, so if Roblox doesn't show it yet, it gets one
--- more look. Only one: rewards paid during a confirmation are topped up if it
--- succeeds, so a client repeating a faked report must not keep one going
--- until a real purchase comes along.
+-- more look. Only one, and only for the first report: a client repeating a
+-- faked report must not keep Roblox busy.
 type Confirming = { Again: boolean }
 local confirming: { [Player]: { [string]: Confirming } } = {}
 -- Passes whose Id looked wrong (warned about once per server).
 local warnedPasses: { [string]: boolean } = {}
 
 local PASS_CHECK_DELAYS = { 1, 3, 6, 10 } -- seconds between retries when Roblox can't be reached
+-- Seconds to wait before saving a purchase again when the save fails.
+local RECEIPT_SAVE_DELAYS = { 2, 4, 8 }
 local PASS_RECHECK_SECONDS = { 30, 60 } -- then in the background: after 30 s, then every minute
 -- The longest anything waits for the first round of pass checks.
 local PASS_WAIT_SECONDS = 30
+-- After Roblox says "not owned" about a reported purchase, further reports of
+-- that pass from that player are ignored for this long (a faked report costs
+-- three requests to Roblox each time it is looked into).
+local REPORT_COOLDOWN = 60
+-- Roblox's answer can lag a real purchase, so a reported purchase it doesn't
+-- show yet is asked about again: soon (after these waits), then with the
+-- background checks for this long.
+local REFUSED_LOOK_DELAYS = { 10, 20 }
+local REPORT_WATCH_SECONDS = 10 * 60
+-- A pass switched on on trust is not switched off by a "not owned" answer
+-- that comes sooner than this after the report (it may be from before it).
+local PROVISIONAL_GRACE = 15
 
 -- Passes that raise the factory's income, which sizes cash packs, daily
 -- rewards, codes and offline earnings.
@@ -134,15 +170,69 @@ local function warnOnce(key: string, message: string)
 	end
 end
 
-local function topUpAmount(t: TopUp): number
-	local function owns(key: TycoonService.PassKey): boolean
-		return t.Had[key] == true or t.Owned[key] == true
+local function isFinite(v: number): boolean
+	return v == v and v ~= math.huge and v ~= -math.huge
+end
+
+-- What the reward is worth with the passes Roblox has said the player owns
+-- (and those in `also`).
+local function topUpAmount(t: TopUp, also: { [string]: boolean }?): number
+	local entry = 0
+	for i, key in t.Keys do
+		if t.Owned[key] or (also and also[key]) then
+			entry += 2 ^ (i - 1)
+		end
 	end
-	local ctx = table.clone(t.Context)
-	ctx.DoubleCash = ctx.DoubleCash or owns("DoubleCash")
-	ctx.TurboDroppers = ctx.TurboDroppers or owns("TurboDroppers")
-	ctx.VIP = ctx.VIP or owns("VIP")
-	return t.Request.AmountFor(Logic.RewardIncome(t.Basis, ctx), owns)
+	return if entry > 0 then t.Amounts[entry] or t.Paid else t.Paid
+end
+
+-- Writes what is still owed into the player's save (see Logic.PendingTopUp),
+-- so it survives the player leaving, or the server stopping, before Roblox
+-- answers. Called whenever the list changes.
+local function saveTopUps(player: Player)
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	local saved: { Logic.PendingTopUp } = {}
+	for _, t in topUps[player] or {} do
+		local keys: { string } = {}
+		for _, key in t.Keys do
+			if t.Waiting[key] then
+				table.insert(keys, key)
+			end
+		end
+		local amounts: { number } = {}
+		local sound = #keys > 0 and isFinite(t.Paid)
+		for entry = 1, 2 ^ #keys - 1 do
+			local also: { [string]: boolean } = {}
+			for i, key in keys do
+				if bit32.btest(entry, 2 ^ (i - 1)) then
+					also[key] = true
+				end
+			end
+			local amount = topUpAmount(t, also)
+			sound = sound and isFinite(amount)
+			amounts[entry] = amount
+		end
+		-- (A data store can't hold an infinite number.)
+		if sound then
+			local report = t.Report
+			table.insert(saved, {
+				Passes = keys,
+				Amounts = amounts,
+				Paid = t.Paid,
+				Label = t.Label,
+				ToBank = t.ToBank,
+				Transaction = if report then report.Transaction else nil,
+				Sku = if report then report.Sku else nil,
+			})
+		end
+	end
+	while #saved > Logic.MAX_PENDING_TOPUPS do
+		table.remove(saved, 1)
+	end
+	data.PendingTopUps = saved
 end
 
 -- Roblox has answered about these passes (key -> owns): pays the difference
@@ -164,7 +254,7 @@ local function announceTopUp(player: Player, t: TopUp, extra: number)
 			end
 			unannounced[player] = nil
 			for record, amount in fresh do
-				local text = string.format("+%s for %s, now that your passes are on!", Format.Money(amount), record.Request.Label)
+				local text = string.format("+%s for %s, now that your passes are on!", Format.Money(amount), record.Label)
 				TycoonService.Notify(player, text, "reward")
 			end
 		end)
@@ -195,12 +285,12 @@ local function settleTopUps(player: Player, answers: { [string]: boolean })
 			local extra = math.floor(topUpAmount(t) - t.Paid)
 			if extra >= 1 then
 				t.Paid += extra
-				if t.Request.ToBank then
+				if t.ToBank then
 					data.Bank += extra
 					data.TotalEarned += extra
 				else
 					Logic.AddCash(data, extra)
-					local report = t.Request.Report
+					local report = t.Report
 					if report then
 						Analytics.Earned(player, data, report.Transaction, report.Sku, extra)
 					end
@@ -214,6 +304,7 @@ local function settleTopUps(player: Player, answers: { [string]: boolean })
 		end
 	end
 	topUps[player] = if #kept > 0 then kept else nil
+	saveTopUps(player)
 	if paidAny then
 		TycoonService.Refresh(player)
 	end
@@ -276,8 +367,52 @@ local function closeOtherPrompts(player: Player, except: string?)
 	releaseHeld(player, stale)
 end
 
+-- Thanks the player for buying a pass. The whole server is told only once
+-- Roblox has confirmed the purchase (a report from the client can be faked).
+local function thankFor(player: Player, key: string, confirmed: boolean)
+	local done = thanked[player] or {}
+	thanked[player] = done
+	local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
+	if not done[key] then
+		done[key] = "thanked"
+		TycoonService.Notify(player, "Thank you! " .. info.Name .. " is now active!", "reward")
+	end
+	if confirmed and done[key] ~= "announced" then
+		done[key] = "announced"
+		TycoonService.Announce(string.format("%s %s bought %s!", info.Icon, player.DisplayName, info.Name))
+	end
+end
+
+local function warnRefused(player: Player, key: string)
+	if not warnedRefused[player] then
+		warnedRefused[player] = true
+		warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
+	end
+end
+
+local function isProvisional(player: Player, key: string): boolean
+	local purchases = reported[player]
+	local purchase = purchases and purchases[key]
+	return purchase ~= nil and purchase.Provisional
+end
+
+-- Has Roblox yet to answer about this pass? A pass switched on on trust
+-- counts. One Roblox said "not owned" about does not, though Roblox is still
+-- asked about it for a while after a purchase report: its answer settled the
+-- pass for rewards, so a faked report can't keep them waiting for a real
+-- purchase later on.
+local function isUnanswered(player: Player, key: string): boolean
+	local unknown = unknownPasses[player]
+	if not unknown or not unknown[key] then
+		return false
+	end
+	local purchases = reported[player]
+	local purchase = purchases and purchases[key]
+	return purchase == nil or purchase.Provisional
+end
+
 -- Records Roblox's answer about a pass. Returns false if the pass was settled
--- already (bought in game meanwhile).
+-- already (bought in game meanwhile), or if the answer doesn't settle it yet.
 local function passAnswered(player: Player, key: string, owns: boolean, late: boolean): boolean
 	local unknown = unknownPasses[player]
 	if not unknown or not unknown[key] then
@@ -289,16 +424,116 @@ local function passAnswered(player: Player, key: string, owns: boolean, late: bo
 	if not owns and buying and buying[key] then
 		return false
 	end
-	unknown[key] = nil
 	local passKey = key :: TycoonService.PassKey
-	if owns and not TycoonService.HasPass(player, passKey) then
-		TycoonService.SetPass(player, passKey, true)
-		if late then
-			local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
+	local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
+	local purchases = reported[player]
+	local purchase = purchases and purchases[key]
+	if purchase and not owns then
+		local now = os.clock()
+		if purchase.Provisional then
+			if now - purchase.Since < PROVISIONAL_GRACE then
+				return false
+			end
+			-- The pass was switched on on trust while Roblox could not be
+			-- reached, and now Roblox says the player doesn't own it. Off it
+			-- goes, and rewards that waited for it stay as they were paid.
+			-- Roblox is still asked for a while, in case its answer is only
+			-- late.
+			purchase.Provisional = false
+			purchase.RefusedAt = now
+			purchase.Until = now + REPORT_WATCH_SECONDS
+			local done = thanked[player]
+			if done then
+				done[key] = nil
+			end
+			TycoonService.SetPass(player, passKey, false)
+			settleTopUps(player, { [key] = false })
+			warnRefused(player, key)
+			TycoonService.Notify(
+				player,
+				"Roblox says you don't own " .. info.Name .. " yet, so it is off for now. If you bought it, it will turn on by itself soon.",
+				"error"
+			)
+			return false
+		end
+		if now < purchase.Until then
+			return false -- keep asking: the answer may be late
+		end
+	end
+	if purchases then
+		purchases[key] = nil
+	end
+	unknown[key] = nil
+	if owns then
+		local had = TycoonService.HasPass(player, passKey)
+		if not had then
+			TycoonService.SetPass(player, passKey, true)
+		end
+		if purchase then
+			-- The purchase the player reported, confirmed at last.
+			thankFor(player, key, true)
+		elseif late and not had then
 			TycoonService.Notify(player, "Your " .. info.Name .. " pass is on!", "success")
 		end
 	end
 	return true
+end
+
+-- Keeps asking Roblox about the passes it has not answered about for as long
+-- as the player stays, so passes they paid for still turn on this session
+-- (and rewards paid meanwhile are topped up). Each pass is asked about on its
+-- own, so one that Roblox is slow to answer doesn't hold up the others; a
+-- pass still waiting for an answer isn't asked about again until it gets one.
+local function watchPasses(player: Player)
+	local unknown = unknownPasses[player]
+	if watching[player] or not unknown then
+		return
+	end
+	watching[player] = true
+	local asking: { [string]: boolean } = {}
+	local round = 0
+	while next(unknown) ~= nil do
+		round += 1
+		task.wait(PASS_RECHECK_SECONDS[math.min(round, #PASS_RECHECK_SECONDS)])
+		if player.Parent ~= Players or unknownPasses[player] ~= unknown then
+			return -- (PlayerRemoving tidies up)
+		end
+		for key, passId in table.clone(unknown) do
+			if asking[key] then
+				continue
+			end
+			asking[key] = true
+			task.spawn(function()
+				local ok, owns = pcall(function()
+					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+				end)
+				asking[key] = nil
+				if ok and player.Parent == Players and passAnswered(player, key, owns == true, true) then
+					settleAnswer(player, key, owns == true)
+				end
+			end)
+		end
+	end
+	watching[player] = nil
+end
+
+-- Roblox said "not owned" about a purchase the player reported: looks again
+-- soon, because its answer can lag a real purchase by a few seconds.
+local function lookAgainSoon(player: Player, key: string, passId: number)
+	for _, delay in REFUSED_LOOK_DELAYS do
+		task.wait(delay)
+		local unknown = unknownPasses[player]
+		if player.Parent ~= Players or not unknown or not unknown[key] then
+			return
+		end
+		local ok, owns = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+		end)
+		if ok and owns and player.Parent == Players and passAnswered(player, key, true, true) then
+			settleAnswer(player, key, true)
+			return
+		end
+	end
 end
 
 local function checkPasses(player: Player)
@@ -378,61 +613,31 @@ local function checkPasses(player: Player)
 	if unreachable then
 		TycoonService.Notify(player, "Roblox is slow right now: game passes you own will turn on as soon as it answers.", "info")
 	end
-	-- Keep checking for as long as the player stays, so passes they paid for
-	-- still turn on this session (and rewards paid meanwhile are topped up).
-	-- Each pass is asked about on its own, so one that Roblox is slow to answer
-	-- doesn't hold up the others; a pass still waiting for an answer isn't
-	-- asked about again until it gets one.
-	local asking: { [string]: boolean } = {}
-	local round = 0
-	while next(unknown) ~= nil do
-		round += 1
-		task.wait(PASS_RECHECK_SECONDS[math.min(round, #PASS_RECHECK_SECONDS)])
-		if player.Parent ~= Players then
-			return
-		end
-		for key, passId in table.clone(unknown) do
-			if asking[key] then
-				continue
-			end
-			asking[key] = true
-			task.spawn(function()
-				local ok, owns = pcall(function()
-					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
-				end)
-				asking[key] = nil
-				if ok and player.Parent == Players and passAnswered(player, key, owns == true, true) then
-					settleAnswer(player, key, owns == true)
-				end
-			end)
-		end
-	end
+	watchPasses(player)
 end
 
--- Confirms a pass purchase with Roblox before granting it, so a faked purchase
--- event cannot hand out perks. If Roblox cannot be reached the purchase event
--- is trusted, so paying players are never left waiting. Only if it can't be
--- reached at all: when it says "not owned" to any of the requests, one that
--- fails (which a busy server can cause) doesn't turn a faked report into a
--- free pass.
-local function confirmPass(player: Player, passId: number): boolean
+-- Asks Roblox whether a pass purchase the client reported is real, so a
+-- faked purchase event cannot hand out perks. "unreachable" only if Roblox
+-- can't be reached at all: when it says "not owned" to any of the requests,
+-- one that fails (which a busy server can cause) doesn't count.
+local function confirmPass(player: Player, passId: number): "owned" | "refused" | "unreachable" | "left"
 	local reached = false
 	for attempt = 1, 3 do
 		local ok, owns = pcall(function()
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
 		end)
 		if ok and owns then
-			return true
+			return "owned"
 		end
 		reached = reached or ok
 		if player.Parent ~= Players then
-			return false
+			return "left"
 		end
 		if attempt < 3 then
 			task.wait(attempt * 2)
 		end
 	end
-	return not reached
+	return if reached then "refused" else "unreachable"
 end
 
 -- Waits until the first check of the player's game passes has finished: a
@@ -462,25 +667,48 @@ function MarketService.TopUpLater(player: Player, request: TopUpRequest)
 	if not unknown and not buying then
 		return
 	end
+	local function confirmed(key: TycoonService.PassKey): boolean
+		return MarketService.HasConfirmedPass(player, key)
+	end
 	local waiting: { [string]: boolean } = {}
+	local keys: { string } = {}
 	for _, key in request.Passes do
-		local pending = (unknown ~= nil and unknown[key] ~= nil) or (buying ~= nil and buying[key] ~= nil)
-		if pending and not TycoonService.HasPass(player, key) then
+		local pending = isUnanswered(player, key) or (buying ~= nil and buying[key] ~= nil)
+		if pending and not confirmed(key) and not waiting[key] then
 			waiting[key] = true
+			table.insert(keys, key)
 		end
 	end
-	if next(waiting) == nil then
+	if #keys == 0 then
 		return
 	end
-	local had: { [string]: boolean } = {}
-	for key in Config.GamePasses :: { [string]: Config.GamePassInfo } do
-		had[key] = TycoonService.HasPass(player, key :: TycoonService.PassKey)
+	-- What the reward is worth for each set of those passes, worked out now,
+	-- from the factory and the bonuses as they are now.
+	local basis = Logic.IncomeBasis(request.Basis)
+	local base = MarketService.RewardContext(player)
+	local amounts: { number } = {}
+	for entry = 1, 2 ^ #keys - 1 do
+		local also: { [string]: boolean } = {}
+		for i, key in keys do
+			if bit32.btest(entry, 2 ^ (i - 1)) then
+				also[key] = true
+			end
+		end
+		local function owns(key: TycoonService.PassKey): boolean
+			return also[key] == true or confirmed(key)
+		end
+		local ctx = table.clone(base)
+		ctx.DoubleCash = owns("DoubleCash")
+		ctx.TurboDroppers = owns("TurboDroppers")
+		ctx.VIP = owns("VIP")
+		amounts[entry] = request.AmountFor(Logic.RewardIncome(basis, ctx), owns)
 	end
 	local record: TopUp = {
-		Request = request,
-		Basis = Logic.IncomeBasis(request.Basis),
-		Context = table.clone(TycoonService.GetContext(player)),
-		Had = had,
+		Label = request.Label,
+		ToBank = request.ToBank == true,
+		Report = request.Report,
+		Keys = keys,
+		Amounts = amounts,
 		Waiting = waiting,
 		Owned = {},
 		Paid = request.Paid,
@@ -490,6 +718,71 @@ function MarketService.TopUpLater(player: Player, request: TopUpRequest)
 		table.insert(list, record)
 	else
 		topUps[player] = { record }
+	end
+	saveTopUps(player)
+end
+
+-- Does the player own this pass, as far as Roblox has confirmed? (Unlike
+-- TycoonService.HasPass, a pass switched on on trust doesn't count.)
+function MarketService.HasConfirmedPass(player: Player, key: TycoonService.PassKey): boolean
+	return TycoonService.HasPass(player, key) and not isProvisional(player, key)
+end
+
+-- The player's bonuses for sizing a reward: as TycoonService.GetContext, but
+-- without passes switched on on trust (the reward is topped up if Roblox
+-- confirms them: see MarketService.TopUpLater).
+function MarketService.RewardContext(player: Player): Logic.Context
+	local ctx = table.clone(TycoonService.GetContext(player))
+	ctx.DoubleCash = ctx.DoubleCash and not isProvisional(player, "DoubleCash")
+	ctx.TurboDroppers = ctx.TurboDroppers and not isProvisional(player, "TurboDroppers")
+	ctx.VIP = ctx.VIP and not isProvisional(player, "VIP")
+	return ctx
+end
+
+-- Is Roblox still to say whether the player owns any of these passes?
+function MarketService.AwaitingPasses(player: Player, passes: { TycoonService.PassKey }): boolean
+	for _, key in passes do
+		if isUnanswered(player, key) and not MarketService.HasConfirmedPass(player, key) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Top-ups a previous visit left owed in the save: pays those whose passes
+-- Roblox has answered about by now, and waits for the rest.
+local function restoreTopUps(player: Player, data: Logic.PlayerData)
+	if #data.PendingTopUps == 0 then
+		return
+	end
+	local list: { TopUp } = topUps[player] or {}
+	topUps[player] = list
+	local answers: { [string]: boolean } = {}
+	for _, saved in data.PendingTopUps do
+		local waiting: { [string]: boolean } = {}
+		for _, key in saved.Passes do
+			waiting[key] = true
+			if not isUnanswered(player, key) then
+				answers[key] = TycoonService.HasPass(player, key :: TycoonService.PassKey)
+			end
+		end
+		local transaction, sku = saved.Transaction, saved.Sku
+		local record: TopUp = {
+			Label = saved.Label,
+			ToBank = saved.ToBank,
+			Report = if transaction and sku then { Transaction = transaction :: Analytics.Transaction, Sku = sku } else nil,
+			Keys = table.clone(saved.Passes),
+			Amounts = table.clone(saved.Amounts),
+			Waiting = waiting,
+			Owned = {},
+			Paid = saved.Paid,
+		}
+		table.insert(list, record)
+	end
+	if next(answers) ~= nil then
+		settleTopUps(player, answers)
+	else
+		saveTopUps(player)
 	end
 end
 
@@ -506,7 +799,7 @@ local function grantProduct(
 	local product = (Config.Products :: any)[productKey] :: Config.ProductInfo
 	local parts = {}
 	if product.IncomeMinutes or product.Minimum then
-		local amount = Logic.CashPackAmount(product, Logic.RewardIncome(basis, TycoonService.GetContext(player)))
+		local amount = Logic.CashPackAmount(product, Logic.RewardIncome(basis, MarketService.RewardContext(player)))
 		Logic.AddCash(data, amount)
 		table.insert(parts, Format.Money(amount))
 		local transaction: Analytics.Transaction = if fromAd then "AdReward" else "IAP"
@@ -536,6 +829,31 @@ local function forgetTold(player: Player, purchaseId: string)
 	if told then
 		told[purchaseId] = nil
 	end
+end
+
+-- Saves a purchase that has just been granted, trying a few times: Roblox
+-- only offers a receipt again on the player's next purchase or visit, so one
+-- failed save would otherwise leave the sale unresolved for the whole
+-- session. Returns true once it is saved.
+local function saveReceipt(player: Player, data: Logic.PlayerData): boolean
+	if not DataService.IsPersistent(player) then
+		return true
+	end
+	for attempt = 1, #RECEIPT_SAVE_DELAYS + 1 do
+		if DataService.SaveNow(player) then
+			return true
+		end
+		local delay = RECEIPT_SAVE_DELAYS[attempt]
+		if not delay or player.Parent ~= Players or DataService.Get(player) ~= data then
+			return false
+		end
+		task.wait(delay)
+		-- (A player who left meanwhile is saved by the leave-save.)
+		if player.Parent ~= Players or DataService.Get(player) ~= data then
+			return false
+		end
+	end
+	return false
 end
 
 local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseDecision
@@ -583,7 +901,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if Logic.HasReceipt(data, purchaseId) then
 		-- Already granted. Only confirm once that grant is safely saved.
 		if unsavedReceipts[purchaseId] then
-			if DataService.IsPersistent(player) and not DataService.SaveNow(player) then
+			if not saveReceipt(player, data) then
 				return Enum.ProductPurchaseDecision.NotProcessedYet
 			end
 			unsavedReceipts[purchaseId] = nil
@@ -607,21 +925,22 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	end
 	unsavedReceipts[purchaseId] = player.UserId
 	TycoonService.Refresh(player)
-
-	if DataService.IsPersistent(player) and not DataService.SaveNow(player) then
-		-- The grant stays in memory (so a retry here won't double it) but we
-		-- only confirm the purchase after it has been saved.
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	unsavedReceipts[purchaseId] = nil
+	-- Thanked now, once, when the purchase is granted (a later delivery of
+	-- the same receipt finds it granted already).
 	forgetTold(player, purchaseId)
-
 	if fromAd then
 		TycoonService.Notify(player, "Thanks for watching! You got " .. what .. "!", "reward")
 	else
 		TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")
 		TycoonService.Announce(string.format("%s %s bought %s!", product.Icon, player.DisplayName, product.Name))
 	end
+
+	-- The grant stays in memory whatever happens (so a retry here won't double
+	-- it), but the purchase is only confirmed after it has been saved.
+	if not saveReceipt(player, data) then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	unsavedReceipts[purchaseId] = nil
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -691,11 +1010,32 @@ function MarketService.Start()
 			running.Again = true
 			return
 		end
+		local purchases = reported[player] or {}
+		reported[player] = purchases
+		local earlier = purchases[key]
+		if earlier then
+			local refusedAt = earlier.RefusedAt
+			local ignored = earlier.Provisional -- on already, on trust: Roblox's answer decides the rest
+			if not ignored and refusedAt and os.clock() - refusedAt < REPORT_COOLDOWN then
+				-- Roblox has just said the player doesn't own this pass. It is
+				-- being asked again in the background anyway, so a real purchase
+				-- still turns on; a faked report repeated over and over must not
+				-- cost a round of requests each time.
+				earlier.Until = os.clock() + REPORT_WATCH_SECONDS
+				ignored = true
+			end
+			if ignored then
+				if wasHeld then
+					settleTopUps(player, { [key] = false })
+				end
+				return
+			end
+		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
 		-- before asking Roblox, so a background pass check that sees the new
 		-- pass first can't count it for those rewards either.
 		local unknown = unknownPasses[player]
-		if wasHeld or (unknown and unknown[key]) then
+		if wasHeld or isUnanswered(player, key) then
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
@@ -703,53 +1043,79 @@ function MarketService.Start()
 			confirming[player] = buying
 			local run: Confirming = { Again = false }
 			buying[key] = run
-			local confirmed = confirmPass(player, passId)
-			if not confirmed and run.Again and player.Parent == Players then
-				confirmed = confirmPass(player, passId)
+			local result = confirmPass(player, passId)
+			if result ~= "owned" and result ~= "left" and run.Again and not earlier then
+				result = confirmPass(player, passId)
 			end
 			buying[key] = nil
 			if next(buying) == nil and confirming[player] == buying then
 				confirming[player] = nil
 			end
-			if not confirmed then
-				warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
-				if player.Parent ~= Players then
+			if result == "left" or player.Parent ~= Players then
+				return
+			end
+			if result ~= "owned" then
+				-- Roblox is asked about the pass again in the background until
+				-- it settles the matter.
+				local now = os.clock()
+				local trusted = result == "unreachable"
+				purchases[key] = {
+					Provisional = trusted,
+					Since = now,
+					Until = now + REPORT_WATCH_SECONDS,
+					RefusedAt = if trusted then nil else now,
+				}
+				if not unknown then
+					unknown = {}
+					unknownPasses[player] = unknown
+				end
+				unknown[key] = passId
+				task.spawn(watchPasses, player)
+				if trusted then
+					-- Roblox can't be reached, so the report is trusted for now:
+					-- paying players are never left waiting. The pass is on, but
+					-- nobody else is told until Roblox confirms it, and it is
+					-- switched off again if Roblox says the player doesn't own it.
+					-- Rewards paid since the report wait for Roblox's answer too.
+					TycoonService.SetPass(player, key, true)
+					thankFor(player, key, false)
 					return
 				end
 				-- Roblox says the player doesn't own the pass, and that settles
-				-- it: rewards paid while it was being confirmed stay as they
-				-- were paid. A purchase reported after this is confirmed afresh,
-				-- without topping them up: they may be from before it (if this
-				-- report was faked, say).
-				if unknown and unknown[key] then
-					unknown[key] = nil
-				end
+				-- it for rewards: those paid while it was being confirmed stay
+				-- as they were paid (they may be from before a real purchase, if
+				-- this report was faked). Its answer can lag a real purchase,
+				-- though, so the pass itself gets a few more looks.
 				settleTopUps(player, { [key] = false })
-				TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
-				return
-			end
-			if player.Parent ~= Players then
+				warnRefused(player, key)
+				if not earlier then
+					task.spawn(lookAgainSoon, player, key, passId)
+				end
+				TycoonService.Notify(
+					player,
+					"We could not confirm that purchase yet. It will turn on by itself as soon as Roblox confirms it.",
+					"error"
+				)
 				return
 			end
 			if not TycoonService.HasPass(player, key) then
 				TycoonService.SetPass(player, key, true)
 			end
 		end
+		purchases[key] = nil
 		if unknown and unknown[key] then
 			unknown[key] = nil
 		end
 		-- Rewards paid while the purchase was being confirmed came after it, so
 		-- they are topped up for it.
 		settleTopUps(player, { [key] = true })
-		local done = thanked[player] or {}
-		thanked[player] = done
-		if done[key] then
-			return
-		end
-		done[key] = true
-		local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
-		TycoonService.Notify(player, "Thank you! " .. info.Name .. " is now active!", "reward")
-		TycoonService.Announce(string.format("%s %s bought %s!", info.Icon, player.DisplayName, info.Name))
+		thankFor(player, key, true)
+	end)
+
+	-- What a previous visit left owed. (The passes are being checked by now:
+	-- that starts the moment the player joins.)
+	DataService.OnLoaded(function(player, data)
+		restoreTopUps(player, data)
 	end)
 
 	Players.PlayerAdded:Connect(function(player)
@@ -787,6 +1153,9 @@ function MarketService.Start()
 		unknownPasses[player] = nil
 		topUps[player] = nil
 		thanked[player] = nil
+		reported[player] = nil
+		watching[player] = nil
+		warnedRefused[player] = nil
 		toldOnTheWay[player] = nil
 		unannounced[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox

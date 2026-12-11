@@ -23,6 +23,21 @@ export type Stats = {
 	RobuxSpent: number,
 }
 
+export type PendingTopUp = {
+	Passes: { string }, -- the passes Roblox has not answered about yet
+	-- What the reward is worth for each set of those passes the player turns
+	-- out to own: entry number 1 is Passes[1] alone, 2 is Passes[2] alone, 3 is
+	-- both, and so on (bit i - 1 of the entry number stands for Passes[i]).
+	Amounts: { number },
+	Paid: number, -- what has been paid so far
+	Label: string, -- "your daily reward"
+	ToBank: boolean, -- paid onto the plot instead of into Cash
+	-- How the reward was reported to Analytics (the difference is reported
+	-- the same way).
+	Transaction: string?,
+	Sku: string?,
+}
+
 export type PlayerData = {
 	Version: number,
 	Cash: number,
@@ -45,6 +60,14 @@ export type PlayerData = {
 	-- The onboarding funnel steps reported to Roblox's analytics, one bit
 	-- each (see Analytics), so each is reported once, whatever the visit.
 	Funnel: number,
+	-- Rewards paid before Roblox said whether the player owns some game
+	-- passes that would make them bigger (see MarketService.TopUpLater). Kept
+	-- in the save so the difference is still paid if the player leaves first.
+	PendingTopUps: { PendingTopUp },
+	-- Since when offline earnings are owed, while they wait to be paid (0
+	-- once paid). A player who leaves before Roblox has said which passes they
+	-- own is paid on their next visit, for the whole time away.
+	OfflineFrom: number,
 }
 
 -- Things that change the income multiplier but are not saved.
@@ -72,6 +95,8 @@ local Logic = {}
 
 Logic.DATA_VERSION = DATA_VERSION
 Logic.SETTING_KEYS = { "Music", "Sounds", "Guide" }
+-- The most rewards waiting for a top-up that a save keeps (the newest ones).
+Logic.MAX_PENDING_TOPUPS = 20
 
 local function isFiniteNumber(v: any): boolean
 	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
@@ -107,6 +132,53 @@ function Logic.NewData(now: number): PlayerData
 		Settings = { Music = true, Sounds = true, Guide = true },
 		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
 		Funnel = 0,
+		PendingTopUps = {},
+		OfflineFrom = 0,
+	}
+end
+
+local function isShortString(v: any, maxLength: number): boolean
+	return type(v) == "string" and #v <= maxLength
+end
+
+-- A saved top-up record, or nil if anything about it looks wrong.
+local function reconcileTopUp(raw: any): PendingTopUp?
+	if type(raw) ~= "table" or type(raw.Passes) ~= "table" or type(raw.Amounts) ~= "table" then
+		return nil
+	end
+	local passes: { string } = {}
+	local seen: { [string]: boolean } = {}
+	for _, key in raw.Passes do
+		if type(key) ~= "string" or seen[key] or (Config.GamePasses :: any)[key] == nil then
+			return nil
+		end
+		seen[key] = true
+		table.insert(passes, key)
+	end
+	local count = 2 ^ #passes - 1
+	if #passes == 0 or #raw.Amounts ~= count then
+		return nil
+	end
+	local amounts: { number } = {}
+	for index = 1, count do
+		local amount = raw.Amounts[index]
+		if not isFiniteNumber(amount) or amount < 0 then
+			return nil
+		end
+		amounts[index] = amount
+	end
+	if not isFiniteNumber(raw.Paid) or raw.Paid < 0 or not isShortString(raw.Label, 60) then
+		return nil
+	end
+	local reported = isShortString(raw.Transaction, 30) and isShortString(raw.Sku, 60)
+	return {
+		Passes = passes,
+		Amounts = amounts,
+		Paid = raw.Paid,
+		Label = raw.Label,
+		ToBank = raw.ToBank == true,
+		Transaction = if reported then raw.Transaction else nil,
+		Sku = if reported then raw.Sku else nil,
 	}
 end
 
@@ -147,6 +219,7 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("BoostSeconds", 0)
 	num("AdReadyAt", 0)
 	num("Funnel", 0)
+	num("OfflineFrom", 0)
 	data.Rebirths = math.floor(data.Rebirths)
 	data.DailyStreak = math.floor(data.DailyStreak)
 	data.Funnel = math.floor(data.Funnel)
@@ -186,6 +259,18 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 			if isFiniteNumber(v) then
 				(data.Stats :: any)[key] = math.max(0, v)
 			end
+		end
+	end
+	if type(raw.PendingTopUps) == "table" then
+		-- (ipairs: a list with a hole in it ends there.)
+		for _, saved in ipairs(raw.PendingTopUps) do
+			local record = reconcileTopUp(saved)
+			if record then
+				table.insert(data.PendingTopUps, record)
+			end
+		end
+		while #data.PendingTopUps > Logic.MAX_PENDING_TOPUPS do
+			table.remove(data.PendingTopUps, 1)
 		end
 	end
 	data.Version = DATA_VERSION

@@ -289,6 +289,50 @@ test("Reconcile keeps good values", function()
 	eq(d.Funnel, 0x7F)
 end)
 
+test("Reconcile keeps owed top-ups and drops broken ones", function()
+	local good = { Passes = { "DoubleCash", "VIP" }, Amounts = { 200, 150, 300 }, Paid = 100, Label = "your daily reward", ToBank = false, Transaction = "TimedReward", Sku = "DailyReward" }
+	local d = Logic.Reconcile({
+		OfflineFrom = 1234,
+		PendingTopUps = {
+			good,
+			"garbage",
+			{ Passes = { "DoubleCash" }, Amounts = { 0 / 0 }, Paid = 1, Label = "x" }, -- not a number
+			{ Passes = { "DoubleCash" }, Amounts = { 5, 6 }, Paid = 1, Label = "x" }, -- too many amounts
+			{ Passes = { "NoSuchPass" }, Amounts = { 5 }, Paid = 1, Label = "x" },
+			{ Passes = { "VIP", "VIP" }, Amounts = { 5, 5, 5 }, Paid = 1, Label = "x" }, -- the same pass twice
+			{ Passes = {}, Amounts = {}, Paid = 1, Label = "x" },
+			{ Passes = { "VIP" }, Amounts = { 5 }, Paid = -1, Label = "x" },
+			{ Passes = { "VIP" }, Amounts = { 5 }, Paid = 1, Label = string.rep("x", 500) },
+			{ Passes = { "NightShift" }, Amounts = { 7 }, Paid = 2, Label = "your offline earnings", ToBank = true, Sku = {} },
+		},
+	}, 5)
+	eq(d.OfflineFrom, 1234)
+	eq(#d.PendingTopUps, 2)
+	local first, second = d.PendingTopUps[1], d.PendingTopUps[2]
+	eq(first.Passes[2], "VIP")
+	eq(first.Amounts[3], 300)
+	eq(first.Paid, 100)
+	eq(first.Label, "your daily reward")
+	eq(first.ToBank, false)
+	eq(first.Transaction, "TimedReward")
+	eq(first.Sku, "DailyReward")
+	eq(second.ToBank, true)
+	eq(second.Transaction, nil)
+	eq(second.Sku, nil)
+	eq(#Logic.NewData(0).PendingTopUps, 0)
+	eq(Logic.NewData(0).OfflineFrom, 0)
+	eq(#Logic.Reconcile({ PendingTopUps = 7 }, 1).PendingTopUps, 0)
+	eq(Logic.Reconcile({ OfflineFrom = -5 }, 1).OfflineFrom, 0)
+	-- A save can't grow without bound: only the newest records are kept.
+	local many = {}
+	for i = 1, Logic.MAX_PENDING_TOPUPS + 15 do
+		many[i] = { Passes = { "VIP" }, Amounts = { i }, Paid = 0, Label = "x" }
+	end
+	local kept = Logic.Reconcile({ PendingTopUps = many }, 1).PendingTopUps
+	eq(#kept, Logic.MAX_PENDING_TOPUPS)
+	eq(kept[#kept].Amounts[1], Logic.MAX_PENDING_TOPUPS + 15)
+end)
+
 ---------------------------------------------------------------------------
 -- Purchases & income
 ---------------------------------------------------------------------------

@@ -198,8 +198,15 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 		return
 	end
 	pendingOffline[player] = nil
-	local income = Logic.RewardIncome(pending.Basis, TycoonService.GetContext(player))
-	local nightShift = TycoonService.HasPass(player, "NightShift")
+	if leaving and MarketService.AwaitingPasses(player, OFFLINE_PASSES) then
+		-- Roblox has not said which passes the player owns, and they won't be
+		-- here when it does. Nothing is paid now: data.OfflineFrom stays, so
+		-- their next visit pays the whole time away with the right passes.
+		return
+	end
+	data.OfflineFrom = 0
+	local income = Logic.RewardIncome(pending.Basis, MarketService.RewardContext(player))
+	local nightShift = MarketService.HasConfirmedPass(player, "NightShift")
 	local amount, seconds = Logic.OfflineEarnings(pending.From, pending.To, income, nightShift)
 	if amount >= 1 then
 		data.Bank += amount
@@ -230,9 +237,14 @@ local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	updateDailyAttributes(player)
 	gifts[player] = { Started = os.clock(), Claimed = {} }
 	updateGiftAttributes(player)
+	-- Offline earnings a previous visit left unpaid (the player left before
+	-- Roblox said which passes they own) count from back then.
+	local from = if data.OfflineFrom > 0 then data.OfflineFrom else DataService.GetLastSeenAtLoad(player)
+	-- Saved until they are paid, so they aren't lost if this visit ends first.
+	data.OfflineFrom = from
 	pendingOffline[player] = {
 		Basis = Logic.IncomeBasis(data),
-		From = DataService.GetLastSeenAtLoad(player),
+		From = from,
 		To = DataService.GetLoadedAt(player),
 	}
 	-- Offline earnings depend on the player's passes: give Roblox a moment to
@@ -248,7 +260,7 @@ function RewardsService.Start()
 	Net.Function("RedeemCode").OnServerInvoke = onRedeemCode
 	DataService.OnLoaded(onDataLoaded)
 	-- A player who leaves before their offline earnings are paid gets them in
-	-- the save written as they leave.
+	-- the save written as they leave (or on their next visit: see payOffline).
 	DataService.OnReleasing(function(player, data)
 		payOffline(player, data, true)
 	end)

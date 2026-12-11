@@ -1124,8 +1124,9 @@ scenario("monetization", function()
 	expect(notified(carol, "for your " .. Config.Products.CashSmall.Name) == 1 and notified(carol, "for your daily reward") == 1, "each top-up is announced once")
 
 	-- Leaving while Roblox is quiet loses nothing: a purchase still waiting is
-	-- left for Roblox to deliver again, and offline earnings go into the save
-	-- written as the player leaves.
+	-- left for Roblox to deliver again, and offline earnings are left for the
+	-- next visit, which pays them with the passes the player really owns (see
+	-- the top_ups_kept scenario).
 	Runtime.PassOutageUntil = math.huge
 	local now = Runtime.Epoch + math.floor(Runtime.Now())
 	store["Player_2005"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = now - 10 * 3600 } }
@@ -1165,9 +1166,11 @@ scenario("monetization", function()
 	local erinSave = savedData(2005)
 	local erinData = erinSave and erinSave.Data or {}
 	expect(erinSave and erinSave.Lock == nil and not table.find(erinData.Receipts or {}, "purchase-erin"), "and none of it is saved")
-	local erinOffline = math.floor(1 * freeSeconds * Config.Offline.FreeRate)
 	local erinBank = erinData.Bank or 0
-	expect(erinBank >= erinOffline and erinBank <= erinOffline + 12, "her offline earnings are in the save written as she left (" .. erinBank .. ")")
+	expect(
+		erinBank <= 12 and erinData.OfflineFrom == now - 10 * 3600,
+		string.format("her offline earnings aren't paid at a guess: the save written as she left says they are still owed (bank %d)", erinBank)
+	)
 	local erinSeen = (erinData.LastSeen or 0) - Runtime.Epoch
 	expect(math.abs(erinSeen - erinLeft) <= 2, "and so is when she left")
 
@@ -1592,6 +1595,434 @@ end)
 -- Robux go when the player presses Buy, but Roblox's purchase event only comes
 -- when they close the "purchase succeeded" message, so a pass check can see
 -- the new pass first. It must not count for rewards paid before the purchase.
+-- Faked pass purchase reports (an exploit can fire the purchase event), and
+-- real purchases Roblox is slow to show.
+scenario("fake_pass_reports", function()
+	start({ TestIds = true })
+	local market = Runtime.Game():GetService("MarketplaceService")
+	local processReceipt = market.ProcessReceipt
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	local PASSES = { "DoubleCash", "AutoCollect", "TurboDroppers", "VIP", "NightShift" }
+	local NOT_CONFIRMED = "We could not confirm that purchase yet"
+	local function finished(player: any, passKey: string)
+		Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(player, TEST_IDS[passKey], true)
+	end
+	local function passesOn(player: any): number
+		local count = 0
+		for _, key in PASSES do
+			if player:GetAttribute("Pass_" .. key) == true then
+				count += 1
+			end
+		end
+		return count
+	end
+	-- How many times the whole server was told that the player bought a pass.
+	local function announcedBuying(player: any): number
+		local count = 0
+		for _, entry in remotesTo(player, "Announce") do
+			local text = tostring(entry.Args[1])
+			local pass = not string.find(text, Config.Products.CashLarge.Name, 1, true)
+			if pass and string.find(text, player.Name .. " bought", 1, true) then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function callsSince(userId: number, since: number): number
+		local count = 0
+		for _, call in Runtime.PassCalls do
+			if call.UserId == userId and call.Time >= since then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	-- Roblox's pass check is down. Cheat fakes a purchase report for every
+	-- pass; Paige really buys 2x Cash. Nobody can tell them apart yet, so
+	-- both are trusted: the passes are on, but nobody else is told.
+	Runtime.PassOutageUntil = math.huge
+	store["Player_3002"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local cheat = Runtime.AddPlayer({ Name = "Cheat", UserId = 3002 })
+	local paige = Runtime.AddPlayer({ Name = "Paige", UserId = 3006 })
+	Runtime.Advance(3)
+	local baseIncome = cheat:GetAttribute("Income") or 0
+	for _, key in PASSES do
+		finished(cheat, key)
+	end
+	Runtime.OwnedPasses[3006] = { [TEST_IDS.DoubleCash] = true }
+	finished(paige, "DoubleCash")
+	Runtime.Advance(15)
+	expect(passesOn(cheat) == 5 and paige:GetAttribute("Pass_DoubleCash") == true, "while Roblox can't be reached a reported purchase is trusted (paying players never wait)")
+	expect(
+		notified(paige, "Thank you! 2x Cash is now active!") == 1 and announcedBuying(paige) == 0 and announcedBuying(cheat) == 0,
+		"the buyer is thanked, but the server isn't told about a purchase Roblox hasn't confirmed"
+	)
+	-- Repeating the reports changes nothing.
+	for _, key in PASSES do
+		finished(cheat, key)
+	end
+	-- A cash pack bought meanwhile is sized without the unconfirmed passes.
+	local vault = Runtime.Spawn(function()
+		return processReceipt({
+			PlayerId = 3002,
+			ProductId = TEST_IDS.CashLarge,
+			PurchaseId = "cheat-vault",
+			CurrencySpent = 399,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+		})
+	end)
+	Runtime.AdvanceUntil(function()
+		return vault.Done
+	end, 60)
+	Runtime.Advance(1)
+	-- (The faked Auto Collect puts a few seconds of income in his cash too.)
+	local vaultWorth = math.max(math.floor(baseIncome * Config.Products.CashLarge.IncomeMinutes * 60), Config.Products.CashLarge.Minimum)
+	expect(
+		baseIncome > 0 and vaultWorth > Config.Products.CashLarge.Minimum and cash(cheat) >= vaultWorth and cash(cheat) < vaultWorth * 1.05,
+		string.format("a cash pack isn't made bigger by passes that are only trusted (%d, expected %d)", cash(cheat), vaultWorth)
+	)
+
+	-- Roblox is back. It says Cheat owns nothing: every pass goes off again,
+	-- nothing was announced and the pack isn't topped up. Paige's purchase is
+	-- confirmed, and only now announced.
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(100)
+	expect(passesOn(cheat) == 0, string.format("passes switched on by a faked report are switched off when Roblox says they aren't owned (%d still on)", passesOn(cheat)))
+	expect(
+		(cheat:GetAttribute("Income") or 0) == baseIncome and cash(cheat) < vaultWorth * 1.05 and notified(cheat, "now that your passes are on") == 0,
+		"and nothing is topped up for them"
+	)
+	expect(announcedBuying(cheat) == 0, "a faked purchase is never announced to the server")
+	expect(notified(cheat, "so it is off for now") == 5, "the player is told why each pass went off")
+	expect(warningsWith("Could not confirm pass") == 1, string.format("the server log gets one warning about it, not one per pass (%d)", warningsWith("Could not confirm pass")))
+	expect(
+		paige:GetAttribute("Pass_DoubleCash") == true
+			and announcedBuying(paige) == 1
+			and notified(paige, "Thank you! 2x Cash is now active!") == 1
+			and notified(paige, "so it is off for now") == 0,
+		"a real purchase made while Roblox was down stays on, and is announced once Roblox confirms it"
+	)
+	Runtime.RemovePlayer(cheat)
+	Runtime.RemovePlayer(paige)
+
+	-- Roblox is fine. Otto fakes one report and leaves it at that: Roblox is
+	-- asked about the pass for ten minutes or so (its answer can lag a real
+	-- purchase), then no more.
+	local otto = Runtime.AddPlayer({ Name = "Otto", UserId = 3007 })
+	Runtime.Advance(5)
+	local ottoFaked = Runtime.Now()
+	finished(otto, "VIP")
+
+	-- Mal fakes reports for every pass ten times a second for a minute.
+	local mal = Runtime.AddPlayer({ Name = "Mal", UserId = 3003 })
+	Runtime.Advance(10)
+	local malStarted = Runtime.Now()
+	for _ = 1, 600 do
+		for _, key in PASSES do
+			finished(mal, key)
+		end
+		Runtime.Advance(0.1)
+	end
+	local malCalls = callsSince(3003, malStarted)
+	expect(passesOn(mal) == 0 and announcedBuying(mal) == 0, "faked reports turn nothing on while Roblox can be reached")
+	expect(malCalls <= 50, string.format("a minute of faked reports costs few requests to Roblox (%d)", malCalls))
+	expect(warningsWith("for Mal") == 1, string.format("and one warning in the server log (%d)", warningsWith("for Mal")))
+	expect(notified(mal, NOT_CONFIRMED) == 5, string.format("and one message per pass (%d)", notified(mal, NOT_CONFIRMED)))
+	Runtime.RemovePlayer(mal)
+
+	-- Real purchases Roblox is slow to show. Lena's shows up 8 seconds after
+	-- the purchase (the confirmation has given up by then), Lars's after 45
+	-- seconds. Both turn on by themselves, with thanks.
+	local lena = Runtime.AddPlayer({ Name = "Lena", UserId = 5001 })
+	local lars = Runtime.AddPlayer({ Name = "Lars", UserId = 5002 })
+	Runtime.Advance(5)
+	finished(lena, "DoubleCash")
+	finished(lars, "DoubleCash")
+	Runtime.Advance(8)
+	local lenaWaiting = lena:GetAttribute("Pass_DoubleCash") ~= true and notified(lena, NOT_CONFIRMED) == 1
+	Runtime.OwnedPasses[5001] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(15)
+	expect(lenaWaiting, "(Roblox doesn't show Lena's purchase while it is being confirmed, and she is told it will turn on by itself)")
+	expect(
+		lena:GetAttribute("Pass_DoubleCash") == true and notified(lena, "Thank you! 2x Cash is now active!") == 1 and announcedBuying(lena) == 1,
+		"a purchase Roblox shows a few seconds late turns on soon after, with thanks"
+	)
+	Runtime.Advance(22)
+	local larsWaiting = lars:GetAttribute("Pass_DoubleCash") ~= true
+	Runtime.OwnedPasses[5002] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(70)
+	expect(larsWaiting, "(Roblox doesn't show Lars's purchase for 45 seconds)")
+	expect(
+		lars:GetAttribute("Pass_DoubleCash") == true
+			and notified(lars, "Thank you! 2x Cash is now active!") == 1
+			and announcedBuying(lars) == 1
+			and notified(lars, NOT_CONFIRMED) == 1,
+		"a purchase Roblox shows later still turns on with the next background check, with thanks"
+	)
+	Runtime.RemovePlayer(lena)
+	Runtime.RemovePlayer(lars)
+
+	Runtime.Advance(math.max(0, ottoFaked + 700 - Runtime.Now()))
+	local ottoCalls = callsSince(3007, ottoFaked)
+	Runtime.Advance(130)
+	expect(
+		otto:GetAttribute("Pass_VIP") ~= true and ottoCalls >= 8 and ottoCalls <= 20 and callsSince(3007, ottoFaked) == ottoCalls,
+		string.format("a reported purchase Roblox never shows is looked for once a minute for ten minutes, then no longer (%d requests)", ottoCalls)
+	)
+
+	noUnexpectedWarnings("fake_pass_reports", { "Could not check pass", "Could not confirm pass" })
+	report("fake_pass_reports")
+end)
+
+-- What a player is owed for passes Roblox hasn't confirmed survives them
+-- leaving: it is kept in the save and paid on a later visit.
+scenario("top_ups_kept", function()
+	start({ TestIds = true })
+	local market = Runtime.Game():GetService("MarketplaceService")
+	local processReceipt = market.ProcessReceipt
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local Format = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Format)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	local HOURS = 12
+	local nightSeconds = math.min(HOURS, Config.Offline.NightShiftMaxHours) * 3600
+	local freeSeconds = math.min(HOURS, Config.Offline.FreeMaxHours) * 3600
+	local vaultMinutes = Config.Products.CashLarge.IncomeMinutes
+
+	-- Olga owns 2x Cash and Night Shift. She comes back after 12 hours while
+	-- Roblox's pass check is down, buys a Vault of Cash, and leaves before
+	-- Roblox recovers: both were paid as if she owned no passes.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[3001] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
+	local lastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
+	store["Player_3001"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = lastSeen } }
+	local olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
+	Runtime.Advance(3)
+	local vault = Runtime.Spawn(function()
+		return processReceipt({
+			PlayerId = 3001,
+			ProductId = TEST_IDS.CashLarge,
+			PurchaseId = "olga-vault",
+			CurrencySpent = 399,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+		})
+	end)
+	Runtime.AdvanceUntil(function()
+		return vault.Done and #remotesTo(olga, "OfflineEarnings") > 0
+	end, 60)
+	Runtime.Advance(2)
+	local income = olga:GetAttribute("Income") or 0
+	local vaultPaid = math.floor(income * vaultMinutes * 60)
+	local vaultOwed = math.floor(income * Config.Economy.DoubleCashMultiplier * vaultMinutes * 60)
+	local offlinePaid = math.floor(income * freeSeconds * Config.Offline.FreeRate)
+	local offlineOwed = math.floor(income * Config.Economy.DoubleCashMultiplier * nightSeconds * Config.Offline.NightShiftRate)
+	local offline = remotesTo(olga, "OfflineEarnings")
+	expect(
+		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and cash(olga) == vaultPaid and vaultPaid > Config.Products.CashLarge.Minimum,
+		string.format("(her Vault is paid without her passes: %d)", cash(olga))
+	)
+	expect(#offline == 1 and offline[1].Args[1] == offlinePaid, "(and so are her offline earnings)")
+	Runtime.RemovePlayer(olga)
+	Runtime.Advance(5)
+	local saved = savedData(3001).Data
+	local owed = saved.PendingTopUps or {}
+	expect(#owed == 2 and saved.Cash == vaultPaid, string.format("what she is still owed is in the save written as she left (%d records)", #owed))
+	local vaultRecord
+	for _, record in owed do
+		if record.Sku == "CashLarge" then
+			vaultRecord = record
+		end
+	end
+	expect(
+		vaultRecord ~= nil
+			and vaultRecord.Paid == vaultPaid
+			and vaultRecord.Passes[table.find(vaultRecord.Passes, "DoubleCash") or 0] == "DoubleCash"
+			and vaultRecord.Amounts[2 ^ ((table.find(vaultRecord.Passes, "DoubleCash") or 1) - 1)] == vaultOwed
+			and vaultRecord.Transaction == "IAP"
+			and #vaultRecord.Amounts == 2 ^ #vaultRecord.Passes - 1,
+		"a record says what the reward is worth with each pass it waits for, what was paid and how it was reported"
+	)
+
+	-- She looks in again while Roblox is still down, and leaves at once.
+	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
+	Runtime.Advance(8)
+	expect(cash(olga) == vaultPaid and notified(olga, "now that your passes are on") == 0, "(nothing is paid while Roblox still can't say)")
+	Runtime.RemovePlayer(olga)
+	Runtime.Advance(5)
+	expect(#(savedData(3001).Data.PendingTopUps or {}) == 2, "what is owed stays in the save for as long as Roblox can't say which passes she owns")
+
+	-- Roblox is back when she next joins: she is paid the difference.
+	Runtime.PassOutageUntil = 0
+	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
+	Runtime.Advance(10)
+	local bank = plotOf(olga):GetAttribute("Bank") or 0
+	expect(olga:GetAttribute("Pass_DoubleCash") == true and olga:GetAttribute("Pass_NightShift") == true, "(her passes are on)")
+	expect(cash(olga) == vaultOwed, string.format("her Vault is topped up to what it is worth with 2x Cash (%d, expected %d)", cash(olga), vaultOwed))
+	expect(
+		bank >= offlineOwed and bank <= offlineOwed + 1500,
+		string.format("her offline earnings are topped up to the Night Shift and 2x Cash rate (%d, expected %d)", bank, offlineOwed)
+	)
+	expect(
+		notified(olga, "+" .. Format.Money(vaultOwed - vaultPaid) .. " for your " .. Config.Products.CashLarge.Name) == 1
+			and notified(olga, "+" .. Format.Money(offlineOwed - offlinePaid) .. " for your offline earnings") == 1,
+		"and she is told about each, once"
+	)
+	Runtime.RemovePlayer(olga)
+	Runtime.Advance(5)
+	local flows = cashFlowsOf(olga)
+	expect(flows["+IAP/CashLarge"] == vaultOwed, string.format("the top-up is reported to analytics as part of the Vault (%s)", tostring(flows["+IAP/CashLarge"])))
+	saved = savedData(3001).Data
+	expect(#saved.PendingTopUps == 0 and saved.Cash == vaultOwed, "nothing is owed any more, so nothing is paid twice")
+	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
+	Runtime.Advance(10)
+	expect(cash(olga) == vaultOwed and notified(olga, "now that your passes are on") == 0, "(and it isn't, on her next visit)")
+	Runtime.RemovePlayer(olga)
+
+	-- Nora owns 2x Cash and Night Shift too. She comes back after 12 hours
+	-- while Roblox is down and leaves within seconds, before her offline
+	-- earnings are paid. They aren't paid at a guess: her next visit pays the
+	-- whole time away with her passes.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[3005] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
+	local noraSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
+	store["Player_3005"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = noraSeen } }
+	local nora = Runtime.AddPlayer({ Name = "Nora", UserId = 3005 })
+	Runtime.Advance(6)
+	Runtime.RemovePlayer(nora)
+	Runtime.Advance(5)
+	saved = savedData(3005).Data
+	expect(
+		saved.Bank < 100 and saved.OfflineFrom == noraSeen and #remotesTo(nora, "OfflineEarnings") == 0,
+		string.format("offline earnings aren't paid to a player who leaves before Roblox says which passes they own (bank %d)", saved.Bank)
+	)
+	Runtime.PassOutageUntil = 0
+	nora = Runtime.AddPlayer({ Name = "Nora", UserId = 3005 })
+	Runtime.Advance(10)
+	local noraOffline = remotesTo(nora, "OfflineEarnings")
+	expect(
+		#noraOffline == 1 and noraOffline[1].Args[1] == offlineOwed and noraOffline[1].Args[2] == nightSeconds,
+		string.format("their next visit pays the whole time away with the right passes (%s, expected %d)", tostring(noraOffline[1] and noraOffline[1].Args[1]), offlineOwed)
+	)
+	Runtime.RemovePlayer(nora)
+	Runtime.Advance(5)
+	saved = savedData(3005).Data
+	expect(saved.OfflineFrom == 0 and saved.Bank >= offlineOwed, "and they are paid once")
+
+	noUnexpectedWarnings("top_ups_kept", { "Could not check pass" })
+	report("top_ups_kept")
+end)
+
+-- A save that fails just as a purchase is granted is tried again, so the sale
+-- isn't left unresolved until the player's next purchase or visit.
+scenario("receipt_retries", function()
+	start({ TestIds = true })
+	local market = Runtime.Game():GetService("MarketplaceService")
+	local processReceipt = market.ProcessReceipt
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	stores[SAVE_STORE]["Player_3004"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local buyer = Runtime.AddPlayer({ Name = "Buyer", UserId = 3004 })
+	Runtime.Advance(5)
+	local boost = Config.Products.Boost30.BoostSeconds
+	local function buy(purchaseId: string): any
+		return Runtime.Spawn(function()
+			return processReceipt({
+				PlayerId = 3004,
+				ProductId = TEST_IDS.Boost30,
+				PurchaseId = purchaseId,
+				CurrencySpent = 99,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end)
+	end
+	local function thanks(): number
+		return notified(buyer, "Thank you! You got")
+	end
+	local function announced(): number
+		local count = 0
+		for _, entry in remotesTo(buyer, "Announce") do
+			if string.find(tostring(entry.Args[1]), "Buyer bought", 1, true) then
+				count += 1
+			end
+		end
+		return count
+	end
+	local function receiptSaved(purchaseId: string): boolean
+		return table.find(savedData(3004).Data.Receipts or {}, purchaseId) ~= nil
+	end
+
+	-- One failed save: the next try gets through.
+	Runtime.DataStores.FailNext = 1
+	local started = Runtime.Now()
+	local first = buy("boost-1")
+	Runtime.Advance(0.5)
+	expect(thanks() == 1 and announced() == 1 and (buyer:GetAttribute("BoostSeconds") or 0) > 0, "the buyer is thanked when the purchase is granted")
+	Runtime.AdvanceUntil(function()
+		return first.Done
+	end, 60)
+	expect(
+		first.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and Runtime.Now() - started < 10 and receiptSaved("boost-1"),
+		string.format("a purchase whose save fails once is saved on the next try, and confirmed (after %.1f s)", Runtime.Now() - started)
+	)
+	expect(thanks() == 1 and announced() == 1, "and thanked once")
+
+	-- The data store stays down: the purchase isn't confirmed, and Roblox
+	-- delivers it again later.
+	Runtime.DataStores.FailNext = 100000
+	started = Runtime.Now()
+	local second = buy("boost-2")
+	Runtime.AdvanceUntil(function()
+		return second.Done
+	end, 60)
+	local waited = Runtime.Now() - started
+	expect(
+		second.Done and second.Results[2] == Enum.ProductPurchaseDecision.NotProcessedYet and waited >= 10 and waited < 30,
+		string.format("a purchase that can't be saved after several tries is left for Roblox to deliver again (after %.1f s)", waited)
+	)
+	expect(thanks() == 2 and announced() == 2, "(the buyer has it meanwhile, and was thanked)")
+	Runtime.DataStores.FailNext = 0
+	local again = buy("boost-2")
+	Runtime.AdvanceUntil(function()
+		return again.Done
+	end, 60)
+	local seconds = buyer:GetAttribute("BoostSeconds") or 0
+	expect(
+		again.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and receiptSaved("boost-2"),
+		"the next delivery confirms it once it is saved"
+	)
+	expect(
+		thanks() == 2 and announced() == 2 and seconds > boost and seconds <= 2 * boost,
+		string.format("without granting it or thanking for it again (%d s of boost)", seconds)
+	)
+
+	-- A buyer who leaves while the save is being retried: the delivery ends,
+	-- and the save written as they leave holds the purchase.
+	Runtime.DataStores.FailNext = 3
+	local third = buy("boost-3")
+	Runtime.Advance(1)
+	Runtime.RemovePlayer(buyer)
+	Runtime.AdvanceUntil(function()
+		return third.Done
+	end, 30)
+	Runtime.Advance(30)
+	expect(
+		third.Done and third.Results[2] == Enum.ProductPurchaseDecision.NotProcessedYet and receiptSaved("boost-3"),
+		"a buyer who leaves meanwhile ends the retries; their purchase is in the save written as they leave"
+	)
+
+	noUnexpectedWarnings("receipt_retries", { "Save for Buyer failed" })
+	report("receipt_retries")
+end)
+
 scenario("pass_prompts", function()
 	start({ TestIds = true })
 	local stores = Runtime.DataStores.Stores
@@ -1927,9 +2358,23 @@ scenario("pass_prompts", function()
 	Runtime.Advance(2)
 	Runtime.RemovePlayer(cleo)
 
+	-- How many times the whole server was told that the player bought a pass.
+	local function announcedBuying(player: any): number
+		local count = 0
+		for _, entry in remotesTo(player, "Announce") do
+			local text = tostring(entry.Args[1])
+			if string.find(text, player.Name, 1, true) and string.find(text, "bought", 1, true) then
+				count += 1
+			end
+		end
+		return count
+	end
+
 	-- Ann buys 2x Cash while Roblox can't check passes, and claims her daily
-	-- reward while the purchase is still being confirmed. Once it is, the
-	-- reward is topped up for 2x Cash.
+	-- reward while the purchase is still being confirmed. Roblox can't be
+	-- reached, so her report is trusted: the pass is on and she is thanked.
+	-- The reward is topped up for 2x Cash, and the server is told, only once
+	-- Roblox is back and confirms the purchase (a report can be faked).
 	Runtime.PassOutageUntil = math.huge
 	store["Player_2110"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
 	local ann = Runtime.AddPlayer({ Name = "Ann", UserId = 2110 })
@@ -1951,11 +2396,28 @@ scenario("pass_prompts", function()
 	expect(claimed and annPaid > 0 and annWaited, "(Ann claims her daily reward before her new 2x Cash is confirmed)")
 	expect(
 		ann:GetAttribute("Pass_DoubleCash") == true
+			and notified(ann, "Thank you! 2x Cash is now active!") == 1
+			and notified(ann, "for your daily reward") == 0
+			and cash(ann) - annBefore == annPaid
+			and announcedBuying(ann) == 0,
+		"a purchase reported while Roblox can't be reached is on at once, but tops up nothing and isn't announced yet"
+	)
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(70) -- past the next background check
+	expect(
+		ann:GetAttribute("Pass_DoubleCash") == true
 			and notified(ann, "for your daily reward") == 1
-			and cash(ann) - annBefore >= 2 * annPaid - 1,
-		string.format("a reward claimed while a purchase is being confirmed is topped up for it (paid %d, now %d)", annPaid, cash(ann) - annBefore)
+			and cash(ann) - annBefore >= 2 * annPaid - 1
+			and notified(ann, "Thank you! 2x Cash is now active!") == 1
+			and announcedBuying(ann) == 1,
+		string.format(
+			"a reward claimed while a purchase is being confirmed is topped up for it once Roblox confirms it (paid %d, now %d)",
+			annPaid,
+			cash(ann) - annBefore
+		)
 	)
 	Runtime.RemovePlayer(ann)
+	Runtime.PassOutageUntil = math.huge
 
 	-- Abe does the same, and Roblox reports his purchase again while it is
 	-- still being confirmed: his reward is still topped up, and he is thanked
@@ -1978,12 +2440,16 @@ scenario("pass_prompts", function()
 	local abeWaited = abe:GetAttribute("Pass_DoubleCash") ~= true
 	finished(abe, "DoubleCash", true)
 	Runtime.Advance(10)
+	finished(abe, "DoubleCash", true) -- and once more after it was trusted
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(70)
 	expect(abeClaimed and abePaid > 0 and abeWaited, "(Abe's purchase is reported again while it is being confirmed)")
 	expect(
 		abe:GetAttribute("Pass_DoubleCash") == true
 			and notified(abe, "for your daily reward") == 1
 			and cash(abe) - abeBefore >= 2 * abePaid - 1
-			and notified(abe, "Thank you! 2x Cash is now active!") == 1,
+			and notified(abe, "Thank you! 2x Cash is now active!") == 1
+			and announcedBuying(abe) == 1,
 		string.format("a purchase reported twice still tops up a reward claimed meanwhile, once (paid %d, now %d)", abePaid, cash(abe) - abeBefore)
 	)
 	Runtime.RemovePlayer(abe)
@@ -2174,10 +2640,14 @@ scenario("pass_prompts", function()
 	expect(
 		dee:GetAttribute("Pass_DoubleCash") ~= true
 			and deeCalls > callsSince(2121, slowBought)
-			and callsSince(2116, slowBought) == deeCalls
+			and callsSince(2116, slowBought) <= deeCalls + 1
 			and notified(dee, NOT_CONFIRMED) == 1
 			and notified(dee, "Thank you!") == 0,
-		string.format("a purchase reported twice that Roblox never shows is checked once more, then no longer (%d checks)", deeCalls)
+		string.format(
+			"a purchase reported twice that Roblox never shows is checked once more, then only once a minute in the background (%d checks, then %d)",
+			deeCalls,
+			callsSince(2116, slowBought)
+		)
 	)
 	expect(
 		eveTold
@@ -2311,8 +2781,9 @@ scenario("pass_prompts", function()
 
 	-- Lux does the same, and sends the faked report again every 4 seconds. A
 	-- confirmation gets one more look however often the purchase is reported
-	-- meanwhile, so it gives up, and a minute later his real purchase doesn't
-	-- top up his offline earnings either.
+	-- meanwhile, so it gives up, and reports are then ignored for a minute. A
+	-- minute later his real purchase turns on with the next background check,
+	-- and doesn't top up his offline earnings either.
 	local lux = joinFaking("Lux", 2123, "NightShift")
 	local luxOffline = remotesTo(lux, "OfflineEarnings")[1].Args[1]
 	for _ = 1, 15 do
@@ -2323,8 +2794,8 @@ scenario("pass_prompts", function()
 	local luxBank = bankOf(lux)
 	Runtime.OwnedPasses[2123] = { [TEST_IDS.NightShift] = true }
 	finished(lux, "NightShift", true)
-	Runtime.Advance(15)
-	expect(luxOffline > 0 and luxTold >= 1, string.format("(Lux's faked reports aren't confirmed: told %d times)", luxTold))
+	Runtime.Advance(70)
+	expect(luxOffline > 0 and luxTold == 1, string.format("(Lux's faked reports aren't confirmed: told %d times)", luxTold))
 	expect(
 		lux:GetAttribute("Pass_NightShift") == true
 			and notified(lux, "Thank you! Night Shift is now active!") == 1
@@ -2405,8 +2876,9 @@ scenario("pass_prompts", function()
 	-- Nell fakes a 2x Cash purchase report just as Roblox has trouble: of the
 	-- three requests asking it about the purchase, the first fails and the
 	-- other two say "not owned". Roblox could be reached, so the report isn't
-	-- trusted. She fakes it again, and this time the first two requests say
-	-- "not owned" and the third fails: not trusted either.
+	-- trusted. She fakes it again a good minute later (sooner, the report
+	-- would be ignored), and this time the first two requests say "not owned"
+	-- and the third fails: not trusted either.
 	store["Player_2125"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
 	local nell = Runtime.AddPlayer({ Name = "Nell", UserId = 2125 })
 	Runtime.AdvanceUntil(function()
@@ -2424,6 +2896,7 @@ scenario("pass_prompts", function()
 		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 1 and notified(nell, "Thank you!") == 0,
 		"a faked report isn't trusted because Roblox's first answer failed, when the others say the pass isn't owned"
 	)
+	Runtime.Advance(60)
 	local nellAgain = Runtime.Now()
 	finished(nell, "DoubleCash", true)
 	Runtime.Advance(5) -- after the second request (asked at about +2 s) is answered
