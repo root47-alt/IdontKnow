@@ -25,6 +25,7 @@ Hud.Screen = nil :: ScreenGui?
 local menu: Frame
 local menuLayout: UIGridLayout
 local menuColumns = 2
+local menuTopRight = false -- placed top right (phones and small tablets)
 local menuButtons: { [string]: GuiObject } = {}
 local badges: { [string]: Frame } = {}
 local captions: { [string]: TextLabel } = {}
@@ -90,9 +91,11 @@ local function placeMenu()
 		local s = Components.CurrentScale()
 		local room = width / 2 - (CASH_WIDTH / 2 + 8) * s - 14
 		menuColumns = if (4 * (MENU_CELL + MENU_GAP) - MENU_GAP) * s <= room then 4 else 3
+		menuTopRight = true
 		menu.AnchorPoint = Vector2.new(1, 0)
-		menu.Position = UDim2.new(1, -14, 0, 8)
+		menu.Position = UDim2.new(1, -14, 0, 4)
 	else
+		menuTopRight = false
 		menuColumns = 2
 		menu.AnchorPoint = Vector2.new(0, 0.5)
 		menu.Position = UDim2.new(0, 14, 0.45, 0)
@@ -146,6 +149,22 @@ end
 -- Screen Y (pixels below the top bar) where the top HUD ends, so other UI can sit under it.
 function Hud.TopBottom(): number
 	return TOP_Y + topContentHeight * Components.CurrentScale()
+end
+
+-- Screen X that announcements (just under the top HUD) and the toast stack
+-- must stay left of, when the menu sits top right and reaches lower than the
+-- top HUD (rows of three on narrow phones). Nil when they can be centred.
+function Hud.NoticeRight(): number?
+	if not menuTopRight then
+		return nil
+	end
+	local s = Components.CurrentScale()
+	if menu.Position.Y.Offset + menu.Size.Y.Offset * s <= Hud.TopBottom() + 8 then
+		return nil
+	end
+	local camera = Workspace.CurrentCamera
+	local width = if camera then camera.ViewportSize.X else 0
+	return width + menu.Position.X.Offset - menu.Size.X.Offset * s - 8
 end
 
 -- Changes the small text under a menu button (for example a countdown).

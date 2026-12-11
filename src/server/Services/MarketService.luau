@@ -507,7 +507,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		end
 		forgetTold(player, purchaseId)
 		if fromAd then
-			AdRewardService.Rewarded(player)
+			AdRewardService.ReceiptGranted(player)
 		end
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
@@ -534,7 +534,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	forgetTold(player, purchaseId)
 
 	if fromAd then
-		AdRewardService.Rewarded(player)
+		AdRewardService.ReceiptGranted(player)
 		TycoonService.Notify(player, "Thanks for watching! You got " .. what .. "!", "reward")
 	else
 		TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")

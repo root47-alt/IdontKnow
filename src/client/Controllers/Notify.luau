@@ -52,6 +52,28 @@ local function fadeOutAndDestroy(frame: Frame, delaySeconds: number)
 	end)
 end
 
+-- Announcements go just under the top HUD and toasts at the bottom, both
+-- centred, unless the menu reaches down beside them (narrow phones): then
+-- they are centred in the space left of it, and narrowed if need be.
+local ANNOUNCE_WIDTH = 620
+local TOAST_WIDTH = 560
+
+local function placeNotices()
+	local right = Hud.NoticeRight()
+	local s = Components.CurrentScale()
+	local function fit(width: number): number
+		return if right then math.min(width, math.max(200, (right - 8) / s)) else width
+	end
+	local xScale, xOffset = 0.5, 0
+	if right then
+		xScale, xOffset = 0, right / 2
+	end
+	announceList.Position = UDim2.new(xScale, xOffset, 0, Hud.TopBottom() + 8)
+	announceList.Size = UDim2.fromOffset(fit(ANNOUNCE_WIDTH), 200)
+	toastList.Position = UDim2.new(xScale, xOffset, 1, -24)
+	toastList.Size = UDim2.fromOffset(fit(TOAST_WIDTH), 300)
+end
+
 function Notify.Toast(text: string, kind: string?)
 	local k = kind or "info"
 	local color = KIND_COLORS[k] or Theme.Colors.Blue
@@ -82,6 +104,7 @@ function Notify.Toast(text: string, kind: string?)
 		Wrapped = true,
 	})
 	label.AutomaticSize = Enum.AutomaticSize.Y
+	placeNotices()
 	frame.Parent = toastList
 	-- Keep at most 4 toasts on screen.
 	local toasts: { Frame } = {}
@@ -122,8 +145,7 @@ function Notify.Announce(text: string)
 		Position = UDim2.fromOffset(10, 0),
 		TextSize = 22,
 	})
-	-- Always just below the cash/rebirth HUD, whatever the screen size.
-	announceList.Position = UDim2.new(0.5, 0, 0, Hud.TopBottom() + 8)
+	placeNotices()
 	frame.Parent = announceList
 	local count = 0
 	for _, child in announceList:GetChildren() do
@@ -282,8 +304,6 @@ function Notify.Start()
 	toastList.Name = "Toasts"
 	toastList.BackgroundTransparency = 1
 	toastList.AnchorPoint = Vector2.new(0.5, 1)
-	toastList.Position = UDim2.new(0.5, 0, 1, -24)
-	toastList.Size = UDim2.fromOffset(560, 300)
 	toastList.Parent = screen
 	local toastLayout = Instance.new("UIListLayout")
 	toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
@@ -296,9 +316,8 @@ function Notify.Start()
 	announceList.Name = "Announcements"
 	announceList.BackgroundTransparency = 1
 	announceList.AnchorPoint = Vector2.new(0.5, 0)
-	announceList.Position = UDim2.new(0.5, 0, 0, Hud.TopBottom() + 8)
-	announceList.Size = UDim2.fromOffset(620, 200)
 	announceList.Parent = screen
+	placeNotices()
 	local announceLayout = Instance.new("UIListLayout")
 	announceLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	announceLayout.Padding = UDim.new(0, 6)

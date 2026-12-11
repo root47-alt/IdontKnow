@@ -10,7 +10,8 @@
 	Roblox decides who may see ads: the game has to qualify and have ads turned
 	on, and the player has to be old enough and in a supported country. The
 	client asks Roblox before it shows the button. This service plays the ad and
-	allows one ad reward per Config.Ads.CooldownSeconds.
+	allows one ad reward per Config.Ads.CooldownSeconds (kept in the save, so
+	rejoining doesn't skip the wait).
 ]]
 
 local AdService = game:GetService("AdService")
@@ -28,9 +29,12 @@ local DataService = require(script.Parent:WaitForChild("DataService"))
 local AdRewardService = {}
 
 -- Server time (Workspace:GetServerTimeNow) when each player may earn another
--- ad reward. The client reads it from the "AdReadyAt" attribute.
+-- ad reward. The client reads it from the "AdReadyAt" attribute, and the save
+-- keeps it (PlayerData.AdReadyAt).
 local readyAt: { [Player]: number } = {}
 local playing: { [Player]: boolean } = {}
+-- When each player's latest ad started this visit.
+local shownAt: { [Player]: number } = {}
 local warned = false
 
 -- The developer product a watched ad gives, if its Id has been set.
@@ -53,6 +57,20 @@ function AdRewardService.Rewarded(player: Player)
 	local at = now + Config.Ads.CooldownSeconds
 	readyAt[player] = at
 	player:SetAttribute("AdReadyAt", at)
+	local data = DataService.Get(player)
+	if data then
+		data.AdReadyAt = at
+	end
+end
+
+-- Called when an ad reward's receipt is granted. Roblox can deliver a receipt
+-- again on a later visit if it wasn't confirmed; that one is from an ad
+-- watched back then, so it doesn't start a new wait.
+function AdRewardService.ReceiptGranted(player: Player)
+	local started = shownAt[player]
+	if started and Workspace:GetServerTimeNow() - started <= Config.Ads.CooldownSeconds then
+		AdRewardService.Rewarded(player)
+	end
 end
 
 local function onWatchAd(player: Player): (boolean, string)
@@ -71,6 +89,7 @@ local function onWatchAd(player: Player): (boolean, string)
 		return false, "Your next free video is ready in " .. Format.Time(math.ceil(wait)) .. "."
 	end
 	playing[player] = true
+	shownAt[player] = Workspace:GetServerTimeNow()
 	local ok, result = pcall(function()
 		local reward = AdService:CreateAdRewardFromDevProductId(product.Id)
 		local placement = Config.Ads.PlacementId
@@ -96,9 +115,19 @@ end
 
 function AdRewardService.Start()
 	Net.Function("WatchAd").OnServerInvoke = onWatchAd
+	-- A wait that was still running when the player last left goes on.
+	DataService.OnLoaded(function(player, data)
+		local now = Workspace:GetServerTimeNow()
+		if data.AdReadyAt > now and player.Parent == Players then
+			local at = math.min(data.AdReadyAt, now + Config.Ads.CooldownSeconds)
+			readyAt[player] = math.max(readyAt[player] or 0, at)
+			player:SetAttribute("AdReadyAt", readyAt[player])
+		end
+	end)
 	Players.PlayerRemoving:Connect(function(player)
 		readyAt[player] = nil
 		playing[player] = nil
+		shownAt[player] = nil
 	end)
 end
 

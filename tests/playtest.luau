@@ -1684,6 +1684,75 @@ scenario("ads", function()
 	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "an ad reward reporting a price is granted")
 	expect(savedData(4002).Data.Stats.RobuxSpent == spent, "and not counted as Robux spent")
 
+	-- Leaving and coming back doesn't skip the wait.
+	local waitEnds = ben:GetAttribute("AdReadyAt")
+	local function showsForUser(userId: number): number
+		local count = 0
+		for _, entry in Runtime.AdShows do
+			if entry.Player.UserId == userId then
+				count += 1
+			end
+		end
+		return count
+	end
+	local benShows = showsForUser(4002)
+	Runtime.RemovePlayer(ben)
+	Runtime.Advance(5)
+	ben = Runtime.AddPlayer({ Name = "Ben", UserId = 4002, Client = true })
+	Runtime.AdvanceUntil(function()
+		return ben:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(1)
+	expect(
+		type(waitEnds) == "number" and waitEnds > Runtime.Epoch + Runtime.Now() and ben:GetAttribute("AdReadyAt") == waitEnds,
+		"a wait still running when the player left goes on when they come back"
+	)
+	local rejoined = invoke(ben)
+	Runtime.Advance(2)
+	expect(
+		rejoined.Done
+			and rejoined.Results[2] == false
+			and string.find(tostring(rejoined.Results[3]), "ready in", 1, true) ~= nil
+			and showsForUser(4002) == benShows,
+		"so the server refuses a video until it is over: " .. tostring(rejoined.Results and rejoined.Results[3])
+	)
+	Runtime.Advance(60)
+	expect(not shown(ben) and checksFor(ben) == 0, "and the button waits too")
+	Runtime.Advance(waitEnds - (Runtime.Epoch + Runtime.Now()) + 50)
+	expect(shown(ben) and caption(ben) == "Free!", "the button is back once the wait is over")
+	Runtime.RemovePlayer(ben)
+	Runtime.Advance(2)
+
+	-- A reward Roblox delivers again on a later visit (it wasn't confirmed last
+	-- time) is paid, but doesn't start a new wait.
+	Runtime.AdAvailabilityFor[4006] = "IsAvailable"
+	local fay = Runtime.AddPlayer({ Name = "Fay", UserId = 4006, Client = true })
+	Runtime.AdvanceUntil(function()
+		return fay:GetAttribute("DataLoaded") == true
+	end, 30)
+	local fayCash = cash(fay)
+	local stale = Runtime.Await(function()
+		return market.ProcessReceipt({
+			PlayerId = 4006,
+			ProductId = 201,
+			PurchaseId = "ad-reward-from-last-visit",
+			CurrencySpent = 0,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+			ProductPurchaseChannel = Enum.ProductPurchaseChannel.AdReward,
+		})
+	end, 60)
+	Runtime.Advance(0.5)
+	expect(
+		stale == Enum.ProductPurchaseDecision.PurchaseGranted and cash(fay) >= fayCash + 1000 and notified(fay, "Thanks for watching!") == 1,
+		"a reward Roblox delivers again on a later visit is paid"
+	)
+	expect(fay:GetAttribute("AdReadyAt") == nil, "but starts no wait")
+	Runtime.Advance(50)
+	expect(shown(fay) and caption(fay) == "Free!", "so the video button shows as usual")
+	Runtime.RemovePlayer(fay)
+	Runtime.Advance(2)
+
 	-- Leaving while a video plays.
 	Runtime.AdAvailabilityFor[4003] = "IsAvailable"
 	local cara = Runtime.AddPlayer({ Name = "Cara", UserId = 4003, Client = true })
@@ -1951,7 +2020,7 @@ end
 
 scenario("phone", function()
 	-- A small landscape phone screen: the UI must still build without errors.
-	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	start({ TestIds = true, Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)
 	-- The menu stays clear of the movement thumbstick area (a touch in the lower
@@ -2045,33 +2114,73 @@ scenario("phone", function()
 	Runtime.RemovePlayer(keyboardTablet)
 	Runtime.Advance(2)
 
-	-- Narrower phones (an iPhone 8 or SE, a small Android, an iPhone SE 1st
-	-- generation): every menu button stays clear of the cash counter, the
-	-- income, the rebirth bar, the jump button and the thumbstick area.
+	-- Phones from a common size down to an iPhone SE 1st generation (an iPhone 8
+	-- or SE, a small Android): every menu button stays clear of the cash counter,
+	-- the income, the rebirth bar, the jump button, the thumbstick area, server
+	-- announcements and a stack of toasts. Checked with the usual 7 buttons and
+	-- again once the video ad button shows too.
+	local TycoonService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.TycoonService)
 	local function apart(a: { number }, b: { number }): boolean
 		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
 	end
-	for _, size in { { 667, 375 }, { 640, 360 }, { 568, 320 } } do
+	-- Where three announcements and four one-line toasts are on screen.
+	local function noticeRects(player: any): { [string]: { number } }
+		local notices = gui(player).Notifications
+		local rects = {}
+		for name, info in { Announcements = { notices.Announcements, 3 * 44 + 2 * 6 }, Toasts = { notices.Toasts, 4 * 54 + 3 * 8 } } do
+			local list, height = info[1], info[2]
+			local listScale = list:FindFirstChild("AutoScale")
+			local s = if listScale then listScale.Scale else 1
+			local w, h = list.Size.X.Offset * s, height * s
+			local x = list.Position.X.Scale * W + list.Position.X.Offset - list.AnchorPoint.X * w
+			local y = inset + list.Position.Y.Scale * (H - inset) + list.Position.Y.Offset - list.AnchorPoint.Y * h
+			rects[name] = { x, y, x + w, y + h }
+		end
+		return rects
+	end
+	Runtime.AdAvailability = "IsAvailable"
+	for _, size in { { 780, 360 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
 		W, H = size[1], size[2]
 		useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
 		local phone = join("Phone" .. W)
-		local buttons = menuButtonRects(phone, W, H)
-		local hudRects = topHudRects(phone, W)
-		hudRects.Jump = { W - 95, H - 90, W - 25, H - 20 }
-		hudRects.Thumbstick = { 0, H / 3, 0.4 * W, H }
-		local clashes = {}
-		local count = 0
-		for buttonName, rect in buttons do
-			count += 1
-			expect(rect[1] >= 0 and rect[2] >= inset and rect[3] <= W and rect[4] <= H, string.format("at %dx%d the %s button is on screen", W, H, buttonName))
-			for hudName, hudRect in hudRects do
-				if not apart(rect, hudRect) then
-					table.insert(clashes, buttonName .. "/" .. hudName)
+		local function checkLayout(expected: number)
+			Runtime.Await(function()
+				for _, text in { "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" } do
+					TycoonService.Announce(text)
+				end
+				for i = 1, 4 do
+					TycoonService.Notify(phone, "Toast " .. i, "info")
+				end
+			end, 5)
+			Runtime.Advance(0.5)
+			local buttons = menuButtonRects(phone, W, H)
+			local others = topHudRects(phone, W)
+			others.Jump = { W - 95, H - 90, W - 25, H - 20 }
+			others.Thumbstick = { 0, H / 3, 0.4 * W, H }
+			for name, rect in noticeRects(phone) do
+				others[name] = rect
+				expect(rect[1] >= 0 and rect[3] <= W, string.format("at %dx%d the %s are on screen", W, H, string.lower(name)))
+			end
+			local clashes = {}
+			local count = 0
+			for buttonName, rect in buttons do
+				count += 1
+				expect(rect[1] >= 0 and rect[2] >= inset and rect[3] <= W and rect[4] <= H, string.format("at %dx%d the %s button is on screen", W, H, buttonName))
+				for otherName, otherRect in others do
+					if not apart(rect, otherRect) then
+						table.insert(clashes, buttonName .. "/" .. otherName)
+					end
 				end
 			end
+			expect(count == expected, string.format("at %dx%d all %d menu buttons are shown (%d)", W, H, expected, count))
+			expect(#clashes == 0, string.format("at %dx%d with %d buttons the menu covers nothing else (%s)", W, H, expected, table.concat(clashes, ", ")))
 		end
-		expect(count == 7, string.format("at %dx%d all 7 menu buttons are shown (%d)", W, H, count))
-		expect(#clashes == 0, string.format("at %dx%d the menu covers nothing else (%s)", W, H, table.concat(clashes, ", ")))
+		checkLayout(7)
+		Runtime.AdvanceUntil(function()
+			local video = menuButton(phone, "Video")
+			return video ~= nil and video.Visible
+		end, 90)
+		checkLayout(8)
 		Runtime.RemovePlayer(phone)
 		Runtime.Advance(2)
 	end
@@ -2244,7 +2353,10 @@ end)
 
 -- A narrow phone (640x360), where the menu has rows of three.
 scenario("screens_narrow", function()
-	start({ Viewport = roblox.Vector2.new(640, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	-- The smallest phone (iPhone SE 1st generation) with the video ad button
+	-- shown, two announcements and a few toasts.
+	start({ TestIds = true, Viewport = roblox.Vector2.new(568, 320), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	Runtime.AdAvailability = "IsAvailable"
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)
 	touchButton(alice, "A_Dropper1")
@@ -2253,7 +2365,19 @@ scenario("screens_narrow", function()
 	if daily and daily.Visible then
 		Runtime.Click(daily:FindFirstChild("Close", true))
 	end
-	Runtime.Advance(4)
+	Runtime.AdvanceUntil(function()
+		local video = menuButton(alice, "Video")
+		return video ~= nil and video.Visible
+	end, 90)
+	local TycoonService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.TycoonService)
+	Runtime.Await(function()
+		TycoonService.Announce("🧪 Sam just reached Rebirth 5!")
+		TycoonService.Announce("💰 Kim bought 2x Cash!")
+		TycoonService.Notify(alice, "Free gift ready!", "reward")
+		TycoonService.Notify(alice, "Your daily reward is waiting.", "info")
+		TycoonService.Notify(alice, "Not enough cash yet!", "error")
+	end, 5)
+	Runtime.Advance(1)
 	dumpGui(alice, "narrow_hud")
 	report("screens_narrow")
 end)

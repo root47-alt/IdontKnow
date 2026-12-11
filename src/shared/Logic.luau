@@ -36,6 +36,9 @@ export type PlayerData = {
 	LastDailyClaim: number,
 	RedeemedCodes: { [string]: boolean },
 	BoostSeconds: number,
+	-- Server time (Workspace:GetServerTimeNow) when the next reward for
+	-- watching a video ad is allowed.
+	AdReadyAt: number,
 	Receipts: { string },
 	Settings: Settings,
 	Stats: Stats,
@@ -96,6 +99,7 @@ function Logic.NewData(now: number): PlayerData
 		LastDailyClaim = 0,
 		RedeemedCodes = {},
 		BoostSeconds = 0,
+		AdReadyAt = 0,
 		Receipts = {},
 		Settings = { Music = true, Sounds = true, Guide = true },
 		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
@@ -126,6 +130,7 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("DailyStreak", 0)
 	num("LastDailyClaim", 0)
 	num("BoostSeconds", 0)
+	num("AdReadyAt", 0)
 	data.Rebirths = math.floor(data.Rebirths)
 	data.DailyStreak = math.floor(data.DailyStreak)
 

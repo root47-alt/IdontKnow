@@ -133,7 +133,7 @@ doesn't run on the machine I work on. Every build:
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, with a pass bought while it
   is down, and with a mistyped pass ID), badges (including a mistyped or disabled one), video ads (watched,
-  closed early, unavailable, or the player leaving mid-video), a full server
+  closed early, unavailable, the player leaving mid-video or rejoining), a full server
   with a 9th player waiting for a plot, and phone and tablet screens (with
   and without a keyboard).
 
