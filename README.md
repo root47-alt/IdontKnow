@@ -101,6 +101,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - Each rebirth adds +0.5x cash and takes about 15–22 minutes. Rebirths 1, 2 and 3 unlock new machines.
 - Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
   per friend, up to +50%) and global leaderboards bring players back.
+- An **Invite** button opens Roblox's own invite prompt, so players bring
+  friends (and both get the friend bonus).
 
 ## What has been tested, and what still needs you
 

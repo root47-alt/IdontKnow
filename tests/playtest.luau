@@ -424,6 +424,21 @@ scenario("basic", function()
 	local rebirthPanel = panel(alice, "Rebirth")
 	expect(findText(rebirthPanel, "Need %$", "TextButton") ~= nil, "rebirth button shows how much is missing")
 
+	-- Inviting friends uses Roblox's own invite prompt.
+	Runtime.Click(menuButton(alice, "Invite"))
+	Runtime.Advance(0.5)
+	local invite = Runtime.Prompts[#Runtime.Prompts]
+	expect(
+		invite and invite.Kind == "Invite" and invite.Player == alice and string.find(invite.Message or "", "+10% cash", 1, true),
+		"the Invite button opens the invite prompt, with the friend bonus in its message"
+	)
+	Runtime.CanInvite = false
+	local promptCount = #Runtime.Prompts
+	Runtime.Click(menuButton(alice, "Invite"))
+	Runtime.Advance(0.5)
+	expect(#Runtime.Prompts == promptCount and toastShown(alice, "Invites aren't available"), "where invites can't be sent, the player is told")
+	Runtime.CanInvite = true
+
 	-- A second player can't use Alice's factory.
 	local bob = Runtime.AddPlayer({ Name = "Bob" })
 	Runtime.Advance(5)

@@ -1752,6 +1752,29 @@ roblox.implementMethod("GroupService", "GetGroupsAsync", function(_service, user
 	return list
 end)
 
+-- Whether the player may send game invites (SocialService).
+Runtime.CanInvite = true
+
+roblox.implementMethod("SocialService", "CanSendGameInviteAsync", function(_service, player)
+	requireKind("client", "CanSendGameInviteAsync")
+	taskLib.wait(0.1)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		error("CanSendGameInviteAsync expects a Player", 2)
+	end
+	return Runtime.CanInvite
+end)
+
+roblox.implementMethod("SocialService", "PromptGameInvite", function(_service, player, options)
+	requireKind("client", "PromptGameInvite")
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		error("PromptGameInvite expects a Player", 2)
+	end
+	if options ~= nil and not (typeof(options) == "Instance" and options:IsA("ExperienceInviteOptions")) then
+		error("PromptGameInvite expects ExperienceInviteOptions", 2)
+	end
+	table.insert(Runtime.Prompts, { Kind = "Invite", Player = player, Id = 0, Message = options and options.PromptMessage })
+end)
+
 roblox.implementMethod("GroupService", "PromptJoinAsync", function(_service, groupId)
 	requireKind("client", "PromptJoinAsync")
 	table.insert(Runtime.Prompts, { Kind = "JoinGroup", Player = (Runtime.Current :: Context).Player, Id = groupId })

@@ -4,6 +4,7 @@
 local GroupService = game:GetService("GroupService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SocialService = game:GetService("SocialService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -485,12 +486,45 @@ local function buildSettings(screen: ScreenGui)
 	end)
 end
 
+-- Opens Roblox's own invite prompt. Friends who join earn both players the
+-- friend bonus.
+local function buildInvite()
+	local bonus = math.floor(Config.Economy.FriendBonusPerFriend * 100 + 0.5)
+	local busy = false
+	Hud.AddMenuButton("Invite", "👫", "Invite", Theme.Colors.Pink, 6, function()
+		if busy then
+			return
+		end
+		busy = true
+		local ok, canSend = pcall(function()
+			return SocialService:CanSendGameInviteAsync(player)
+		end)
+		local prompted = false
+		if ok and canSend then
+			local options: ExperienceInviteOptions? = nil
+			pcall(function()
+				local custom = Instance.new("ExperienceInviteOptions")
+				custom.PromptMessage = string.format("Build slime factories together! Every friend here gives +%d%% cash.", bonus)
+				options = custom
+			end)
+			prompted = pcall(function()
+				SocialService:PromptGameInvite(player, options)
+			end)
+		end
+		if not prompted then
+			Notify.Toast("Invites aren't available right now.", "info")
+		end
+		busy = false
+	end)
+end
+
 function Menus.Start()
 	local screen = Hud.Screen :: ScreenGui
 	buildRebirth(screen)
 	buildDaily(screen)
 	buildCodes(screen)
 	buildSettings(screen)
+	buildInvite()
 end
 
 return Menus

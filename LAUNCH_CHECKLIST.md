@@ -62,7 +62,7 @@ Roblox mostly recommends games that keep players playing and coming back, so
 the first goal is good numbers from a small, steady stream of players.
 
 - [ ] Share the game with friends and ask them to play **together** (the friend
-      bonus rewards this).
+      bonus rewards this, and the in-game **Invite** button makes it one tap).
 - [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
       going from empty to full, a rebirth celebration, a "how fast can I
       rebirth" challenge. Put a code in the caption (e.g. `GOOEY`).
