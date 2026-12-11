@@ -108,7 +108,7 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 22 unit tests (economy, saving, purchases, codes, daily streaks,
+- runs 23 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
@@ -116,8 +116,9 @@ doesn't run on the machine I work on. Every build:
 - runs 8 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
-  check is down, for seconds or for many minutes), a full server with a 9th
-  player waiting for a plot, and phone and tablet screens.
+  check is down, for seconds or for many minutes, and with a mistyped pass
+  ID), a full server with a 9th player waiting for a plot, and phone and
+  tablet screens (with and without a keyboard).
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

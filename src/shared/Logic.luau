@@ -54,6 +54,10 @@ export type Context = {
 export type Reward = {
 	Cash: number,
 	BoostSeconds: number,
+	-- How the cash was worked out (minutes of income, at least Minimum), so
+	-- the server can pay the difference if the income turns out higher.
+	IncomeMinutes: number?,
+	Minimum: number?,
 }
 
 local DATA_VERSION = 1
@@ -385,7 +389,8 @@ end
 -- Rewards
 ---------------------------------------------------------------------------
 
-local function incomeReward(income: number, minutes: number?, minimum: number?): number
+-- A cash reward worth `minutes` of income, but never less than `minimum`.
+function Logic.IncomeReward(income: number, minutes: number?, minimum: number?): number
 	local amount = 0
 	if minutes then
 		amount = math.floor(math.max(0, income) * minutes * 60)
@@ -397,7 +402,15 @@ local function incomeReward(income: number, minutes: number?, minimum: number?):
 end
 
 function Logic.CashPackAmount(product: Config.ProductInfo, income: number): number
-	return incomeReward(income, product.IncomeMinutes, product.Minimum)
+	return Logic.IncomeReward(income, product.IncomeMinutes, product.Minimum)
+end
+
+-- A copy of what sets the income (the factory and rebirths), for working a
+-- reward out again later from the same factory.
+function Logic.IncomeBasis(data: PlayerData): PlayerData
+	local basis = table.clone(data)
+	basis.Owned = table.clone(data.Owned)
+	return basis
 end
 
 -- Offline earnings for the time since the player was last seen. Returns the
@@ -449,8 +462,10 @@ function Logic.ClaimDaily(data: PlayerData, now: number, income: number): (Rewar
 	local day = (streak % #cfg.Rewards) + 1
 	local def = cfg.Rewards[day]
 	local reward: Reward = {
-		Cash = incomeReward(income, def.IncomeMinutes, def.Minimum),
+		Cash = Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum),
 		BoostSeconds = def.BoostSeconds or 0,
+		IncomeMinutes = def.IncomeMinutes,
+		Minimum = def.Minimum,
 	}
 	data.DailyStreak = streak + 1
 	data.LastDailyClaim = now
@@ -493,8 +508,10 @@ function Logic.RedeemCode(
 		return nil, "You already used this code."
 	end
 	local reward: Reward = {
-		Cash = if def.IncomeMinutes or def.Minimum then incomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
+		Cash = if def.IncomeMinutes or def.Minimum then Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
 		BoostSeconds = def.BoostSeconds or 0,
+		IncomeMinutes = def.IncomeMinutes,
+		Minimum = def.Minimum,
 	}
 	data.RedeemedCodes[code] = true
 	Logic.AddCash(data, reward.Cash)

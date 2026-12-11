@@ -618,92 +618,285 @@ scenario("monetization", function()
 
 	-- Game pass checks when Roblox's web services are having trouble. Roblox
 	-- batches checks made at the same time, so trouble fails all of them.
-	-- A short hiccup: the first tries fail, the retries get through.
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local Format = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Format)
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local function buyPack(userId: number, purchaseId: string): any
+		return Runtime.Spawn(function()
+			return processReceipt({
+				PlayerId = userId,
+				ProductId = TEST_IDS.CashSmall,
+				PurchaseId = purchaseId,
+				CurrencySpent = 25,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end)
+	end
+	local function granted(handle: any): boolean
+		return handle.Done and handle.Results[1] == true and handle.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local dailyMinutes = Config.Daily.Rewards[1].IncomeMinutes
+	local function claimDaily(player: any): boolean
+		return Runtime.Await(function()
+			return remotes.ClaimDaily.OnServerInvoke(player)
+		end, 5)
+	end
+
+	-- A short hiccup: the first tries fail, the retries get through. A daily
+	-- reward claimed meanwhile is topped up for the pass Roblox then confirms.
 	Runtime.OwnedPasses[2002] = { [TEST_IDS.TurboDroppers] = true }
+	store["Player_2002"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
 	Runtime.PassOutageUntil = Runtime.Now() + 2
 	local bob = Runtime.AddPlayer({ Name = "Bob", UserId = 2002 })
+	Runtime.AdvanceUntil(function()
+		return bob:GetAttribute("DataLoaded") == true
+	end, 3)
+	local bobClaimed = claimDaily(bob)
+	local bobDaily = cash(bob)
 	Runtime.Advance(6)
 	expect(bob:GetAttribute("Pass_TurboDroppers") == true, "a pass check that fails at first is retried")
 	expect(bob:GetAttribute("Pass_DoubleCash") ~= true, "retries don't grant passes the player doesn't own")
 	expect(notified(bob, "Roblox is slow") == 0, "a short hiccup doesn't bother the player")
 	expect(warningsWith("Could not check pass") == 0, "and nothing is logged as failed")
+	local bobTopUp = math.floor((bob:GetAttribute("Income") or 0) * dailyMinutes * 60) - bobDaily
+	expect(
+		bobClaimed == true
+			and bobTopUp > 0
+			and cash(bob) == bobDaily + bobTopUp
+			and notified(bob, "+" .. Format.Money(bobTopUp) .. " for your daily reward") == 1,
+		string.format("a daily reward claimed before Roblox answered is topped up once it does (%d + %d)", bobDaily, bobTopUp)
+	)
 
 	-- A longer outage. Carol owns 2x Cash and Night Shift and was last here 3
-	-- hours ago: her offline earnings and a cash pack she buys must both wait
-	-- for Roblox's answer, then pay what the passes are worth.
+	-- hours ago. Rewards wait a moment for Roblox, then pay with the passes it
+	-- has confirmed (none), and are topped up once it answers.
 	local AWAY = 3 * 3600
 	Runtime.OwnedPasses[2003] = { [TEST_IDS.NightShift] = true, [TEST_IDS.DoubleCash] = true }
 	store["Player_2003"] = {
 		Data = { Cash = 100, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - AWAY },
 	}
 	Runtime.PassOutageUntil = math.huge
+	local carolJoined = Runtime.Now()
 	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 2003 })
-	Runtime.Advance(30)
+	Runtime.Advance(2)
 	expect(carol:GetAttribute("DataLoaded") == true, "(Carol's save has loaded)")
-	expect(carol:GetAttribute("Pass_NightShift") ~= true, "(the outage is still on)")
-	expect(notified(carol, "Roblox is slow") == 1, "the player is told passes and offline cash may take a moment")
-	expect(#remotesTo(carol, "OfflineEarnings") == 0, "offline earnings wait until Roblox says whether she owns Night Shift")
 	local cashBefore = cash(carol)
-	local pack = Runtime.Spawn(function()
-		return processReceipt({
-			PlayerId = 2003,
-			ProductId = TEST_IDS.CashSmall,
-			PurchaseId = "purchase-during-outage",
-			CurrencySpent = 25,
-			CurrencyType = Enum.CurrencyType.Robux,
-			PlaceIdWherePurchased = 0,
-		})
-	end)
-	Runtime.Advance(10)
-	expect(not pack.Done and cash(carol) == cashBefore, "a cash pack bought during the outage waits too")
-	expect(notified(carol, "purchase is safe") == 1, "and the buyer is told it is on its way")
-	Runtime.PassOutageUntil = 0
+	-- Roblox can deliver the same purchase again while the first delivery waits.
+	local pack = buyPack(2003, "purchase-during-outage")
+	Runtime.Advance(1)
+	local packAgain = buyPack(2003, "purchase-during-outage")
+	Runtime.Advance(5)
+	expect(not pack.Done and not packAgain.Done and cash(carol) == cashBefore, "a cash pack bought while Roblox is quiet waits a moment for the passes")
+	expect(#remotesTo(carol, "OfflineEarnings") == 0, "and so do offline earnings")
 	Runtime.AdvanceUntil(function()
-		return pack.Done
-	end, 120)
-	expect(carol:GetAttribute("Pass_NightShift") == true and carol:GetAttribute("Pass_DoubleCash") == true, "her passes turn on once Roblox answers")
-	expect(notified(carol, "pass is on") == 2, "and she is told about each")
-	expect(pack.Done and pack.Results[1] and pack.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted, "then the waiting purchase is granted")
-	local income = carol:GetAttribute("Income") or 0
-	local paid = cash(carol) - cashBefore
-	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+		return pack.Done and packAgain.Done
+	end, 60)
+	local waited = Runtime.Now() - carolJoined
+	expect(pack.Done and packAgain.Done and waited <= 32, string.format("but not for long (%ds)", waited))
+	expect(granted(pack) and granted(packAgain), "both deliveries are acknowledged")
+	expect(notified(carol, "will arrive in a few seconds") == 1, "and the buyer was told once that it was on its way")
+	expect(notified(carol, "Roblox is slow") == 1, "the player is told passes they own may take a moment")
+	local baseIncome = carol:GetAttribute("Income") or 0
 	local packMinutes = Config.Products.CashSmall.IncomeMinutes
-	expect(income > 0 and paid == math.floor(income * packMinutes * 60), string.format("at the 2x Cash rate (paid %d, income %.2f/s)", paid, income))
+	local packBase = math.floor(baseIncome * packMinutes * 60)
+	expect(
+		baseIncome > 0 and cash(carol) - cashBefore == packBase,
+		string.format("the pack is paid once, at the income confirmed so far (paid %d at %.2f/s)", cash(carol) - cashBefore, baseIncome)
+	)
 	Runtime.Advance(1)
 	local offline = remotesTo(carol, "OfflineEarnings")
+	local freeSeconds = Config.Offline.FreeMaxHours * 3600
+	local offlineBase = math.floor(baseIncome * freeSeconds * Config.Offline.FreeRate)
 	local amount, seconds = 0, 0
 	if offline[1] then
 		amount, seconds = offline[1].Args[1], offline[1].Args[2]
 	end
-	expect(#offline == 1, "offline earnings are paid once Roblox answers")
-	expect(seconds >= AWAY and seconds <= AWAY + 2, "for the whole time away, as Night Shift allows (" .. seconds .. "s)")
-	expect(amount == math.floor(income * seconds * Config.Offline.NightShiftRate), "at the Night Shift rate (" .. amount .. ")")
+	expect(
+		#offline == 1 and seconds == freeSeconds and amount == offlineBase,
+		string.format("offline earnings are paid without the passes Roblox hasn't confirmed (%d for %ds)", amount, seconds)
+	)
+	local claimed = claimDaily(carol)
+	local dailyBase = math.floor(baseIncome * dailyMinutes * 60)
+	expect(claimed == true and cash(carol) - cashBefore == packBase + dailyBase, "a daily reward claimed meanwhile is paid at that income too")
 
-	-- Leaving before Roblox answers loses nothing: the save keeps the time away
-	-- unpaid. A pass bought in game meanwhile is announced only once, and the
-	-- background check keeps going for as long as the outage lasts.
+	-- Roblox answers again: the passes turn on and every reward is topped up.
+	Runtime.PassOutageUntil = 0
+	local carolData = DataService.Get(carol)
+	local biggestBankJump = 0
+	local deadline = Runtime.Now() + 120
+	local settled = false
+	while Runtime.Now() < deadline do
+		local bankBefore = carolData.Bank
+		Runtime.Advance(0.1)
+		biggestBankJump = math.max(biggestBankJump, carolData.Bank - bankBefore)
+		if settled then
+			break
+		end
+		settled = notified(carol, "now that your passes are on") >= 3
+	end
+	expect(carol:GetAttribute("Pass_NightShift") == true and carol:GetAttribute("Pass_DoubleCash") == true, "her passes turn on once Roblox answers")
+	expect(notified(carol, "pass is on") == 2, "and she is told about each")
+	local income = carol:GetAttribute("Income") or 0
+	expect(
+		income == 2 * baseIncome and cash(carol) - cashBefore == math.floor(income * packMinutes * 60) + math.floor(income * dailyMinutes * 60),
+		string.format("the pack and the daily reward are topped up to the 2x Cash rate (%d)", cash(carol) - cashBefore)
+	)
+	local away = DataService.GetLoadedAt(carol) - DataService.GetLastSeenAtLoad(carol)
+	local offlineTopUp = math.floor(income * away * Config.Offline.NightShiftRate) - offlineBase
+	expect(away >= AWAY and away <= AWAY + 2, "(she was away " .. away .. "s)")
+	expect(
+		biggestBankJump >= offlineTopUp and biggestBankJump <= offlineTopUp + 2,
+		string.format("offline earnings are topped up to the whole time away at the Night Shift and 2x Cash rate (+%d, expected %d)", biggestBankJump, offlineTopUp)
+	)
+	expect(notified(carol, "+" .. Format.Money(offlineTopUp) .. " for your offline earnings") == 1, "and she is told how much")
+	expect(notified(carol, "for your " .. Config.Products.CashSmall.Name) == 1 and notified(carol, "for your daily reward") == 1, "each top-up is announced once")
+
+	-- Leaving while Roblox is quiet loses nothing: a purchase still waiting is
+	-- left for Roblox to deliver again, and offline earnings go into the save
+	-- written as the player leaves.
 	Runtime.PassOutageUntil = math.huge
-	local erinLastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 10 * 3600
-	store["Player_2005"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = erinLastSeen } }
+	local now = Runtime.Epoch + math.floor(Runtime.Now())
+	store["Player_2005"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = now - 10 * 3600 } }
 	local erin = Runtime.AddPlayer({ Name = "Erin", UserId = 2005 })
 	Runtime.OwnedPasses[2006] = { [TEST_IDS.TurboDroppers] = true }
+	store["Player_2006"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
 	local frank = Runtime.AddPlayer({ Name = "Frank", UserId = 2006 })
-	Runtime.Advance(25)
-	expect(#remotesTo(erin, "OfflineEarnings") == 0, "(Erin's offline earnings are waiting)")
+	-- Kate can afford a rebirth, and does one while her cash pack waits.
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	store["Player_2011"] = {
+		Data = { Cash = Logic.RebirthPrice(2), Rebirths = 2, Owned = { A_Dropper1 = true }, LastSeen = now - 3600 },
+	}
+	local kate = Runtime.AddPlayer({ Name = "Kate", UserId = 2011 })
+	Runtime.Advance(2)
+	local erinPack = buyPack(2005, "purchase-erin")
+	local kateIncome = kate:GetAttribute("Income") or 0
+	local katePack = buyPack(2011, "purchase-kate")
+	Runtime.Advance(0.5)
+	local reborn = Runtime.Await(function()
+		return remotes.RequestRebirth.OnServerInvoke(kate)
+	end, 5)
+	expect(reborn == true and (kate:GetAttribute("Income") or 0) < kateIncome, "(Kate rebirths while her pack waits)")
+	Runtime.Advance(5.5)
+	expect(not erinPack.Done and #remotesTo(erin, "OfflineEarnings") == 0, "(Erin's purchase and offline earnings are waiting)")
+	local erinLeft = Runtime.Now()
 	Runtime.RemovePlayer(erin)
-	Runtime.OwnedPasses[2006][TEST_IDS.AutoCollect] = true
-	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(frank, TEST_IDS.AutoCollect, true)
-	Runtime.Advance(10)
+	Runtime.AdvanceUntil(function()
+		return erinPack.Done
+	end, 10)
+	expect(
+		erinPack.Done and erinPack.Results[2] == Enum.ProductPurchaseDecision.NotProcessedYet,
+		"a purchase still waiting when the buyer leaves is left for Roblox to deliver again"
+	)
+	Runtime.Advance(3)
 	local erinSave = savedData(2005)
-	local moved = if erinSave then erinSave.Data.LastSeen - erinLastSeen else -1
-	expect(erinSave and erinSave.Lock == nil and moved >= 20 and moved <= 30, "leaving early saves LastSeen moved on only by the time played (" .. moved .. "s)")
-	expect(frank:GetAttribute("Pass_AutoCollect") == true, "a pass bought during the outage turns on")
+	local erinData = erinSave and erinSave.Data or {}
+	expect(erinSave and erinSave.Lock == nil and not table.find(erinData.Receipts or {}, "purchase-erin"), "and none of it is saved")
+	local erinOffline = math.floor(1 * freeSeconds * Config.Offline.FreeRate)
+	local erinBank = erinData.Bank or 0
+	expect(erinBank >= erinOffline and erinBank <= erinOffline + 12, "her offline earnings are in the save written as she left (" .. erinBank .. ")")
+	local erinSeen = (erinData.LastSeen or 0) - Runtime.Epoch
+	expect(math.abs(erinSeen - erinLeft) <= 2, "and so is when she left")
+
+	-- Frank owns Turbo Droppers. While Roblox is quiet he claims a daily
+	-- reward, then buys 2x Cash. The pass he bought is announced only once,
+	-- the background check keeps going for as long as the outage lasts, and
+	-- the reward is topped up for Turbo Droppers (owned all along) but not for
+	-- 2x Cash (bought after it).
+	local frankClaimed = claimDaily(frank)
+	local frankDaily = cash(frank)
+	Runtime.OwnedPasses[2006][TEST_IDS.DoubleCash] = true
+	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(frank, TEST_IDS.DoubleCash, true)
+	Runtime.Advance(10)
+	expect(frank:GetAttribute("Pass_DoubleCash") == true, "a pass bought during the outage turns on")
+
+	Runtime.AdvanceUntil(function()
+		return katePack.Done
+	end, 30)
+	local packMin = Config.Products.CashSmall.Minimum
+	local kateWorth = math.max(math.floor(kateIncome * packMinutes * 60), packMin)
+	expect(
+		granted(katePack) and kateWorth > packMin and cash(kate) == kateWorth,
+		string.format("a cash pack is worth the factory as it was when bought, even after a rebirth while it waited (%d)", cash(kate))
+	)
+	Runtime.Advance(1)
+	local kateOffline = remotesTo(kate, "OfflineEarnings")
+	local kateAmount, kateSeconds = 0, 0
+	if kateOffline[1] then
+		kateAmount, kateSeconds = kateOffline[1].Args[1], kateOffline[1].Args[2]
+	end
+	expect(
+		#kateOffline == 1 and kateSeconds >= 3600 and kateAmount == math.floor(kateIncome * kateSeconds * Config.Offline.FreeRate),
+		string.format("and offline earnings are worth the factory that ran while she was away (%d)", kateAmount)
+	)
+	Runtime.RemovePlayer(kate)
+
 	Runtime.Advance(11 * 60, 0.5)
 	expect(frank:GetAttribute("Pass_TurboDroppers") ~= true, "(no answer from Roblox for 11 minutes)")
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(70)
 	expect(frank:GetAttribute("Pass_TurboDroppers") == true, "passes still turn on after a long outage")
-	expect(notified(frank, "Auto Collect") == 1, "the pass bought during the outage is announced once, not again by the background check")
+	expect(notified(frank, "2x Cash") == 1, "the pass bought during the outage is announced once, not again by the background check")
+	local turboOnly = (frank:GetAttribute("Income") or 0) / 2 -- without the 2x Cash bought later
+	local frankTopUp = math.floor(turboOnly * dailyMinutes * 60) - frankDaily
+	expect(
+		frankClaimed == true
+			and frankTopUp > 0
+			and cash(frank) == frankDaily + frankTopUp
+			and notified(frank, "for your daily reward") == 1
+			and notified(frank, "+" .. Format.Money(frankTopUp) .. " for your daily reward") == 1,
+		string.format("the daily reward is topped up for the pass he owned, not the one he bought later (%d + %d)", frankDaily, frankTopUp)
+	)
+
+	-- Wrong pass Ids in Config: Roblox says one pass does not exist and can't
+	-- check another while it answers about the rest. That is reported in the
+	-- Output (once per server), the player isn't told Roblox is slow, and
+	-- nothing waits long.
+	Runtime.PassErrors[TEST_IDS.DoubleCash] = "The specified game pass does not exist!"
+	Runtime.PassErrors[TEST_IDS.TurboDroppers] = "HTTP 400 (Bad Request)"
+	Runtime.OwnedPasses[2008] = { [TEST_IDS.VIP] = true }
+	store["Player_2008"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 } }
+	local hankJoined = Runtime.Now()
+	local hank = Runtime.AddPlayer({ Name = "Hank", UserId = 2008 })
+	Runtime.Advance(2)
+	local hankPack = buyPack(2008, "purchase-hank")
+	Runtime.AdvanceUntil(function()
+		return hankPack.Done
+	end, 60)
+	expect(granted(hankPack) and Runtime.Now() - hankJoined <= 25, "a purchase doesn't wait long for a pass with a wrong Id")
+	Runtime.Advance(2)
+	expect(hank:GetAttribute("Pass_VIP") == true, "the other passes are checked as usual")
+	expect(#remotesTo(hank, "OfflineEarnings") == 1, "offline earnings are paid")
+	expect(notified(hank, "Roblox is slow") == 0, "the player isn't told Roblox is slow")
+	expect(warningsWith("Game pass DoubleCash (id 101) does not exist") == 1, "a pass Roblox says does not exist is reported")
+	expect(warningsWith("Game pass TurboDroppers (id 103) could not be checked while the others could") == 1, "and so is one that fails while the others work")
+	-- Leaving before Roblox has answered about every pass: the offline earnings
+	-- go into the save written as the player leaves, with the passes confirmed
+	-- so far, whatever order Roblox runs its leave handlers in.
+	Runtime.OwnedPasses[2010] = { [TEST_IDS.VIP] = true }
+	store["Player_2010"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 } }
+	local jill = Runtime.AddPlayer({ Name = "Jill", UserId = 2010 })
+	Runtime.Advance(8)
+	expect(jill:GetAttribute("Pass_VIP") == true and #remotesTo(jill, "OfflineEarnings") == 0, "(Jill's VIP is on; her offline earnings wait for the other passes)")
+	Runtime.ReverseHandlers = true
+	Runtime.RemovePlayer(jill)
+	Runtime.Advance(0.1)
+	Runtime.ReverseHandlers = false
+	Runtime.Advance(3)
+	local jillSave = savedData(2010)
+	local jillBank = jillSave and jillSave.Data.Bank or 0
+	local vipOffline = math.floor(1.2 * 3600 * Config.Offline.FreeRate)
+	expect(
+		jillBank >= vipOffline and jillBank <= vipOffline + 15,
+		string.format("a player who leaves first gets offline earnings with the passes confirmed so far (%d, expected about %d)", jillBank, vipOffline)
+	)
+	local ivan = Runtime.AddPlayer({ Name = "Ivan", UserId = 2009 })
+	Runtime.Advance(25)
+	expect(ivan:GetAttribute("Pass_DoubleCash") ~= true, "(Ivan's passes have been checked)")
+	expect(warningsWith("does not exist") == 1 and warningsWith("could not be checked while the others could") == 1, "each is reported once per server")
+	Runtime.RemovePlayer(ivan)
+	Runtime.PassErrors = {}
 
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
@@ -764,6 +957,8 @@ scenario("monetization", function()
 	noUnexpectedWarnings("monetization", {
 		"Save for Alice failed",
 		"Could not check pass",
+		"Game pass DoubleCash (id 101) does not exist",
+		"Game pass TurboDroppers (id 103) could not be checked while the others could",
 	})
 	report("monetization")
 end)
@@ -964,22 +1159,60 @@ scenario("phone", function()
 		end
 	end
 
+	-- Roblox lays its player list out once per session, so the menu stays put
+	-- when the screen changes later (here: the app window is resized).
+	local anchor, position = gui(alice).HUD.Menu.AnchorPoint, gui(alice).HUD.Menu.Position
+	setScreen(roblox.Vector2.new(1366, 1024), Enum.DisplaySize.Medium)
+	expect(gui(alice).HUD.Menu.AnchorPoint == anchor and gui(alice).HUD.Menu.Position == position, "the menu stays where it was placed when the screen changes")
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(2)
+
+	-- Other devices, one after another (simulated players share one screen).
+	local function useDevice(size: any, displaySize: any, preferredInput: any)
+		local game = Runtime.Game()
+		game.Workspace.CurrentCamera.ViewportSize = size
+		game:GetService("GuiService").ViewportDisplaySize = displaySize
+		local input = game:GetService("UserInputService")
+		input.TouchEnabled = true
+		input.KeyboardEnabled = preferredInput == Enum.PreferredInput.KeyboardAndMouse
+		input.MouseEnabled = preferredInput == Enum.PreferredInput.KeyboardAndMouse
+		input.PreferredInput = preferredInput
+	end
+	local function join(name: string): any
+		local player = Runtime.AddPlayer({ Name = name, Client = true })
+		Runtime.Advance(8)
+		return player
+	end
+
 	-- A big tablet (a 12.9-inch iPad Pro reports a Medium display). Roblox opens
-	-- its player list top right there, so the menu goes back to the left.
+	-- its player list top right there, so the menu is on the left.
 	W, H = 1366, 1024
-	setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium)
-	mx, my, mw, mh = menuRect(alice, W, H)
+	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium, Enum.PreferredInput.Touch)
+	local bigTablet = join("BigTablet")
+	mx, my, mw, mh = menuRect(bigTablet, W, H)
 	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a big tablet the menu is on the left, clear of Roblox's player list (%d,%d %dx%d)", mx, my, mw, mh))
+	Runtime.RemovePlayer(bigTablet)
+	Runtime.Advance(2)
 
 	-- A regular tablet reports a Small display: Roblox starts its player list
 	-- closed there, so the menu is top right, clear of the thumbstick area and of
 	-- the big jump button tablets get.
 	W, H = 1080, 810
-	setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Small)
-	mx, my, mw, mh = menuRect(alice, W, H)
+	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
+	local tablet = join("Tablet")
+	mx, my, mw, mh = menuRect(tablet, W, H)
 	expect(not overlaps(0, H / 3, 0.4 * W, H), string.format("on a tablet the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh))
 	expect(not overlaps(W - 170, H - 210, W - 50, H - 90), "and of the jump button")
 	expect(mx >= 0 and my >= inset and mx + mw <= W and my + mh <= H, "and fully on screen")
+	Runtime.RemovePlayer(tablet)
+	Runtime.Advance(2)
+
+	-- The same tablet with a keyboard: Roblox opens its player list top right
+	-- when the keyboard is what the player uses, so the menu is on the left.
+	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.KeyboardAndMouse)
+	local keyboardTablet = join("KeyboardTablet")
+	mx, my, mw, mh = menuRect(keyboardTablet, W, H)
+	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a tablet used with a keyboard the menu is on the left (%d,%d %dx%d)", mx, my, mw, mh))
 	noUnexpectedWarnings("phone")
 	report("phone")
 end)

@@ -333,10 +333,15 @@ function TycoonService.Start()
 		task.spawn(onPlayerAdded, player)
 	end
 	Players.PlayerRemoving:Connect(function(player)
-		contexts[player] = nil
-		passes[player] = nil
-		lastError[player] = nil
-		lastRemote[player] = nil
+		-- After the other PlayerRemoving handlers (Roblox runs them in no set
+		-- order): the save written as the player leaves can still pay offline
+		-- earnings with their passes and bonuses.
+		task.defer(function()
+			contexts[player] = nil
+			passes[player] = nil
+			lastError[player] = nil
+			lastRemote[player] = nil
+		end)
 	end)
 
 	-- Income loop.

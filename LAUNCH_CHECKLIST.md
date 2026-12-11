@@ -41,6 +41,10 @@ from it. Nothing here costs money unless it says so.
 - [ ] Create the 5 **game passes** and 4 **developer products** listed in
       README.md (suggested prices are there). Paste each ID into Config, then
       publish again.
+- [ ] Play once in Studio and look at the **Output** window. A message like
+      *"Game pass VIP (id …) does not exist"* or *"… could not be checked while
+      the others could"* means that ID in Config is wrong: copy it again from
+      the Creator Dashboard (a game pass ID, not an asset or product ID).
 - [ ] Buy each item once in a live server (on a test account if you like) and
       check it works. Roblox lets you test purchases in Studio without being
       charged.

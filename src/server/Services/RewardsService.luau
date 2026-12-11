@@ -27,6 +27,15 @@ table.insert(OFFLINE_PASSES, "NightShift" :: TycoonService.PassKey)
 
 local lastCall: { [Player]: { [string]: number } } = {}
 
+type PendingOffline = {
+	Basis: Logic.PlayerData, -- the factory that ran while the player was away
+	From: number, -- when they were last seen
+	To: number, -- when this session's save was loaded
+}
+-- Offline earnings not paid yet (waiting a moment for Roblox to say which
+-- passes the player owns).
+local pendingOffline: { [Player]: PendingOffline } = {}
+
 local function rateLimit(player: Player, key: string, seconds: number): boolean
 	local map = lastCall[player]
 	if not map then
@@ -50,6 +59,25 @@ local function describe(reward: Logic.Reward): string
 		table.insert(parts, Format.Time(reward.BoostSeconds) .. " of 2x cash")
 	end
 	return table.concat(parts, " + ")
+end
+
+-- A reward worth minutes of income was paid before Roblox said which passes
+-- the player owns: pay the difference if it turns out they own income passes.
+local function topUpReward(player: Player, data: Logic.PlayerData, reward: Logic.Reward, label: string)
+	local minutes = reward.IncomeMinutes
+	if not minutes or reward.Cash <= 0 then
+		return
+	end
+	local minimum = reward.Minimum
+	MarketService.TopUpLater(player, {
+		Passes = MarketService.IncomePasses,
+		Basis = data,
+		Paid = reward.Cash,
+		AmountFor = function(income: number): number
+			return Logic.IncomeReward(income, minutes, minimum)
+		end,
+		Label = label,
+	})
 end
 
 local function updateDailyAttributes(player: Player)
@@ -77,6 +105,7 @@ local function onClaimDaily(player: Player): (boolean, string)
 	if not reward then
 		return false, reason or "Not ready yet."
 	end
+	topUpReward(player, data, reward, "your daily reward")
 	TycoonService.Refresh(player)
 	return true, "Day " .. tostring(data.DailyStreak) .. " reward: " .. describe(reward) .. "!"
 end
@@ -94,36 +123,59 @@ local function onRedeemCode(player: Player, code: unknown): (boolean, string)
 	if not reward then
 		return false, reason or "That code is not valid."
 	end
+	topUpReward(player, data, reward, "your code reward")
 	TycoonService.Refresh(player)
 	return true, "Code redeemed: " .. describe(reward) .. "!"
 end
 
-local function onDataLoaded(player: Player, data: Logic.PlayerData)
-	updateDailyAttributes(player)
-	-- Offline earnings depend on the player's passes, so first wait until
-	-- Roblox has said which ones they own: normally a moment, longer while
-	-- Roblox is having trouble. Until then saves keep the time away unpaid
-	-- (see DataService), so a player who leaves first loses nothing.
-	if not MarketService.WaitForPassStatus(player, OFFLINE_PASSES) or DataService.Get(player) ~= data then
+-- Pays the offline earnings for the time before this session, with the passes
+-- Roblox has confirmed so far (passes it confirms later top them up). Also
+-- runs when the player leaves first, before their save is written.
+local function payOffline(player: Player, data: Logic.PlayerData, leaving: boolean)
+	local pending = pendingOffline[player]
+	if not pending then
 		return
 	end
-	local ctx = TycoonService.GetContext(player)
-	local income = Logic.RewardIncome(data, ctx)
-	-- The time away is from when the player was last seen to when this
-	-- session's save was loaded (saves since then have changed Data.LastSeen).
-	local amount, seconds = Logic.OfflineEarnings(
-		DataService.GetLastSeenAtLoad(player),
-		DataService.GetLoadedAt(player),
-		income,
-		TycoonService.HasPass(player, "NightShift")
-	)
-	data.LastSeen = os.time()
-	DataService.MarkOfflinePaid(player)
+	pendingOffline[player] = nil
+	local income = Logic.RewardIncome(pending.Basis, TycoonService.GetContext(player))
+	local nightShift = TycoonService.HasPass(player, "NightShift")
+	local amount, seconds = Logic.OfflineEarnings(pending.From, pending.To, income, nightShift)
 	if amount >= 1 then
 		data.Bank += amount
 		data.TotalEarned += amount
+	end
+	if leaving then
+		return
+	end
+	if amount >= 1 then
 		TycoonService.Refresh(player)
 		Net.Event("OfflineEarnings"):FireClient(player, amount, seconds)
+	end
+	if seconds > 0 then
+		MarketService.TopUpLater(player, {
+			Passes = OFFLINE_PASSES,
+			Basis = pending.Basis,
+			Paid = amount,
+			AmountFor = function(rate: number, owns: (TycoonService.PassKey) -> boolean): number
+				return (Logic.OfflineEarnings(pending.From, pending.To, rate, owns("NightShift")))
+			end,
+			ToBank = true,
+			Label = "your offline earnings",
+		})
+	end
+end
+
+local function onDataLoaded(player: Player, data: Logic.PlayerData)
+	updateDailyAttributes(player)
+	pendingOffline[player] = {
+		Basis = Logic.IncomeBasis(data),
+		From = DataService.GetLastSeenAtLoad(player),
+		To = DataService.GetLoadedAt(player),
+	}
+	-- Offline earnings depend on the player's passes: give Roblox a moment to
+	-- say which ones they own.
+	if MarketService.WaitForPassChecks(player) and DataService.Get(player) == data then
+		payOffline(player, data, false)
 	end
 end
 
@@ -131,8 +183,18 @@ function RewardsService.Start()
 	Net.Function("ClaimDaily").OnServerInvoke = onClaimDaily
 	Net.Function("RedeemCode").OnServerInvoke = onRedeemCode
 	DataService.OnLoaded(onDataLoaded)
+	-- A player who leaves before their offline earnings are paid gets them in
+	-- the save written as they leave.
+	DataService.OnReleasing(function(player, data)
+		payOffline(player, data, true)
+	end)
 	Players.PlayerRemoving:Connect(function(player)
 		lastCall[player] = nil
+		-- Normally paid by the leave-save above; this only tidies up after a
+		-- save that was already given up (taken over by another server).
+		if not DataService.Get(player) then
+			pendingOffline[player] = nil
+		end
 	end)
 	-- Keep the "daily reward ready" indicators fresh.
 	task.spawn(function()

@@ -34,20 +34,24 @@ local function num(name: string): number
 	return if type(v) == "number" then v else 0
 end
 
--- Roblox's own test for a small touch screen (a phone), where it starts its
--- player list closed.
+-- Roblox's own test for a small touch screen (a phone or small tablet), where
+-- it starts its player list closed: a touch screen under 700x500, or a screen
+-- Roblox calls small that is mainly used by touch (or a gamepad).
 local function isSmallTouchScreen(): boolean
-	if not UserInputService.TouchEnabled then
-		return false
-	end
 	local camera = Workspace.CurrentCamera
-	if camera and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500) then
+	if
+		UserInputService.TouchEnabled
+		and camera
+		and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500)
+	then
 		return true
 	end
-	local ok, displaySize = pcall(function()
-		return GuiService.ViewportDisplaySize
+	local ok, small = pcall(function()
+		local input = UserInputService.PreferredInput
+		return GuiService.ViewportDisplaySize == Enum.DisplaySize.Small
+			and (input == Enum.PreferredInput.Touch or input == Enum.PreferredInput.Gamepad)
 	end)
-	return ok and displaySize == Enum.DisplaySize.Small
+	return ok and small == true
 end
 
 -- The side menu sits on the left. On a phone a touch anywhere in the lower two
@@ -55,6 +59,7 @@ end
 -- menu would cover much of that, so there it goes top right (above the jump
 -- button). Bigger screens keep it on the left: Roblox's player list opens top
 -- right there, and the menu covers only a small part of the thumbstick area.
+-- Roblox lays its player list out once per session, so this runs once too.
 local function placeMenu()
 	if isSmallTouchScreen() then
 		menu.AnchorPoint = Vector2.new(1, 0)
@@ -240,23 +245,28 @@ function Hud.Start()
 		ZIndex = 2,
 	})
 
-	-- Side menu, two columns (placed by placeMenu, again whenever the screen changes).
+	-- Side menu, two columns (see placeMenu).
 	menu = Instance.new("Frame")
 	menu.Name = "Menu"
 	menu.BackgroundTransparency = 1
 	menu.Size = UDim2.fromOffset(180, 276)
 	menu.Parent = screen
-	local cameraWatch: RBXScriptConnection? = nil
-	local function watchCamera()
-		if cameraWatch then
-			cameraWatch:Disconnect()
-		end
+	local function screenKnown(): boolean
 		local camera = Workspace.CurrentCamera
-		cameraWatch = if camera then camera:GetPropertyChangedSignal("ViewportSize"):Connect(placeMenu) else nil
-		placeMenu()
+		return camera ~= nil and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1
 	end
-	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
-	watchCamera()
+	placeMenu()
+	if not screenKnown() then
+		-- Right after joining the screen size can still be unknown: decide once it is.
+		local waitForScreen: RBXScriptConnection? = nil
+		waitForScreen = RunService.RenderStepped:Connect(function()
+			if screenKnown() and waitForScreen then
+				waitForScreen:Disconnect()
+				waitForScreen = nil
+				placeMenu()
+			end
+		end)
+	end
 	local layout = Instance.new("UIGridLayout")
 	layout.CellSize = UDim2.fromOffset(84, 84)
 	layout.CellPadding = UDim2.fromOffset(12, 12)

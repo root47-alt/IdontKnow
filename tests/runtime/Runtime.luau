@@ -32,6 +32,9 @@ Runtime.Errors = {} :: { string }
 Runtime.Warnings = {} :: { string }
 Runtime.Output = {} :: { string }
 Runtime.Echo = false -- print script output as it happens
+-- Roblox runs an event's handlers in no set order (often newest first). Set
+-- this to fire them newest first instead of in the order they were connected.
+Runtime.ReverseHandlers = false
 Runtime.FrameTime = 1 / 30
 Runtime.Latency = 0.05 -- seconds a remote takes to arrive
 Runtime.IsStudio = false
@@ -49,6 +52,8 @@ Runtime.OwnedPasses = {} :: { [number]: { [number]: boolean } }
 -- Roblox web trouble: UserOwnsGamePassAsync fails until this virtual time.
 -- Roblox batches checks made at the same time, so an outage fails all of them.
 Runtime.PassOutageUntil = 0
+-- Errors for single passes (pass id -> message), as for a wrong Id in Config.
+Runtime.PassErrors = {} :: { [number]: string }
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
 Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
@@ -308,7 +313,14 @@ end
 
 -- filter(ctx) decides which connections receive this firing (nil = all).
 function Signal:FireFiltered(filter: ((Context?) -> boolean)?, ...)
-	for _, conn in table.clone(self.Connections) do
+	local connections = table.clone(self.Connections)
+	if Runtime.ReverseHandlers then
+		for i = 1, #connections // 2 do
+			local j = #connections - i + 1
+			connections[i], connections[j] = connections[j], connections[i]
+		end
+	end
+	for _, conn in connections do
 		if conn.Connected and (filter == nil or filter(conn.Ctx)) and not (conn.Ctx and conn.Ctx.Dead) then
 			if conn.Once then
 				disconnect(conn)
@@ -1696,6 +1708,9 @@ roblox.implementMethod("MarketplaceService", "UserOwnsGamePassAsync", function(_
 	if now < Runtime.PassOutageUntil then
 		error("HTTP 503 (Service Unavailable)", 2)
 	end
+	if Runtime.PassErrors[passId] then
+		error(Runtime.PassErrors[passId], 2)
+	end
 	local owned = Runtime.OwnedPasses[userId]
 	return owned ~= nil and owned[passId] == true
 end)
@@ -1870,8 +1885,9 @@ roblox.implementMethod("StarterGui", "GetCore", function()
 end)
 
 -- Device: a computer by default; Runtime.TouchDevice = true (set before Load)
--- makes it a phone or tablet. Runtime.DisplaySize (an Enum.DisplaySize, set
--- before Load) is what GuiService.ViewportDisplaySize reports.
+-- makes it a phone or tablet (touch screen, no keyboard). Runtime.DisplaySize
+-- (an Enum.DisplaySize, set before Load) is what GuiService.ViewportDisplaySize
+-- reports.
 Runtime.TouchDevice = false
 Runtime.DisplaySize = nil :: any
 
@@ -2196,6 +2212,7 @@ function Runtime.Load(placePath: string)
 	input.TouchEnabled = Runtime.TouchDevice
 	input.KeyboardEnabled = not Runtime.TouchDevice
 	input.MouseEnabled = not Runtime.TouchDevice
+	input.PreferredInput = if Runtime.TouchDevice then Enum.PreferredInput.Touch else Enum.PreferredInput.KeyboardAndMouse
 	if Runtime.DisplaySize then
 		game:GetService("GuiService").ViewportDisplaySize = Runtime.DisplaySize
 	end

@@ -391,6 +391,11 @@ test("Daily rewards streak, cooldown, reset and boost", function()
 	local r2 = Logic.ClaimDaily(d, t + 21 * 3600, 100)
 	eq(r2.Cash, 100 * 5 * 60, "5 minutes of income on day 2")
 	eq(d.DailyStreak, 2)
+	-- The reward says how it was worked out (for topping it up later).
+	eq(r2.IncomeMinutes, 5)
+	eq(r2.Minimum, 250)
+	eq(Logic.IncomeReward(200, r2.IncomeMinutes, r2.Minimum), 200 * 5 * 60)
+	eq(Logic.IncomeReward(0, r2.IncomeMinutes, r2.Minimum), 250)
 	-- Miss more than 48h -> back to day 1.
 	local _, _, dayAfterBreak = Logic.DailyStatus(d, t + 21 * 3600 + 49 * 3600)
 	eq(dayAfterBreak, 1)
@@ -414,6 +419,7 @@ test("Codes", function()
 	local reward = Logic.RedeemCode(d, "  slime ", 0, 10, Codes)
 	truthy(reward, "case/whitespace insensitive")
 	eq(reward.Cash, 3000, "5 minutes of $10/s")
+	eq(reward.IncomeMinutes, 5)
 	local again, reason = Logic.RedeemCode(d, "SLIME", 0, 10, Codes)
 	eq(again, nil)
 	eq(reason, "You already used this code.")
@@ -472,6 +478,21 @@ test("Cash packs scale with income but respect minimums", function()
 	eq(Logic.CashPackAmount(small, 100), 60000)
 	local boost = Config.Products.Boost30
 	eq(Logic.CashPackAmount(boost, 100), 0)
+end)
+
+test("IncomeBasis keeps the income as it was", function()
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	d.Rebirths = 2
+	local ctx = Logic.NewContext()
+	local before = Logic.RewardIncome(d, ctx)
+	local basis = Logic.IncomeBasis(d)
+	d.Cash = Logic.RebirthPrice(d.Rebirths)
+	truthy(Logic.Rebirth(d))
+	truthy(Logic.RewardIncome(d, ctx) ~= before, "(the rebirth changed the income)")
+	eq(Logic.RewardIncome(basis, ctx), before)
+	eq(basis.Rebirths, 2)
+	eq(basis.Owned.A_Dropper1, true)
 end)
 
 ---------------------------------------------------------------------------
