@@ -556,6 +556,27 @@ test("Free gifts", function()
 	eq(select(2, Logic.GiftStatus(all, last * 60)), math.huge)
 end)
 
+test("IncomeBasis keeps the income as it was after buying more", function()
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	d.Cash = 1e15
+	local ctx = Logic.NewContext()
+	local basis = Logic.IncomeBasis(d)
+	local before = Logic.RewardIncome(basis, ctx)
+	-- Buying changes the save in place; the snapshot must not follow it.
+	local bought = 0
+	for _ = 1, 10 do -- items unlock in turn
+		for _, item in Catalog.Items do
+			if Logic.TryPurchase(d, item.Id) then
+				bought += 1
+			end
+		end
+	end
+	truthy(bought > 0, "something was bought")
+	truthy(Logic.RewardIncome(d, ctx) > before, "the factory earns more now")
+	eq(Logic.RewardIncome(basis, ctx), before)
+end)
+
 test("IncomeBasis keeps the income as it was", function()
 	local d = Logic.NewData(0)
 	d.Owned.A_Dropper1 = true

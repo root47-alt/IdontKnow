@@ -116,7 +116,7 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 25 unit tests (economy, saving, purchases, codes, daily streaks,
+- runs 26 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where

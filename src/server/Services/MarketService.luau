@@ -62,8 +62,8 @@ local passChecksDone: { [Player]: boolean } = {}
 local unknownPasses: { [Player]: { [string]: number } } = {}
 local topUps: { [Player]: { TopUp } } = {}
 -- Purchases whose buyer was told they are on their way (so a repeat delivery
--- of the same purchase doesn't say it again).
-local toldOnTheWay: { [string]: boolean } = {}
+-- of the same purchase doesn't say it again), by buyer.
+local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has been thanked for, so a repeated purchase event is
 -- thanked and announced only once.
 local thanked: { [Player]: { [string]: boolean } } = {}
@@ -197,13 +197,14 @@ local function checkPasses(player: Player)
 		end
 	end
 	unknownPasses[player] = unknown
-	local pending = 0
+	local inFlight: { [string]: boolean } = {}
 	local answered = 0
 	local answers: { [string]: boolean } = {}
 	local missing: { [string]: number } = {}
+	local roundOver = false
 	-- All passes at once (Roblox batches concurrent ownership checks).
 	for key, passId in table.clone(unknown) do
-		pending += 1
+		inFlight[key] = true
 		task.spawn(function()
 			local ok, err = pcall(function()
 				local owns, doesNotExist = ownsPass(player, passId)
@@ -212,8 +213,13 @@ local function checkPasses(player: Player)
 				end
 				if owns ~= nil then
 					answered += 1
-					if passAnswered(player, key, owns, false) then
-						answers[key] = owns
+					if passAnswered(player, key, owns, roundOver) then
+						if roundOver then
+							-- The round stopped waiting for this one: settle it now.
+							settleTopUps(player, { [key] = owns })
+						else
+							answers[key] = owns
+						end
 					end
 				elseif doesNotExist then
 					missing[key] = passId
@@ -222,15 +228,18 @@ local function checkPasses(player: Player)
 			if not ok then
 				warn("[MarketService] Pass check error: " .. tostring(err))
 			end
-			pending -= 1
+			inFlight[key] = nil
 		end)
 	end
-	while pending > 0 and player.Parent == Players do
+	-- A check Roblox is slow to answer doesn't hold up the others for long.
+	local started = os.clock()
+	while next(inFlight) ~= nil and player.Parent == Players and os.clock() - started < PASS_WAIT_SECONDS do
 		task.wait(0.1)
 	end
 	if player.Parent ~= Players then
 		return
 	end
+	roundOver = true
 	passChecksDone[player] = true
 	settleTopUps(player, answers)
 	if next(unknown) == nil then
@@ -238,9 +247,11 @@ local function checkPasses(player: Player)
 	end
 	local unreachable = false
 	for key, passId in unknown do
-		if missing[key] then
+		if inFlight[key] or (not missing[key] and answered == 0) then
+			unreachable = true -- Roblox hasn't answered (yet)
+		elseif missing[key] then
 			warnOnce(key, string.format("[MarketService] Game pass %s (id %d) does not exist. Check its Id in Config.GamePasses.", key, passId))
-		elseif answered > 0 then
+		else
 			-- Roblox answered about the other passes (it checks them together),
 			-- so this Id is probably wrong.
 			warnOnce(
@@ -251,8 +262,6 @@ local function checkPasses(player: Player)
 					passId
 				)
 			)
-		else
-			unreachable = true
 		end
 	end
 	if unreachable then
@@ -389,6 +398,13 @@ local function grantProduct(player: Player, data: Logic.PlayerData, basis: Logic
 	return table.concat(parts, " + ")
 end
 
+local function forgetTold(player: Player, purchaseId: string)
+	local told = toldOnTheWay[player]
+	if told then
+		told[purchaseId] = nil
+	end
+end
+
 local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseDecision
 	local player = Players:GetPlayerByUserId(receipt.PlayerId)
 	if not player then
@@ -415,13 +431,14 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	local basis = Logic.IncomeBasis(data)
 	if product and product.IncomeMinutes and not Logic.HasReceipt(data, purchaseId) then
 		local function tellBuyer()
-			if not toldOnTheWay[purchaseId] then
-				toldOnTheWay[purchaseId] = true
+			local told = toldOnTheWay[player] or {}
+			toldOnTheWay[player] = told
+			if not told[purchaseId] then
+				told[purchaseId] = true
 				TycoonService.Notify(player, "Thanks! Your " .. product.Name .. " will arrive in a few seconds.", "info")
 			end
 		end
 		if not MarketService.WaitForPassChecks(player, tellBuyer) or DataService.Get(player) ~= data then
-			toldOnTheWay[purchaseId] = nil
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
 	end
@@ -435,7 +452,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			end
 			unsavedReceipts[purchaseId] = nil
 		end
-		toldOnTheWay[purchaseId] = nil
+		forgetTold(player, purchaseId)
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
@@ -458,7 +475,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	unsavedReceipts[purchaseId] = nil
-	toldOnTheWay[purchaseId] = nil
+	forgetTold(player, purchaseId)
 
 	TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")
 	TycoonService.Announce(string.format("%s %s bought %s!", product.Icon, player.DisplayName, product.Name))
@@ -534,6 +551,7 @@ function MarketService.Start()
 		unknownPasses[player] = nil
 		topUps[player] = nil
 		thanked[player] = nil
+		toldOnTheWay[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
 		-- simply offers the receipt again next time.
 		for purchaseId, userId in unsavedReceipts do

@@ -55,6 +55,8 @@ Runtime.PassOutageUntil = 0
 -- Errors for single passes (pass id -> message), as for a wrong Id in Config.
 Runtime.PassErrors = {} :: { [number]: string }
 Runtime.PassCalls = {} :: { { Time: number, UserId: number, PassId: number } } -- every UserOwnsGamePassAsync call
+-- passId -> virtual time: checks of that pass started before then only answer then.
+Runtime.PassHangUntil = {} :: { [number]: number }
 Runtime.Badges = {} :: { [number]: { [number]: boolean } } -- userId -> badgeId -> owned
 Runtime.BadgeErrors = {} :: { [number]: string } -- badgeId -> error from BadgeService
 Runtime.BadgeAwards = 0 -- successful AwardBadgeAsync calls
@@ -1710,6 +1712,10 @@ defineEvent("MarketplaceService", "PromptPurchaseFinished")
 roblox.implementMethod("MarketplaceService", "UserOwnsGamePassAsync", function(_service, userId, passId)
 	table.insert(Runtime.PassCalls, { Time = now, UserId = userId, PassId = passId })
 	taskLib.wait(0.1)
+	local hangUntil = Runtime.PassHangUntil[passId]
+	if hangUntil and now < hangUntil then
+		taskLib.wait(hangUntil - now)
+	end
 	if type(userId) ~= "number" or type(passId) ~= "number" then
 		error("UserOwnsGamePassAsync expects numbers", 2)
 	end

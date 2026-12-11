@@ -815,7 +815,8 @@ scenario("monetization", function()
 	local offlineTopUp = math.floor(income * away * Config.Offline.NightShiftRate) - offlineBase
 	expect(away >= AWAY and away <= AWAY + 2, "(she was away " .. away .. "s)")
 	expect(
-		biggestBankJump >= offlineTopUp and biggestBankJump <= offlineTopUp + 2,
+		-- (an income tick can land in the same tenth of a second)
+		biggestBankJump >= offlineTopUp and biggestBankJump <= offlineTopUp + math.ceil(income) + 2,
 		string.format("offline earnings are topped up to the whole time away at the Night Shift and 2x Cash rate (+%d, expected %d)", biggestBankJump, offlineTopUp)
 	)
 	expect(notified(carol, "+" .. Format.Money(offlineTopUp) .. " for your offline earnings") == 1, "and she is told how much")
@@ -961,7 +962,9 @@ scenario("monetization", function()
 	)
 	local ivan = Runtime.AddPlayer({ Name = "Ivan", UserId = 2009 })
 	Runtime.Advance(25)
-	expect(ivan:GetAttribute("Pass_DoubleCash") ~= true, "(Ivan's passes have been checked)")
+	local ivanPack = buyPack(2009, "purchase-ivan")
+	Runtime.Advance(0.5)
+	expect(granted(ivanPack), "(Ivan's first round of pass checks has finished: his purchase doesn't wait)")
 	expect(warningsWith("does not exist") == 1 and warningsWith("could not be checked while the others could") == 1, "each is reported once per server")
 	Runtime.RemovePlayer(ivan)
 	Runtime.PassErrors = {}
@@ -1007,6 +1010,41 @@ scenario("monetization", function()
 		"a reward paid before the pass was bought is not topped up for it"
 	)
 	Runtime.RemovePlayer(gus)
+
+	-- Roblox answers about every pass but one, which it hangs on for ten
+	-- minutes. The answers it gave count after 30 seconds at most: a cash pack
+	-- doesn't wait longer, and the daily reward claimed meanwhile is topped up
+	-- for VIP then, not when the slow answer finally comes.
+	Runtime.PassOutageUntil = Runtime.Now() + 2
+	Runtime.PassHangUntil[TEST_IDS.TurboDroppers] = Runtime.Now() + 600
+	Runtime.OwnedPasses[2013] = { [TEST_IDS.VIP] = true }
+	store["Player_2013"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local hugoJoined = Runtime.Now()
+	local hugo = Runtime.AddPlayer({ Name = "Hugo", UserId = 2013 })
+	Runtime.AdvanceUntil(function()
+		return hugo:GetAttribute("DataLoaded") == true
+	end, 10)
+	local hugoClaimed = claimDaily(hugo)
+	local hugoDaily = cash(hugo)
+	Runtime.Advance(5)
+	expect(hugo:GetAttribute("Pass_VIP") == true, "(Roblox has answered about VIP)")
+	local hugoPack = buyPack(2013, "purchase-hugo")
+	Runtime.AdvanceUntil(function()
+		return hugoPack.Done
+	end, 60)
+	expect(granted(hugoPack) and Runtime.Now() - hugoJoined <= 31, "a pass check Roblox hangs on holds purchases up for 30 seconds at most")
+	Runtime.Advance(1)
+	local hugoTopUp = math.floor((hugo:GetAttribute("Income") or 0) * dailyMinutes * 60) - hugoDaily
+	expect(
+		hugoClaimed == true and hugoTopUp > 0 and notified(hugo, "+" .. Format.Money(hugoTopUp) .. " for your daily reward") == 1,
+		"answers Roblox gave are acted on without waiting for the one it hangs on"
+	)
+	expect(notified(hugo, "Roblox is slow") == 1, "the player is told Roblox is slow")
+	Runtime.Advance(600)
+	expect(hugo:GetAttribute("Pass_TurboDroppers") ~= true and notified(hugo, "for your daily reward") == 1, "(the slow answer, not owned, changes nothing)")
+	Runtime.RemovePlayer(hugo)
+	Runtime.PassHangUntil = {}
+	Runtime.PassOutageUntil = 0
 
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
