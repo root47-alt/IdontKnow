@@ -2123,9 +2123,9 @@ scenario("monetization", function()
 	expect(notified(carol, "for your " .. Config.Products.CashSmall.Name) == 1 and notified(carol, "for your daily reward") == 1, "each top-up is announced once")
 
 	-- Leaving while Roblox is quiet loses nothing: a purchase still waiting is
-	-- left for Roblox to deliver again, and offline earnings are left for the
-	-- next visit, which pays them with the passes the player really owns (see
-	-- the top_ups_kept scenario).
+	-- left for Roblox to deliver again, and offline earnings go into the save
+	-- written as the player leaves, with a note of what passes Roblox has
+	-- not answered about would add (see the top_ups_kept scenario).
 	Runtime.PassOutageUntil = math.huge
 	local now = Runtime.Epoch + math.floor(Runtime.Now())
 	store["Player_2005"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = now - 10 * 3600 } }
@@ -2182,9 +2182,15 @@ scenario("monetization", function()
 	local erinData = erinSave and erinSave.Data or {}
 	expect(erinSave and erinSave.Lock == nil and not table.find(erinData.Receipts or {}, "purchase-erin"), "and none of it is saved")
 	local erinBank = erinData.Bank or 0
+	local erinOffline = Logic.OfflineEarnings(1, 1 + 10 * 3600, 1, false, 0)
+	local erinOwed = erinData.PendingTopUps or {}
 	expect(
-		erinBank <= 12 and erinData.OfflineFrom == now - 10 * 3600,
-		string.format("her offline earnings aren't paid at a guess: the save written as she left says they are still owed (bank %d)", erinBank)
+		erinBank >= erinOffline and erinBank <= erinOffline + 12,
+		"her offline earnings are in the save written as she left (" .. erinBank .. ")"
+	)
+	expect(
+		#erinOwed == 1 and erinOwed[1].ToBank == true and erinOwed[1].Paid == erinOffline and erinOwed[1].Label == "your offline earnings",
+		"with a note of what they would be worth with passes Roblox has not answered about"
 	)
 	local erinSeen = (erinData.LastSeen or 0) - Runtime.Epoch
 	expect(math.abs(erinSeen - erinLeft) <= 2, "and so is when she left")
@@ -2274,10 +2280,7 @@ scenario("monetization", function()
 	local jill = Runtime.AddPlayer({ Name = "Jill", UserId = 2010 })
 	Runtime.Advance(8)
 	expect(jill:GetAttribute("Pass_VIP") == true and #remotesTo(jill, "OfflineEarnings") == 0, "(Jill's VIP is on; her offline earnings wait for the other passes)")
-	Runtime.ReverseHandlers = true
 	Runtime.RemovePlayer(jill)
-	Runtime.Advance(0.1)
-	Runtime.ReverseHandlers = false
 	Runtime.Advance(3)
 	local jillSave = savedData(2010)
 	local jillBank = jillSave and jillSave.Data.Bank or 0
@@ -2766,6 +2769,76 @@ scenario("fake_pass_reports", function()
 		#cheatOwed > 0 and cheatCash < vaultWorth * 1.05 and #(savedData(3002).Data.PendingTopUps or {}) == 0,
 		string.format("rewards that waited for a faked pass are never topped up (%d records kept while Roblox was still being asked)", #cheatOwed)
 	)
+	Runtime.Advance(3)
+
+	-- Offline earnings aren't made bigger by passes that are only trusted
+	-- either. Sly was away for 12 hours, joins while Roblox is down and fakes
+	-- a report for every pass. He stays until his offline earnings are paid.
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local function awayCheat(name: string, userId: number): any
+		store["Player_" .. userId] = {
+			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 12 * 3600 },
+		}
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
+		Runtime.Advance(3)
+		for _, key in PASSES do
+			finished(player, key)
+		end
+		return player
+	end
+	local fair = Logic.OfflineEarnings(1, 1 + 12 * 3600, baseIncome, false, 10)
+	local faked = Logic.OfflineEarnings(1, 1 + 12 * 3600, baseIncome * 2 * 1.5 * 1.2, true, 10)
+	Runtime.PassOutageUntil = math.huge
+	local sly = awayCheat("Sly", 3030)
+	Runtime.AdvanceUntil(function()
+		return #remotesTo(sly, "OfflineEarnings") > 0
+	end, 60)
+	local slyOffline = remotesTo(sly, "OfflineEarnings")
+	local slyPaid = if slyOffline[1] then slyOffline[1].Args[1] else -1
+	expect(
+		passesOn(sly) == 5 and slyPaid == fair and faked > 10 * fair,
+		string.format("offline earnings aren't made bigger by passes that are only trusted (%d, fair %d, with the faked passes %d)", slyPaid, fair, faked)
+	)
+	Runtime.RemovePlayer(sly)
+	Runtime.Advance(3)
+	-- Or he leaves before they are paid: the save written as he leaves gets
+	-- the same, whichever order Roblox runs the PlayerRemoving handlers in.
+	for i, order in { "connected", "reversed", "rotated", "deferred" } do
+		local userId = 3030 + i
+		local quick = awayCheat("Sly" .. i, userId)
+		Runtime.Advance(8)
+		local trusted = passesOn(quick)
+		Runtime.ReverseHandlers = order == "reversed"
+		Runtime.RotateHandlers = order == "rotated"
+		Runtime.DeferredLeave = order == "deferred"
+		Runtime.RemovePlayer(quick)
+		Runtime.Advance(0.5)
+		Runtime.ReverseHandlers = false
+		Runtime.RotateHandlers = false
+		Runtime.DeferredLeave = false
+		Runtime.Advance(5)
+		local slySave = savedData(userId).Data
+		-- (The faked passes are on for his few seconds here: that income, and
+		-- the faked Auto Collect moving it to his cash, are not at stake.)
+		local got = slySave.Bank + slySave.Cash
+		expect(
+			trusted == 5 and got >= fair and got <= fair + 1000,
+			string.format("[%s] a cheat who leaves before offline earnings are paid gets the no-pass amount (%d, fair %d)", order, got, fair)
+		)
+	end
+	-- Roblox is back, and says he owns nothing: what was noted as owed for
+	-- the passes is dropped, not paid.
+	Runtime.PassOutageUntil = 0
+	local slyBack = Runtime.AddPlayer({ Name = "Sly1", UserId = 3031 })
+	local slyBefore = savedData(3031).Data.Bank + savedData(3031).Data.Cash
+	Runtime.Advance(30)
+	Runtime.RemovePlayer(slyBack)
+	Runtime.Advance(3)
+	local slyAfter = savedData(3031).Data
+	expect(
+		notified(slyBack, "for your offline earnings") == 0 and #slyAfter.PendingTopUps == 0 and slyAfter.Bank + slyAfter.Cash <= slyBefore + 1000,
+		string.format("and nothing more on his next visit (%d, was %d)", slyAfter.Bank + slyAfter.Cash, slyBefore)
+	)
 
 	-- Roblox is fine. Otto fakes one report and leaves it at that: Roblox is
 	-- asked about the pass for ten minutes or so (its answer can lag a real
@@ -2947,33 +3020,99 @@ scenario("top_ups_kept", function()
 
 	-- Nora owns 2x Cash and Night Shift too. She comes back after 12 hours
 	-- while Roblox is down and leaves within seconds, before her offline
-	-- earnings are paid. They aren't paid at a guess: her next visit pays the
-	-- whole time away with her passes.
+	-- earnings are paid. They go into the save written as she leaves, sized
+	-- without her passes, with a note of what is owed. Her next visit pays
+	-- the rest. And the same whichever order Roblox runs the PlayerRemoving
+	-- handlers in, and when it runs them once she's out of Players.
+	for i, order in { "connected", "reversed", "rotated", "deferred" } do
+		local userId = 3010 + i
+		Runtime.PassOutageUntil = math.huge
+		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
+		local noraSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
+		store["Player_" .. userId] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = noraSeen } }
+		local nora = Runtime.AddPlayer({ Name = "Nora" .. i, UserId = userId })
+		Runtime.Advance(6)
+		Runtime.ReverseHandlers = order == "reversed"
+		Runtime.RotateHandlers = order == "rotated"
+		Runtime.DeferredLeave = order == "deferred"
+		Runtime.RemovePlayer(nora)
+		Runtime.Advance(0.5)
+		Runtime.ReverseHandlers = false
+		Runtime.RotateHandlers = false
+		Runtime.DeferredLeave = false
+		Runtime.Advance(5)
+		saved = savedData(userId).Data
+		local noraOwed = saved.PendingTopUps or {}
+		expect(
+			saved.Bank >= offlinePaid
+				and saved.Bank <= offlinePaid + 100
+				and #remotesTo(nora, "OfflineEarnings") == 0
+				and #noraOwed == 1
+				and noraOwed[1].ToBank == true
+				and noraOwed[1].Paid == offlinePaid,
+			string.format(
+				"[%s] a player who leaves before Roblox says which passes they own is paid without them, and the rest is noted (bank %d, %d owed)",
+				order,
+				saved.Bank,
+				#noraOwed
+			)
+		)
+		Runtime.PassOutageUntil = 0
+		nora = Runtime.AddPlayer({ Name = "Nora" .. i, UserId = userId })
+		Runtime.Advance(10)
+		expect(
+			#remotesTo(nora, "OfflineEarnings") == 0
+				and notified(nora, "+" .. Format.Money(offlineOwed - offlinePaid) .. " for your offline earnings") == 1,
+			string.format("[%s] their next visit pays the rest, once", order)
+		)
+		Runtime.RemovePlayer(nora)
+		Runtime.Advance(5)
+		saved = savedData(userId).Data
+		expect(
+			#saved.PendingTopUps == 0 and saved.Bank >= offlineOwed and saved.Bank <= offlineOwed + 1500,
+			string.format("[%s] so the time away is paid in full with their passes (bank %d, expected %d)", order, saved.Bank, offlineOwed)
+		)
+	end
+
+	-- Two times away are two payments. Pat owns the same passes and Quin owns
+	-- none. Both come back after 12 hours while Roblox is down, leave within
+	-- seconds, and come back 12 hours later with Roblox answering.
 	Runtime.PassOutageUntil = math.huge
-	Runtime.OwnedPasses[3005] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
-	local noraSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
-	store["Player_3005"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = noraSeen } }
-	local nora = Runtime.AddPlayer({ Name = "Nora", UserId = 3005 })
+	Runtime.OwnedPasses[3021] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
+	for _, userId in { 3021, 3022 } do
+		store["Player_" .. userId] = {
+			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600 },
+		}
+	end
+	local pat = Runtime.AddPlayer({ Name = "Pat", UserId = 3021 })
+	local quin = Runtime.AddPlayer({ Name = "Quin", UserId = 3022 })
 	Runtime.Advance(6)
-	Runtime.RemovePlayer(nora)
+	Runtime.RemovePlayer(pat)
+	Runtime.RemovePlayer(quin)
 	Runtime.Advance(5)
-	saved = savedData(3005).Data
-	expect(
-		saved.Bank < 100 and saved.OfflineFrom == noraSeen and #remotesTo(nora, "OfflineEarnings") == 0,
-		string.format("offline earnings aren't paid to a player who leaves before Roblox says which passes they own (bank %d)", saved.Bank)
-	)
 	Runtime.PassOutageUntil = 0
-	nora = Runtime.AddPlayer({ Name = "Nora", UserId = 3005 })
+	Runtime.Epoch += HOURS * 3600
+	pat = Runtime.AddPlayer({ Name = "Pat", UserId = 3021 })
+	quin = Runtime.AddPlayer({ Name = "Quin", UserId = 3022 })
 	Runtime.Advance(10)
-	local noraOffline = remotesTo(nora, "OfflineEarnings")
-	expect(
-		#noraOffline == 1 and noraOffline[1].Args[1] == offlineOwed and noraOffline[1].Args[2] == nightSeconds,
-		string.format("their next visit pays the whole time away with the right passes (%s, expected %d)", tostring(noraOffline[1] and noraOffline[1].Args[1]), offlineOwed)
-	)
-	Runtime.RemovePlayer(nora)
+	local patOffline, quinOffline = remotesTo(pat, "OfflineEarnings"), remotesTo(quin, "OfflineEarnings")
+	Runtime.RemovePlayer(pat)
+	Runtime.RemovePlayer(quin)
 	Runtime.Advance(5)
-	saved = savedData(3005).Data
-	expect(saved.OfflineFrom == 0 and saved.Bank >= offlineOwed, "and they are paid once")
+	local patBank, quinBank = savedData(3021).Data.Bank, savedData(3022).Data.Bank
+	expect(
+		#patOffline == 1 and patOffline[1].Args[1] == offlineOwed and patBank >= 2 * offlineOwed and patBank <= 2 * offlineOwed + 1500,
+		string.format("an owner is paid for both times away with their passes (bank %d, expected %d)", patBank, 2 * offlineOwed)
+	)
+	expect(
+		#quinOffline == 1
+			and quinOffline[1].Args[1] == offlinePaid
+			and quinBank >= 2 * offlinePaid
+			and quinBank <= 2 * offlinePaid + 200
+			and notified(quin, "for your offline earnings") == 0
+			and #savedData(3022).Data.PendingTopUps == 0,
+		string.format("a player with no passes is paid for both too, and nothing more (bank %d, expected %d)", quinBank, 2 * offlinePaid)
+	)
 
 	noUnexpectedWarnings("top_ups_kept", { "Could not check pass" })
 	report("top_ups_kept")
@@ -4064,10 +4203,35 @@ scenario("rewards", function()
 		"the Daily window shows what each day is worth: " .. tostring(shown and shown.Text)
 	)
 	local seven = daily and daily:FindFirstChild("Day7", true)
-	local sevenText = seven and seven:FindFirstChild("Amount") and seven.Amount.Text
+	local sevenAmount = seven and seven:FindFirstChild("Amount")
+	local sevenText = sevenAmount and sevenAmount.Text
 	expect(
-		sevenText == Format.Money(Logic.DailyCash(7, raeIncome, 2)) .. "\n+2x boost" and Logic.DailyCash(7, raeIncome, 2) == price,
+		sevenText == Format.Money(Logic.DailyCash(7, raeIncome, 2)) and Logic.DailyCash(7, raeIncome, 2) == price,
 		"and day 7 is worth a whole rebirth: " .. tostring(sevenText)
+	)
+	-- The cash and the words are two labels: the amount stays out of
+	-- Roblox's automatic translation, the words are translated.
+	local sevenExtra = seven and seven:FindFirstChild("Extra")
+	local giftCount = #Runtime.Require(shared.Config).Gifts
+	local lastGift = panel(rae, "Gifts"):FindFirstChild("Gift" .. giftCount, true)
+	local giftAmount, giftExtra = lastGift and lastGift:FindFirstChild("Amount"), lastGift and lastGift:FindFirstChild("Extra")
+	expect(
+		sevenAmount
+			and sevenAmount.AutoLocalize == false
+			and sevenExtra
+			and sevenExtra.Text == "+2x boost"
+			and sevenExtra.AutoLocalize == true
+			and tile:FindFirstChild("Extra") == nil,
+		"day 7's \"+2x boost\" is its own label, so it is translated: " .. tostring(sevenExtra and sevenExtra.Text)
+	)
+	expect(
+		giftAmount
+			and giftAmount.Text == Format.Money(Logic.GiftCash(giftCount, raeIncome, 2))
+			and giftAmount.AutoLocalize == false
+			and giftExtra
+			and giftExtra.Text == "+ 5 min of 2x cash"
+			and giftExtra.AutoLocalize == true,
+		"and so are the last gift's words: " .. tostring(giftExtra and giftExtra.Text)
 	)
 	local raeClaimed, raeMessage = invoke("ClaimDaily", rae)
 	expect(
@@ -4176,6 +4340,33 @@ scenario("rewards", function()
 	local vicReborn = invoke("RequestRebirth", vic)
 	local vicData = DataService.Get(vic)
 	expect(vicClaimed == true and vicReborn == true and vicData.Rebirths == 1 and cash(vic) == 0, "(Vic claims and rebirths while Roblox is quiet)")
+	-- Wes and Xan own Night Shift and were away for three hours. Roblox stays
+	-- quiet, so after a while they are paid without the pass, with a top-up
+	-- to come. Wes then rebirths: his top-up belonged to the plot he emptied.
+	-- Xan doesn't, and gets his.
+	for _, userId in { 4206, 4207 } do
+		Runtime.OwnedPasses[userId] = { [TEST_IDS.NightShift] = true }
+		store["Player_" .. userId] = { Data = { Cash = Logic.RebirthPrice(0), Owned = SMALL_FACTORY, LastSeen = now() - 3 * 3600 } }
+	end
+	local wes = Runtime.AddPlayer({ Name = "Wes", UserId = 4206 })
+	local xan = Runtime.AddPlayer({ Name = "Xan", UserId = 4207 })
+	Runtime.AdvanceUntil(function()
+		return #remotesTo(wes, "OfflineEarnings") > 0 and #remotesTo(xan, "OfflineEarnings") > 0
+	end, 40)
+	local wesOffline = remotesTo(wes, "OfflineEarnings")
+	local wesPaid = if wesOffline[1] then wesOffline[1].Args[1] else 0
+	local wesData = DataService.Get(wes)
+	local xanData = DataService.Get(xan)
+	local wesIncome = Logic.ReturnIncome(wesData, Logic.NewContext())
+	local wesFree = Logic.OfflineEarnings(1, 1 + awayFor(wes), wesIncome, false, 0)
+	local wesFull = Logic.OfflineEarnings(1, 1 + awayFor(wes), wesIncome, true, 0)
+	expect(
+		wesPaid == wesFree and wesFull > wesFree and wes:GetAttribute("Pass_NightShift") ~= true,
+		string.format("(Wes is paid offline earnings without his pass for now: %d, %d with it)", wesPaid, wesFull)
+	)
+	local wesReborn = invoke("RequestRebirth", wes)
+	expect(wesReborn == true and wesData.Rebirths == 1 and wesData.Bank == 0, "(Wes rebirths before Roblox answers)")
+	local xanBank = xanData.Bank
 	Runtime.PassOutageUntil = 0
 	Runtime.AdvanceUntil(function()
 		return uma:GetAttribute("Pass_DoubleCash") == true and vic:GetAttribute("Pass_DoubleCash") == true
@@ -4194,6 +4385,21 @@ scenario("rewards", function()
 			and notified(vic, "for your offline earnings") == 0,
 		string.format("rewards from before a rebirth are not paid or topped up after it (cash %d, bank %d)", cash(vic), vicData.Bank)
 	)
+	Runtime.AdvanceUntil(function()
+		return wes:GetAttribute("Pass_NightShift") == true and xan:GetAttribute("Pass_NightShift") == true
+	end, 120)
+	Runtime.Advance(2)
+	expect(
+		notified(xan, "+" .. Format.Money(wesFull - wesFree) .. " for your offline earnings") == 1 and xanData.Bank >= xanBank + wesFull - wesFree,
+		string.format("(Xan's offline earnings are topped up for Night Shift: bank %d, was %d)", xanData.Bank, xanBank)
+	)
+	expect(
+		wes:GetAttribute("Pass_NightShift") == true and notified(wes, "for your offline earnings") == 0 and wesData.Bank == 0 and cash(wes) == 0,
+		string.format("an offline top-up still to come does not land in the factory after a rebirth (bank %d)", wesData.Bank)
+	)
+	Runtime.RemovePlayer(wes)
+	Runtime.RemovePlayer(xan)
+	Runtime.Advance(2)
 
 	-- Badges. Roblox can't be reached for a few seconds just as Uma earns her
 	-- millionth dollar: the badge is tried again, not lost for the session.
@@ -4252,11 +4458,32 @@ scenario("rewards", function()
 		hasBadge(4205, TEST_IDS.FullFactory) and DataService.Get(vicBack).BadgesOwed.FullFactory == nil,
 		"and awarded on the player's next visit"
 	)
+	-- Yan buys the last machine and rebirths at once, between two badge
+	-- checks. The full factory still earns its badge.
+	store["Player_4208"] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
+	local yan = Runtime.AddPlayer({ Name = "Yan", UserId = 4208 })
+	loaded(yan)
+	Runtime.Advance(3)
+	local yanData = DataService.Get(yan)
+	local yanReborn = Runtime.Await(function()
+		yanData.Owned = fullFactory(0)
+		yanData.Cash = Logic.RebirthPrice(0)
+		return remotes.RequestRebirth.OnServerInvoke(yan)
+	end, 5)
+	expect(
+		yanReborn == true and yanData.Rebirths == 1 and not Logic.OwnsEverything(yanData) and not hasBadge(4208, TEST_IDS.FullFactory),
+		"(Yan completes the factory and rebirths before the next badge check)"
+	)
+	Runtime.Advance(5)
+	expect(
+		hasBadge(4208, TEST_IDS.FullFactory) and yanData.BadgesOwed.FullFactory == nil,
+		"a factory completed just before a rebirth still earns its badge"
+	)
 	expect(
 		warningsWith("Could not award badge Millionaire") == 1 and warningsWith("Could not award badge FullFactory") == 1,
 		"each badge that could not be awarded is reported once"
 	)
-	noUnexpectedWarnings("rewards", { "Could not award badge Millionaire", "Could not award badge FullFactory" })
+	noUnexpectedWarnings("rewards", { "Could not award badge Millionaire", "Could not award badge FullFactory", "Could not check pass" })
 	report("rewards")
 end)
 

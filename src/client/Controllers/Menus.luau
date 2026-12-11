@@ -473,14 +473,12 @@ local function rewardCash(attribute: string, index: number): number?
 	return tonumber(string.split(list, ",")[index])
 end
 
+-- A reward tile shows its cash and its words ("+2x boost") in two labels:
+-- a label with an amount in it is kept out of Roblox's automatic
+-- translation, and the words should still be translated.
 local function describeDaily(index: number): string
-	local def = Config.Daily.Rewards[index]
 	local cash = rewardCash("DailyCash", index)
-	local text = if cash then Format.Money(cash) else "Cash"
-	if def.BoostSeconds then
-		text ..= "\n+2x boost"
-	end
-	return text
+	return if cash then Format.Money(cash) else "Cash"
 end
 
 local function buildDaily(screen: ScreenGui)
@@ -524,17 +522,31 @@ local function buildDaily(screen: ScreenGui)
 			Position = UDim2.fromOffset(0, 38),
 			TextSize = 40,
 		})
+		local boost = Config.Daily.Rewards[day].BoostSeconds ~= nil
 		amounts[day] = Components.Label({
 			Parent = tile,
 			Name = "Amount",
 			Text = describeDaily(day),
-			Size = UDim2.new(1, -6, 0, 68),
+			Size = UDim2.new(1, -6, 0, if boost then 34 else 68),
 			Position = UDim2.fromOffset(3, 88),
 			TextSize = 20,
 			Color = Theme.Colors.GrayDark,
 			Wrapped = true,
 			Fit = true,
 		})
+		if boost then
+			Components.Label({
+				Parent = tile,
+				Name = "Extra",
+				Text = "+2x boost",
+				Size = UDim2.new(1, -6, 0, 34),
+				Position = UDim2.fromOffset(3, 122),
+				TextSize = 20,
+				Color = Theme.Colors.GrayDark,
+				Wrapped = true,
+				Fit = true,
+			})
+		end
 		tiles[day] = tile
 	end
 	-- The amounts grow with the factory, so they are kept up to date.
@@ -661,17 +673,22 @@ local function incomeText(minutes: number): string
 	return (if minutes == whole then tostring(whole) else string.format("%.1f", minutes)) .. " min"
 end
 
-local function describeGift(index: number): string
+-- The cash in a gift (nil for a gift with none), and its words.
+local function describeGift(index: number): string?
+	if not Config.Gifts[index].IncomeMinutes then
+		return nil
+	end
+	local cash = rewardCash("GiftCash", index)
+	return if cash then Format.Money(cash) else "Cash"
+end
+
+local function giftWords(index: number): string?
 	local def = Config.Gifts[index]
-	local parts = {}
-	if def.IncomeMinutes then
-		local cash = rewardCash("GiftCash", index)
-		table.insert(parts, if cash then Format.Money(cash) else "Cash")
+	if not def.BoostSeconds then
+		return nil
 	end
-	if def.BoostSeconds then
-		table.insert(parts, incomeText(def.BoostSeconds / 60) .. " of 2x cash")
-	end
-	return table.concat(parts, "\n+ ")
+	local words = incomeText(def.BoostSeconds / 60) .. " of 2x cash"
+	return if def.IncomeMinutes then "+ " .. words else words
 end
 
 -- "4:05"
@@ -721,7 +738,7 @@ local function buildGifts(screen: ScreenGui)
 	local busy = false
 	local buttons: { TextButton } = {}
 	local tiles: { Frame } = {}
-	local amounts: { TextLabel } = {}
+	local amounts: { [number]: TextLabel } = {}
 	for index, def in Config.Gifts do
 		local tile = Instance.new("Frame")
 		tile.Name = "Gift" .. tostring(index)
@@ -737,17 +754,41 @@ local function buildGifts(screen: ScreenGui)
 			Position = UDim2.fromOffset(if small then 4 else 0, if small then 2 else 4),
 			TextSize = if small then 30 else 36,
 		})
-		amounts[index] = Components.Label({
-			Parent = tile,
-			Name = "Amount",
-			Text = describeGift(index),
-			Size = if small then UDim2.new(1, -52, 0, 40) else UDim2.new(1, -8, 0, 64),
-			Position = if small then UDim2.fromOffset(46, 2) else UDim2.fromOffset(4, 48),
-			TextSize = 18,
-			Color = Theme.Colors.GrayDark,
-			Wrapped = true,
-			Fit = true,
-		})
+		-- The box for the reward's text: the cash on top, the words below
+		-- (or either alone, in the whole box).
+		local boxWidth = if small then UDim.new(1, -52) else UDim.new(1, -8)
+		local boxX = if small then 46 else 4
+		local boxY = if small then 2 else 48
+		local boxHeight = if small then 40 else 64
+		local amountText, words = describeGift(index), giftWords(index)
+		local amountHeight = if not words then boxHeight elseif small then 18 else 26
+		if amountText then
+			amounts[index] = Components.Label({
+				Parent = tile,
+				Name = "Amount",
+				Text = amountText,
+				Size = UDim2.new(boxWidth, UDim.new(0, amountHeight)),
+				Position = UDim2.fromOffset(boxX, boxY),
+				TextSize = 18,
+				Color = Theme.Colors.GrayDark,
+				Wrapped = true,
+				Fit = true,
+			})
+		end
+		if words then
+			local top = if amountText then amountHeight else 0
+			Components.Label({
+				Parent = tile,
+				Name = "Extra",
+				Text = words,
+				Size = UDim2.new(boxWidth, UDim.new(0, boxHeight - top)),
+				Position = UDim2.fromOffset(boxX, boxY + top),
+				TextSize = 18,
+				Color = Theme.Colors.GrayDark,
+				Wrapped = true,
+				Fit = true,
+			})
+		end
 		buttons[index] = Components.Button({
 			Parent = tile,
 			Name = "Open",
@@ -811,7 +852,7 @@ local function buildGifts(screen: ScreenGui)
 	-- The amounts grow with the factory, so they are kept up to date.
 	player:GetAttributeChangedSignal("GiftCash"):Connect(function()
 		for index, label in amounts do
-			Components.SetText(label, describeGift(index))
+			Components.SetText(label, describeGift(index) or "")
 		end
 	end)
 	panel.OnOpen(refresh)

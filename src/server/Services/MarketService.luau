@@ -1180,22 +1180,28 @@ function MarketService.Start()
 	Players.PlayerRemoving:Connect(function(player)
 		-- Normally done just before the leave-save (above), unless this runs first.
 		releaseAllHeld(player)
-		passChecksDone[player] = nil
-		unknownPasses[player] = nil
-		topUps[player] = nil
-		thanked[player] = nil
-		reported[player] = nil
-		watching[player] = nil
-		warnedRefused[player] = nil
-		toldOnTheWay[player] = nil
-		unannounced[player] = nil
-		-- Anything unsaved is written by the leave-save; if that fails, Roblox
-		-- simply offers the receipt again next time.
-		for purchaseId, userId in unsavedReceipts do
-			if userId == player.UserId then
-				unsavedReceipts[purchaseId] = nil
+		-- After the other PlayerRemoving handlers (Roblox runs them in no set
+		-- order): the offline earnings paid into the leave-save still need to
+		-- know which passes Roblox has confirmed, which are only trusted and
+		-- which it has not answered about, and what is owed is still recorded.
+		task.defer(function()
+			passChecksDone[player] = nil
+			unknownPasses[player] = nil
+			topUps[player] = nil
+			thanked[player] = nil
+			reported[player] = nil
+			watching[player] = nil
+			warnedRefused[player] = nil
+			toldOnTheWay[player] = nil
+			unannounced[player] = nil
+			-- Anything unsaved is written by the leave-save; if that fails, Roblox
+			-- simply offers the receipt again next time.
+			for purchaseId, userId in unsavedReceipts do
+				if userId == player.UserId then
+					unsavedReceipts[purchaseId] = nil
+				end
 			end
-		end
+		end)
 	end)
 end
 

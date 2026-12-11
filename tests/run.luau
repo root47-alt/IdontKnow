@@ -306,7 +306,7 @@ end)
 test("Reconcile keeps owed top-ups and drops broken ones", function()
 	local good = { Passes = { "DoubleCash", "VIP" }, Amounts = { 200, 150, 300 }, Paid = 100, Label = "your daily reward", ToBank = false, Transaction = "TimedReward", Sku = "DailyReward" }
 	local d = Logic.Reconcile({
-		OfflineFrom = 1234,
+		OfflineFrom = 1234, -- (a field saves no longer have: ignored)
 		PendingTopUps = {
 			good,
 			"garbage",
@@ -320,7 +320,7 @@ test("Reconcile keeps owed top-ups and drops broken ones", function()
 			{ Passes = { "NightShift" }, Amounts = { 7 }, Paid = 2, Label = "your offline earnings", ToBank = true, Sku = {} },
 		},
 	}, 5)
-	eq(d.OfflineFrom, 1234)
+	eq(d.OfflineFrom, nil)
 	eq(#d.PendingTopUps, 2)
 	local first, second = d.PendingTopUps[1], d.PendingTopUps[2]
 	eq(first.Passes[2], "VIP")
@@ -334,9 +334,7 @@ test("Reconcile keeps owed top-ups and drops broken ones", function()
 	eq(second.Transaction, nil)
 	eq(second.Sku, nil)
 	eq(#Logic.NewData(0).PendingTopUps, 0)
-	eq(Logic.NewData(0).OfflineFrom, 0)
 	eq(#Logic.Reconcile({ PendingTopUps = 7 }, 1).PendingTopUps, 0)
-	eq(Logic.Reconcile({ OfflineFrom = -5 }, 1).OfflineFrom, 0)
 	-- A save can't grow without bound: only the newest records are kept.
 	local many = {}
 	for i = 1, Logic.MAX_PENDING_TOPUPS + 15 do
@@ -881,26 +879,85 @@ test("Offline earnings stay between two shares of the next rebirth", function()
 		local night = Logic.OfflineEarnings(seen, seen + 16 * 3600, 1e9, false, rebirths)
 		near(night, cfg.CapSharePerHour * cfg.FreeMaxHours * price, 1e-6)
 		near(night / price, 0.4, 1e-6)
-		-- Night Shift: more hours, so more, but a few rebirths at most.
+		-- Night Shift: its limits are higher by as much as its rate, and it
+		-- pays for more hours. A few rebirths at most.
+		local passRatio = cfg.NightShiftRate / cfg.FreeRate
 		local shift = Logic.OfflineEarnings(seen, seen + 16 * 3600, 1e9, true, rebirths)
-		near(shift, cfg.CapSharePerHour * cfg.NightShiftMaxHours * price, 1e-6)
-		truthy(shift > night and shift <= 3 * price)
+		near(shift, cfg.CapSharePerHour * passRatio * cfg.NightShiftMaxHours * price, 1e-6)
+		truthy(shift > night and shift <= 6 * price)
 		-- No factory at all: a small floor.
 		local floor = Logic.OfflineEarnings(seen, seen + 16 * 3600, 0, false, rebirths)
 		near(floor, cfg.FloorSharePerHour * cfg.FreeMaxHours * price, 1e-6)
 		-- Both limits grow with the time away.
 		local short = Logic.OfflineEarnings(seen, seen + 600, 1e9, false, rebirths)
 		near(short, math.floor(cfg.CapSharePerHour * price / 6), 1e-6) -- (paid in whole dollars)
-		-- Night Shift never pays less than going without it.
-		for _, income in { 0, 1, 50, 2000, 1e9 } do
-			for _, away in { 120, 3600, 7200, 5 * 3600, 20 * 3600 } do
+		-- Night Shift does what its description says for the same time away,
+		-- "60%, not 25%": whether the factory is tiny (both at the floor),
+		-- in between, or so big that both are at the cap. Past the free
+		-- hours it pays for the longer time as well.
+		for _, income in { 0, price * 1e-7, price * 1e-5, price * 5e-5, price * 2e-4, price * 0.01, price } do
+			for _, away in { 120, 600, 3600, 7200, 5 * 3600, 20 * 3600 } do
 				local free = Logic.OfflineEarnings(seen, seen + away, income, false, rebirths)
 				local withPass = Logic.OfflineEarnings(seen, seen + away, income, true, rebirths)
-				truthy(withPass >= free, "Night Shift pays at least as much")
+				local label = string.format("R%d, $%.3g/s, %ds away: free %d, Night Shift %d", rebirths, income, away, free, withPass)
+				truthy(withPass > free, label)
+				if away <= cfg.FreeMaxHours * 3600 then
+					truthy(math.abs(withPass - passRatio * free) <= passRatio + 1, label)
+				else
+					truthy(withPass >= passRatio * free - passRatio - 1, label)
+				end
 			end
 		end
+		-- A factory far past the cap, an hour away: the case that used to pay the same.
+		local freeHour = Logic.OfflineEarnings(seen, seen + 3600, price, false, rebirths)
+		local passHour = Logic.OfflineEarnings(seen, seen + 3600, price, true, rebirths)
+		near(freeHour, cfg.CapSharePerHour * price, 1e-6)
+		near(passHour, passRatio * freeHour, 1e-6)
+		-- Splitting the time away into short trips never pays more, with the pass too.
+		for _, income in { 0, price * 1e-5, price } do
+			local once = Logic.OfflineEarnings(seen, seen + 6 * 3600, income, true, rebirths)
+			local trips = 0
+			for _ = 1, 6 * 3600 / 600 do
+				trips += (Logic.OfflineEarnings(seen, seen + 600, income, true, rebirths))
+			end
+			truthy(trips <= once, "short trips with Night Shift pay no more than one long one")
+		end
 	end
-	eq(Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0), math.floor(cfg.FloorSharePerHour * 300000))
+	eq(Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0), math.floor(cfg.FloorSharePerHour * Logic.RebirthPrice(0)))
+	-- The pass's own words match the numbers.
+	local text = Config.GamePasses.NightShift.Description
+	truthy(string.find(text, tostring(cfg.NightShiftRate * 100) .. "%", 1, true), text)
+	truthy(string.find(text, tostring(cfg.FreeRate * 100) .. "%", 1, true), text)
+	truthy(string.find(text, tostring(cfg.NightShiftMaxHours) .. " hours", 1, true), text)
+	truthy(string.find(text, tostring(cfg.FreeMaxHours) .. " hours", 1, true), text)
+end)
+
+test("Rewards stay finite whatever a damaged save says", function()
+	local c = ctx()
+	for _, rebirths in { 700, 761, 5000, 1e6, 1e300 } do
+		local d = Logic.Reconcile({ Rebirths = rebirths, Owned = { A_Dropper1 = true }, LastSeen = 5 }, 10)
+		truthy(d.Rebirths <= rebirths and d.Rebirths == math.floor(d.Rebirths))
+		local price = Logic.RebirthPrice(d.Rebirths)
+		truthy(price == price and price < math.huge and price > 0, "the rebirth price is finite")
+		truthy(Logic.RebirthPrice(rebirths) < math.huge, "(also straight from the garbage value)")
+		local income = Logic.ReturnIncome(d, c)
+		local amounts = {
+			(Logic.OfflineEarnings(1000, 1000 + 20 * 3600, income, false, d.Rebirths)),
+			(Logic.OfflineEarnings(1000, 1000 + 20 * 3600, income, true, d.Rebirths)),
+			(Logic.OfflineEarnings(1000, 1000 + 20 * 3600, math.huge, true, rebirths)),
+			Logic.DailyCash(7, income, d.Rebirths),
+			Logic.DailyCash(7, math.huge, rebirths),
+			Logic.GiftCash(#Config.Gifts, income, d.Rebirths),
+			Logic.ReturnReward(Codes.RELEASE, income, d.Rebirths),
+		}
+		for index, amount in amounts do
+			truthy(amount == amount and amount >= 0 and amount < math.huge, "amount " .. index .. " is finite at " .. rebirths .. " rebirths")
+		end
+		local claimed = Logic.ClaimDaily(d, 1000, income)
+		truthy(claimed and d.Cash < math.huge and d.TotalEarned < math.huge, "claiming keeps the cash finite")
+	end
+	-- An amount that can't be worked out pays nothing.
+	eq(Logic.ReturnReward({ Minimum = math.huge }, 1, 0), 0)
 end)
 
 -- A full factory at this rebirth level.

@@ -407,8 +407,10 @@ Config.Offline = {
 	NightShiftRate = 0.6,
 	NightShiftMaxHours = 12,
 	-- Each hour away pays at least and at most these shares of the price of
-	-- the next rebirth: 2 hours (free) are worth up to 40% of it, and Night
-	-- Shift's 12 hours up to 2.4 rebirths. Keep the floor small: it is also
+	-- the next rebirth: 2 hours (free) are worth up to 40% of it. Night Shift
+	-- raises both by as much as its rate (60 / 25 = 2.4 times), so it always
+	-- pays 2.4 times as much for the same time away, and its 12 hours are
+	-- worth up to 5.76 rebirths. Keep the floor small: it is also
 	-- paid to a player with no factory, so it must stay below what the free
 	-- gifts pay for playing (tests/run.luau checks that).
 	FloorSharePerHour = 0.002,

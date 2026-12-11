@@ -73,10 +73,6 @@ export type PlayerData = {
 	-- passes that would make them bigger (see MarketService.TopUpLater). Kept
 	-- in the save so the difference is still paid if the player leaves first.
 	PendingTopUps: { PendingTopUp },
-	-- Since when offline earnings are owed, while they wait to be paid (0
-	-- once paid). A player who leaves before Roblox has said which passes they
-	-- own is paid on their next visit, for the whole time away.
-	OfflineFrom: number,
 	-- The factory the player owned when they last rebirthed. Rewards for
 	-- coming back are sized from it while the new factory is still small, so
 	-- they are not worth $0 right after a rebirth.
@@ -143,6 +139,8 @@ export type Reward = {
 }
 
 local DATA_VERSION = 1
+-- More rebirths than anyone can reach: a damaged save is cut down to it.
+local MAX_REBIRTHS = 10_000
 
 local Logic = {}
 
@@ -190,7 +188,6 @@ function Logic.NewData(now: number): PlayerData
 		Upgrades = {},
 		Funnel = 0,
 		PendingTopUps = {},
-		OfflineFrom = 0,
 		LastFactory = {},
 		BadgesOwed = {},
 		Referral = { By = 0, Welcomed = false, Credited = false, Rewards = 0 },
@@ -280,10 +277,9 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("BoostSeconds", 0)
 	num("AdReadyAt", 0)
 	num("Funnel", 0)
-	num("OfflineFrom", 0)
 	num("Goo", 0)
 	data.Goo = math.floor(data.Goo)
-	data.Rebirths = math.floor(data.Rebirths)
+	data.Rebirths = math.min(math.floor(data.Rebirths), MAX_REBIRTHS)
 	data.DailyStreak = math.floor(data.DailyStreak)
 	data.Funnel = math.floor(data.Funnel)
 
@@ -406,6 +402,9 @@ function Logic.ItemPrice(rebirths: number, item: Catalog.Item): number
 	return math.floor(item.Price * Logic.PriceScale(rebirths) + 0.5)
 end
 
+-- The highest price a rebirth can have (far past any real one).
+local MAX_REBIRTH_PRICE = 1e300
+
 -- The cash the next rebirth costs for a player with `rebirths` rebirths.
 function Logic.RebirthPrice(rebirths: number): number
 	local econ = Config.Economy
@@ -417,7 +416,13 @@ function Logic.RebirthPrice(rebirths: number): number
 		return econ.RebirthEarlyPrices[rebirths]
 	end
 	local last = if early > 0 then econ.RebirthEarlyPrices[early] else econ.RebirthBasePrice
-	return math.floor(last * Logic.PriceScale(rebirths))
+	local price = last * Logic.PriceScale(rebirths)
+	-- Never infinite, whatever a damaged save says: rewards are shares of
+	-- this price, and an infinite one would be added to the player's cash.
+	if price ~= price or price > MAX_REBIRTH_PRICE then
+		return MAX_REBIRTH_PRICE
+	end
+	return math.floor(price)
 end
 
 ---------------------------------------------------------------------------
@@ -877,7 +882,7 @@ function Logic.ReturnReward(size: RewardSize, income: number, rebirths: number):
 		amount = math.min(amount, size.CapShare * price)
 	end
 	amount = math.max(amount, (size.FloorShare or 0) * price, size.Minimum or 0)
-	return math.floor(amount)
+	return if isFiniteNumber(amount) then math.floor(amount) else 0
 end
 
 -- A daily reward, free gift or code as a RewardSize (they have its fields).
@@ -923,7 +928,9 @@ end
 -- the income for the time away, kept between two shares of the price of the
 -- next rebirth (after `rebirths`) for each hour away. Both limits grow with
 -- the time away, so leaving and rejoining over and over never pays more than
--- staying away once. Returns the amount and the number of seconds paid for.
+-- staying away once. Night Shift raises both limits as much as it raises the
+-- rate, so for the same time away it always pays that much more (and then
+-- for more hours). Returns the amount and the number of seconds paid for.
 function Logic.OfflineEarnings(
 	lastSeen: number,
 	now: number,
@@ -942,11 +949,11 @@ function Logic.OfflineEarnings(
 	local maxSeconds = (if nightShift then cfg.NightShiftMaxHours else cfg.FreeMaxHours) * 3600
 	local rate = if nightShift then cfg.NightShiftRate else cfg.FreeRate
 	local paid = math.min(away, maxSeconds)
-	local perHour = Logic.RebirthPrice(rebirths) * paid / 3600
+	local perHour = Logic.RebirthPrice(rebirths) * paid / 3600 * rate / cfg.FreeRate
 	local amount = if isFiniteNumber(income) then math.max(0, income) * paid * rate else 0
 	amount = math.min(amount, cfg.CapSharePerHour * perHour)
 	amount = math.max(amount, cfg.FloorSharePerHour * perHour)
-	return math.floor(amount), paid
+	return if isFiniteNumber(amount) then math.floor(amount) else 0, paid
 end
 
 -- Returns: can claim now, seconds until claimable, which day (1-7) is next.

@@ -255,20 +255,15 @@ end
 
 -- Pays the offline earnings for the time before this session, with the passes
 -- Roblox has confirmed so far (passes it confirms later top them up). Also
--- runs when the player leaves first, before their save is written.
+-- runs when the player leaves first, before their save is written: what
+-- passes Roblox has not answered about would add is then noted in the save
+-- (MarketService.TopUpLater), and paid on a later visit once it has.
 local function payOffline(player: Player, data: Logic.PlayerData, leaving: boolean)
 	local pending = pendingOffline[player]
 	if not pending then
 		return
 	end
 	pendingOffline[player] = nil
-	if leaving and MarketService.AwaitingPasses(player, OFFLINE_PASSES) then
-		-- Roblox has not said which passes the player owns, and they won't be
-		-- here when it does. Nothing is paid now: data.OfflineFrom stays, so
-		-- their next visit pays the whole time away with the right passes.
-		return
-	end
-	data.OfflineFrom = 0
 	local ctx = offlineContext(player)
 	local amount, seconds = offlineAmount(pending, ctx, function(key)
 		return MarketService.HasConfirmedPass(player, key)
@@ -277,10 +272,7 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 		data.Bank += amount
 		data.TotalEarned += amount
 	end
-	if leaving then
-		return
-	end
-	if amount >= 1 then
+	if amount >= 1 and not leaving then
 		TycoonService.Refresh(player)
 		-- What Night Shift would have paid, for players who are sure not to own
 		-- it and are past their first minutes in the game. The welcome-back
@@ -328,7 +320,6 @@ local function settleBeforeRebirth(player: Player, data: Logic.PlayerData)
 		return
 	end
 	pendingOffline[player] = nil
-	data.OfflineFrom = 0
 	local amount = offlineAmount(pending, offlineContext(player), function(key)
 		return MarketService.HasConfirmedPass(player, key)
 	end)
@@ -361,14 +352,9 @@ local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	gifts[player] = { Started = started, Claimed = {} }
 	updateGiftAttributes(player)
 	updateAmountAttributes(player)
-	-- Offline earnings a previous visit left unpaid (the player left before
-	-- Roblox said which passes they own) count from back then.
-	local from = if data.OfflineFrom > 0 then data.OfflineFrom else DataService.GetLastSeenAtLoad(player)
-	-- Saved until they are paid, so they aren't lost if this visit ends first.
-	data.OfflineFrom = from
 	pendingOffline[player] = {
 		Basis = Logic.ReturnBasis(data),
-		From = from,
+		From = DataService.GetLastSeenAtLoad(player),
 		To = DataService.GetLoadedAt(player),
 	}
 	-- Offline earnings depend on the player's passes and group: give Roblox a
@@ -389,7 +375,7 @@ function RewardsService.Start()
 	DataService.OnLoaded(onDataLoaded)
 	TycoonService.OnBeforeRebirth(settleBeforeRebirth)
 	-- A player who leaves before their offline earnings are paid gets them in
-	-- the save written as they leave (or on their next visit: see payOffline).
+	-- the save written as they leave.
 	DataService.OnReleasing(function(player, data)
 		payOffline(player, data, true)
 	end)

@@ -17,6 +17,7 @@ local Logic = require(Shared:WaitForChild("Logic"))
 
 local Services = script.Parent
 local DataService = require(Services:WaitForChild("DataService"))
+local TycoonService = require(Services:WaitForChild("TycoonService"))
 
 local AchievementService = {}
 
@@ -112,7 +113,21 @@ local function check(player: Player)
 	checking[player] = nil
 end
 
+-- Notes the milestones the player has reached as owed, without asking
+-- Roblox (so it never yields).
+local function noteEarned(player: Player, data: Logic.PlayerData)
+	local done = settled[player]
+	for key, info in Config.Badges :: { [string]: Config.BadgeInfo } do
+		if info.Id ~= 0 and not (done and done[key]) and not data.BadgesOwed[key] and Logic.BadgeEarned(key, data) then
+			data.BadgesOwed[key] = true
+		end
+	end
+end
+
 function AchievementService.Start()
+	-- A rebirth empties the factory: a factory completed a moment ago, since
+	-- the last check, is noted first, so its badge is still awarded.
+	TycoonService.OnBeforeRebirth(noteEarned)
 	DataService.OnLoaded(function(player)
 		check(player)
 	end)

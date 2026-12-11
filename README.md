@@ -186,7 +186,9 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   income of their best factory (the one from before their last rebirth
   counts, so a reward is never $0 just after a rebirth), kept between two
   shares of their **next rebirth's price**. A night away is worth up to 40%
-  of it, and day 7 of the daily streak a whole rebirth. The shares are in
+  of it, and day 7 of the daily streak a whole rebirth. Night Shift's limits
+  are 2.4 times higher (60% instead of 25%), so for the same time away it
+  always pays 2.4 times as much, and it pays for 12 hours instead of 2. The shares are in
   `Config.Daily`, `Config.Gifts` and `Config.Offline`.
 - An **Invite** button opens Roblox's own invite prompt, so players bring
   friends (and both get the friend bonus, also when they become Roblox
