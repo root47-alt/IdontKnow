@@ -256,6 +256,10 @@ for _, name in { "Atmosphere", "Bloom", "ColorCorrection", "SunRays" } do
 	child(Lighting, name)
 end
 
+-- The client scripts expect every plot to exist from the start (they hook the
+-- plots once, after game.Loaded), which only holds with streaming off.
+check(Workspace.StreamingEnabled == false, "Workspace.StreamingEnabled must be off: the client scripts expect every plot to be there")
+
 ---------------------------------------------------------------------------
 -- Sounds: a built-in "rbxasset://" file must be one the Roblox client still
 -- ships (content/sounds in the client's file manifest), or it plays nothing.

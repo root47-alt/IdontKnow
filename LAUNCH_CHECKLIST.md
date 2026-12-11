@@ -18,7 +18,9 @@ from it. Nothing here costs money unless it says so.
 - [ ] **File → Publish to Roblox As…** → new game named *Slime Factory Tycoon*.
 - [ ] Genre: **Tycoon**. Devices: computer, phone, tablet. (Leave console off
       until you've tested with a controller.)
-- [ ] **Max players: 8** (one factory each).
+- [ ] **Max players: 8** (one factory each). Don't skip this: the place file's
+      own setting isn't carried over when you publish, so set it in Game
+      Settings → Places (or the place's "server size" on the Creator Dashboard).
 - [ ] Fill in the **maturity questionnaire**. The game has no violence, chat
       beyond Roblox's own, or real-money gambling.
 - [ ] Turn on **Studio Access to API Services** (Game Settings → Security) so

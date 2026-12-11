@@ -35,6 +35,20 @@ function Format.Number(n: number): string
 		tier += 1
 	end
 	local scaled = n / 1000 ^ tier
+	if scaled >= 1000 then
+		-- Past the last suffix: "1.23e36" (still rounded down).
+		local exponent = math.floor(math.log10(n))
+		local mantissa = n / 10 ^ exponent
+		if mantissa >= 10 then
+			mantissa /= 10
+			exponent += 1
+		elseif mantissa < 1 then
+			mantissa *= 10
+			exponent -= 1
+		end
+		local digits = trimZeros(string.format("%.2f", math.floor(mantissa * 100 + 1e-9) / 100))
+		return sign .. digits .. "e" .. tostring(exponent)
+	end
 	local text
 	if scaled >= 100 then
 		text = string.format("%d", math.floor(scaled + 1e-9))
@@ -50,8 +64,12 @@ function Format.Money(n: number): string
 	return "$" .. Format.Number(n)
 end
 
--- 1234567 -> "1,234,567"
+-- 1234567 -> "1,234,567". Numbers too big to write out in full (or not a
+-- number at all) use Format.Number instead.
 function Format.Commas(n: number): string
+	if not (math.abs(n) < 1e15) then
+		return Format.Number(n)
+	end
 	local s = tostring(math.floor(math.abs(n) + 1e-9))
 	local out = string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,")))
 	out = string.gsub(out, "^,", "")
