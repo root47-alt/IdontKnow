@@ -361,8 +361,10 @@ local function buildFloor(item: any): any
 		end
 	end
 	for _, side in { -1, 1 } do
-		B.box(m, at(side * 49.5, 0.25, 0), Vector3.new(1, 0.5, 120), P.Purple, { Name = "Trim" })
-		B.box(m, at(0, 0.25, side * 59.5), Vector3.new(98, 0.5, 1), P.Purple, { Name = "Trim" })
+		-- (A little wider and taller than the plot's curb they sit on, so the
+		-- two never flicker through each other.)
+		B.box(m, at(side * 49.5, 0.25, 0), Vector3.new(1.1, 0.56, 120), P.Purple, { Name = "Trim" })
+		B.box(m, at(0, 0.25, side * 59.5), Vector3.new(98, 0.56, 1.1), P.Purple, { Name = "Trim" })
 	end
 	return m
 end

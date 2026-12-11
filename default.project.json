@@ -86,13 +86,19 @@
     },
     "Workspace": {
       "$properties": {
-        "StreamingEnabled": false
+        "StreamingEnabled": false,
+        "SignalBehavior": "Deferred"
       },
       "Map": {
         "$path": "assets/Map.rbxm"
       },
       "Plots": {
         "$path": "assets/Plots.rbxm"
+      }
+    },
+    "TextChatService": {
+      "$properties": {
+        "ChatVersion": "TextChatService"
       }
     },
     "Lighting": {

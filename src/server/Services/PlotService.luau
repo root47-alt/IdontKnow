@@ -65,8 +65,9 @@ end
 
 -- Touches are reported by the player's own device (it simulates their
 -- character), so a cheat could claim to touch a pad from across the map. Only
--- count touches from a character that is really at the pad (with some slack
--- for lag and jumping).
+-- count touches from a character the server sees near the pad (with some
+-- slack for lag and jumping). A cheat can still move its own character onto a
+-- pad, but that only buys what the player could buy anyway.
 local TOUCH_REACH = 8
 local function nearPad(player: Player, pad: BasePart): boolean
 	local character = player.Character

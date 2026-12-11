@@ -99,6 +99,14 @@ local function usesTouch(): boolean
 	return UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 end
 
+-- Where Roblox's chat window ends (pixels below the top bar) on a screen
+-- `height` pixels high. It opens top left and takes every click over its area,
+-- even on buttons under it (measured in Studio: about the top 30% of the
+-- screen, and 32 px more at most, for both chat systems).
+local function chatBottom(height: number): number
+	return height * 0.3 + 32
+end
+
 -- The menu is as big as its visible buttons, so it can be centred and placed exactly.
 local function sizeMenu()
 	local shown = 0
@@ -106,6 +114,16 @@ local function sizeMenu()
 		if button.Visible then
 			shown += 1
 		end
+	end
+	if not menuTopRight then
+		-- Two columns where they fit between the chat window and the bottom of
+		-- the screen (on a touch screen, above its thumbstick area); three
+		-- where they don't.
+		local height = Components.UsableSize().Y
+		local bottom = if usesTouch() then height * 0.8 else height - 14
+		local rows = math.ceil(shown / 2)
+		local tall = (rows * (MENU_CELL + MENU_GAP) - MENU_GAP) * Components.CurrentScale()
+		menuColumns = if chatBottom(height) + tall <= bottom then 2 else 3
 	end
 	local rows = math.max(1, math.ceil(shown / menuColumns))
 	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
@@ -118,6 +136,9 @@ end
 -- menu would cover much of that, so there it goes top right (above the jump
 -- button). Bigger screens keep it on the left: Roblox's player list opens top
 -- right there, and the menu covers only a small part of the thumbstick area.
+-- Roblox's chat window opens top left and takes clicks over its whole area,
+-- so there the menu starts below it: at the bottom on a computer or console,
+-- and just under the chat on a big touch tablet (thumbstick bottom left).
 -- Roblox lays its player list out once per session, so this runs once too.
 local function placeMenu()
 	if isSmallTouchScreen() then
@@ -133,9 +154,13 @@ local function placeMenu()
 		menu.Position = UDim2.new(1, -14, 0, 4)
 	else
 		menuTopRight = false
-		menuColumns = 2
-		menu.AnchorPoint = Vector2.new(0, 0.5)
-		menu.Position = UDim2.new(0, 14, 0.45, 0)
+		if usesTouch() then
+			menu.AnchorPoint = Vector2.new(0, 0)
+			menu.Position = UDim2.new(0, 14, 0.3, 32) -- (see chatBottom)
+		else
+			menu.AnchorPoint = Vector2.new(0, 1)
+			menu.Position = UDim2.new(0, 14, 1, -14)
+		end
 	end
 	sizeMenu()
 end
