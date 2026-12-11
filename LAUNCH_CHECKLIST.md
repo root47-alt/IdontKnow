@@ -25,18 +25,41 @@ from it. Nothing here costs money unless it says so.
       beyond Roblox's own, or real-money gambling.
 - [ ] Turn on **Studio Access to API Services** (Game Settings → Security) so
       saving also works when you test in Studio.
-- [ ] Upload `store/icon.png` and the four `store/thumbnail_*.png` images.
+- [ ] Upload `store/icon.png` as the icon and `store/thumbnail_1` to
+      `thumbnail_4` as thumbnails, in that order. Each shows a different
+      thing: the full factory, upgraders, the rebirth rocket, playing with
+      friends.
+- [ ] The thumbnails page (Creator Dashboard → your game →
+      **Configurations → Places** → your place → **Thumbnails**) has two tabs. Upload to
+      **Experience Detail Page**, then open the **Home Page** tab → **Edit
+      active thumbnails**, tick **Active** for all four, save and press
+      **Start**. Roblox then tries each one on the Home page and shows
+      players the ones that work best. It needs 2 to 5 active thumbnails.
+- [ ] Keep `store/thumbnail_5_weekend.png` for later: use it as the picture
+      of a Roblox **Event** when you run a 2x cash weekend. Don't upload it
+      as a game thumbnail while no event is running: thumbnails must show
+      what players really get.
 - [ ] Optional: background music. In Studio's **Toolbox → Audio**, pick a
       track made available by Roblox (free to use in any game), copy its ID
       and paste it into Config → `Music` as `"rbxassetid://<ID>"`.
       A Music on/off switch then appears in Settings.
-- [ ] Description, for example:
+- [ ] Description. The first sentence should say plainly what the game is,
+      because that is what search and new players read. Use the words people
+      search for once each, and don't repeat them in a list. For example:
 
-  > 🧪 Build the slimiest factory on Roblox!
-  > 💰 Droppers make slime, upgraders multiply it, sell it for cash!
-  > ♻️ Rebirth for permanent cash boosts and unlock the Slime Rocket!
-  > 👫 Play with friends for +10% cash each!
+  > Slime Factory Tycoon is a factory tycoon where you build droppers,
+  > conveyors and upgraders that turn glowing slime into cash.
+  >
+  > 🏭 Build your factory: 3 conveyor lines and over 30 machines and decorations
+  > ⚡ Upgrade your slime: upgraders multiply its value up to x3
+  > ♻️ Rebirth for a permanent cash boost and unlock the Slime Rocket
+  > 👫 Play with friends: +10% cash for each friend in your server
+  > 🎁 Daily rewards, free gifts and cash earned while you are away
   > 🎟️ Codes: SLIME, RELEASE, GOOEY
+
+- [ ] Keep the name exactly *Slime Factory Tycoon*. Update news ("NEW:
+      fourth conveyor!") goes at the top of the description and in an
+      update announcement, not in the name.
 
 ## 2b. Translate the game automatically (10 minutes, free)
 
@@ -243,7 +266,26 @@ Small regular updates do better than rare big ones. Ideas that fit the game:
 - A "Super Rebirth" for players with many rebirths.
 - More codes at player milestones (100 favorites, 1,000 visits…).
 
-Change `Config.Version` with each update and mention the update in the game title or description.
+Change `Config.Version` with each update. Keep the game's name the same
+every time (players search for it, and Roblox asks for a consistent name):
+put the update news in the first lines of the description and post it as an
+update announcement or a Roblox Event from the Creator Dashboard instead.
+
+Thumbnails are part of each update too:
+
+- A few days after publishing, open the thumbnails page's **Home Page** tab
+  and read the **Thumbnail Performance** table: the *qualified play-through
+  rate* is the share of people who saw a thumbnail and then really played.
+  Keep several active (don't keep only the winner) and leave them alone
+  until your next update.
+- With each bigger update, add one or two new thumbnails that show what is
+  new (a new line, pets, an event) and swap out the weakest old one.
+  `tools/render/make_store_art.sh` re-renders all of them from the game's
+  own models. New shots go in `tools/render/render_scene.py` (`SHOTS`) and
+  their captions in `tools/render/overlay.py`.
+- Captions must describe what the picture shows and what the game really
+  has, and stay clear of the bottom edge, where Roblox draws the player
+  count over the picture.
 
 ### Run a weekend event (10 minutes, free)
 

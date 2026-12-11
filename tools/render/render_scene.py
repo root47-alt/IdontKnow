@@ -6,7 +6,9 @@ Makes the store art from the game's real models: no paid image generation.
         --scene build/scene.json --shot overview --out build/renders/overview.png \
         [--size 1920x1080] [--samples 96] [--font path/to/font.ttf]
 
-Shots: overview, machines, hub, aerial, icon.
+Shots: factory, upgrade, rebirth, friends, weekend, icon.
+--view "x,y,z, x,y,z, lens" (Plot 1 coordinates: camera, target) tries a new
+camera without editing this file.
 Roblox axes (Y up, -Z forward) are converted to Blender's (Z up).
 """
 
@@ -32,6 +34,7 @@ parser.add_argument("--out", default="build/renders/overview.png")
 parser.add_argument("--size", default="1920x1080")
 parser.add_argument("--samples", type=int, default=96)
 parser.add_argument("--font", default="")
+parser.add_argument("--view", default="")
 args = parser.parse_args(argv)
 
 width, height = (int(v) for v in args.size.lower().split("x"))
@@ -59,6 +62,43 @@ def plot_point(name, local):
     rot = Matrix(((pt["r"][0], pt["r"][1], pt["r"][2]), (pt["r"][3], pt["r"][4], pt["r"][5]), (pt["r"][6], pt["r"][7], pt["r"][8])))
     world = rot @ Vector(local) + Vector(pt["p"])
     return to_blender(world)
+
+
+# What each shot shows besides the world itself: (camera, target, lens) and the
+# staged groups from the export (players, the icon's mascot...).
+# Camera and target are in Plot 1's own coordinates (Catalog space: X along
+# the belts, Z from the back wall to the gate at +60, Y up).
+SHOTS = {
+    # 1. The whole fully built factory, filling the frame.
+    "factory": ((18, 25, 53), (-8, 6.5, -4), 16.5, {"players"}),
+    # 2. Down on the third belt: slime changes colour under the x2 and x3
+    # upgraders and sells for the "+$" pop-up.
+    "upgrade": ((6, 6, -24), (20, 8, -40), 20, set()),
+    # 3. The rebirth reward: the Slime Rocket up close with its owner.
+    "rebirth": ((-17, 4.5, 52), (-39, 9.5, 30), 25, {"rebirth"}),
+    # 4. Friends on the path between two neighbouring built factories.
+    "friends": ((-8.5, 4.5, 143), (-55, 15, 58), 17, {"friends"}),
+    # 5. Event art: slime pouring into the three sellers.
+    "weekend": ((24, 7, 30), (40, 7.5, -20), 22, set()),
+    # Icon: Gloopy in front of the conveyors, from far away with a long lens so
+    # the slime behind stays big enough to read at 150 pixels.
+    "icon": ((46.4, 63.6, 126.3), (28, 6.5, 22), 160, {"icon"}),
+    # Pictures the badges are cut from (tools/render/badges.py).
+    "machines": ((-14, 11, 32), (8, 3, 6), 26, {"players"}),
+    "hub": ((-22, 11.7, 163), (9, 13.7, 202), 30, {"players"}),
+    "aerial": ((-95, 149.7, -80), (10, -0.3, 125), 26, {"players"}),
+    "mascot": ((-7, 17.2, 181), (0, 15.3, 205), 50, {"players"}),
+}
+if args.shot not in SHOTS:
+    raise SystemExit(f"Unknown shot {args.shot}")
+cam_from, cam_to, cam_lens, groups = SHOTS[args.shot]
+if args.view:
+    v = [float(x) for x in args.view.split(",")]
+    cam_from, cam_to, cam_lens = tuple(v[0:3]), tuple(v[3:6]), v[6]
+
+
+def visible(entry):
+    return entry.get("g") is None or entry["g"] in groups
 
 
 # ---------------------------------------------------------------------------
@@ -227,11 +267,22 @@ MATERIALS = {
     "Ice": principled_material("Ice", 0.1, specular=0.5, transmission=0.6),
 }
 
+# Upgraded slime is Neon in the game. Plain emission burns out to white in a
+# close-up, so the blobs get a shaded, glowing material that keeps their colour.
+GLOWING_SLIME = principled_material("GlowingSlime", 0.3, specular=0.45, coat=0.2)
+_gs = GLOWING_SLIME.node_tree
+_gs_bsdf = next(n for n in _gs.nodes if n.type == "BSDF_PRINCIPLED")
+_gs_info = next(n for n in _gs.nodes if n.type == "OBJECT_INFO")
+_gs.links.new(_gs_info.outputs["Color"], _gs_bsdf.inputs["Emission Color"])
+_gs_bsdf.inputs["Emission Strength"].default_value = 0.35
+
 # ---------------------------------------------------------------------------
 # Parts
 # ---------------------------------------------------------------------------
 
 for i, part in enumerate(scene_data["parts"]):
+    if not visible(part):
+        continue
     shape = part["s"]
     mesh = MESHES.get(shape) or MESHES["Block"]
     sx, sy, sz = part["z"]
@@ -254,6 +305,8 @@ for i, part in enumerate(scene_data["parts"]):
     slot = obj.material_slots[0]
     slot.link = "OBJECT"
     slot.material = MATERIALS.get(part["m"]) or MATERIALS["Plastic"]
+    if part["m"] == "Neon" and part.get("n") == "Slime":
+        slot.material = GLOWING_SLIME
     if part["m"] == "Neon" or transparency >= 0.5:
         obj.visible_shadow = False
 
@@ -295,7 +348,7 @@ outline_material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default
 bpy.context.view_layer.update()
 for sign in scene_data["texts"]:
     face = FACES.get(sign["face"])
-    if not face:
+    if not face or not visible(sign):
         continue
     normal, right, up = (Vector(v) for v in face)
     size = Vector(sign["z"])
@@ -419,22 +472,44 @@ def aim(position, target, lens):
 
 
 shot = args.shot
-if shot == "overview":
-    # The fully built factory seen from its entrance, slightly above.
-    aim(plot_point("Plot1", (36, 30, 70)), plot_point("Plot1", (-6, 2, -4)), 24)
-elif shot == "machines":
-    # Down on the belts: droppers, glowing upgraders and slime.
-    aim(plot_point("Plot1", (-14, 11, 32)), plot_point("Plot1", (8, 3, 6)), 26)
-elif shot == "hub":
-    # Gloopy, the mascot, with factories behind.
-    # Gloopy on the right third, room for a title on the left.
-    aim(to_blender((22, 12, 42)), to_blender((-9, 14, 3)), 30)
-elif shot == "aerial":
-    aim(to_blender((95, 150, 285)), to_blender((-10, 0, 80)), 26)
-elif shot == "icon":
-    aim(to_blender((7, 17.5, 24)), to_blender((0, 15.6, 0)), 50)
-else:
-    raise SystemExit(f"Unknown shot {shot}")
+aim(plot_point("Plot1", cam_from), plot_point("Plot1", cam_to), cam_lens)
+
+# Floating "+$" texts (BillboardGuis in the game): outlined text that faces
+# the camera.
+bpy.context.view_layer.update()
+float_material = bpy.data.materials.new("Float")
+float_material.use_nodes = True
+fnt = float_material.node_tree
+fnt.nodes.clear()
+f_out = fnt.nodes.new("ShaderNodeOutputMaterial")
+f_info = fnt.nodes.new("ShaderNodeObjectInfo")
+f_emit = fnt.nodes.new("ShaderNodeEmission")
+f_emit.inputs["Strength"].default_value = 1.0
+fnt.links.new(f_info.outputs["Color"], f_emit.inputs["Color"])
+fnt.links.new(f_emit.outputs["Emission"], f_out.inputs["Surface"])
+facing = camera.matrix_world.to_3x3().to_4x4()
+for label in scene_data.get("floats", []):
+    if not visible(label):
+        continue
+    for layer, offset, color in ((0, 0.0, label["c"]), (1, 0.05, (0.02, 0.05, 0.03))):
+        curve = bpy.data.curves.new(f"Float_{label['text']}_{layer}", type="FONT")
+        curve.body = label["text"]
+        curve.align_x = "CENTER"
+        curve.align_y = "CENTER"
+        curve.offset = offset
+        if font:
+            curve.font = font
+        obj = bpy.data.objects.new(curve.name, curve)
+        collection.objects.link(obj)
+        obj.data.materials.append(float_material)
+        obj.color = (color[0], color[1], color[2], 1)
+        obj.visible_shadow = False
+        bpy.context.view_layer.update()
+        fit = label["size"] / max(obj.dimensions.x, 0.01)
+        # The dark copy sits just behind the coloured text, a little lower,
+        # like the game's text stroke.
+        back = facing @ Vector((0.05 * fit * layer, -0.07 * fit * layer, -0.05 * layer))
+        obj.matrix_world = Matrix.Translation(to_blender(label["p"]) + back) @ facing @ Matrix.Scale(fit, 4)
 
 # ---------------------------------------------------------------------------
 # Compositor: soft bloom for neon (like Roblox's Bloom) and distance haze
@@ -442,7 +517,7 @@ else:
 # ---------------------------------------------------------------------------
 
 scene.view_layers[0].use_pass_mist = True
-scene.world.mist_settings.start = 160 if shot != "icon" else 400
+scene.world.mist_settings.start = 400 if shot in ("icon", "mascot") else 160
 scene.world.mist_settings.depth = 900
 scene.world.mist_settings.falloff = "QUADRATIC"
 

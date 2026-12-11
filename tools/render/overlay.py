@@ -4,7 +4,8 @@
         --renders build/renders --out store
 
 Makes store/icon.png (512x512), store/icon_plain.png and store/thumbnail_*.png
-(1920x1080). Every caption describes a real feature of the game.
+(1920x1080). Every caption describes a real feature of the game and what its
+picture shows. --tiles <dir> also writes copies at the sizes Roblox shows.
 """
 
 import argparse
@@ -16,6 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--fonts", required=True)
 parser.add_argument("--renders", default="build/renders")
 parser.add_argument("--out", default="store")
+parser.add_argument("--tiles", default="", help="also write tile-size copies here, to check they read small")
 args = parser.parse_args()
 
 TITLE_FONT = os.path.join(args.fonts, "LilitaOne-Regular.ttf")
@@ -80,6 +82,8 @@ def place(base, block, x, y, rotate=0.0, anchor="topleft"):
         bx, by = x - block.width // 2, y - block.height // 2
     elif anchor == "topright":
         bx = x - block.width
+    elif anchor == "topcenter":
+        bx = x - block.width // 2
     elif anchor == "bottomcenter":
         bx, by = x - block.width // 2, y - block.height
     elif anchor == "bottomleft":
@@ -128,40 +132,80 @@ def vignette(img, strength=0.35):
 
 os.makedirs(args.out, exist_ok=True)
 THUMB = (1920, 1080)
+PURPLE = (138, 92, 255)
+PINK = (255, 95, 170)
+BLUE = (70, 170, 255)
+ORANGE = (255, 150, 30)
+written = []
 
-# 1. The fully built factory + the title.
-img = vignette(load("overview.png", THUMB), 0.3)
-title = text_block(["SLIME FACTORY", "TYCOON"], 190, SLIME_TOP, SLIME_BOTTOM, 16)
-place(img, title, 70, 40, rotate=3)
-pill(img, "BUILD YOUR SLIME EMPIRE!", 90, 470, 64, (138, 92, 255), rotate=3)
-img.convert("RGB").save(os.path.join(args.out, "thumbnail_1_factory.png"), optimize=True)
 
-# 2. Machines close-up: upgraders multiply slime value (x1.5, x2, x3...).
-img = vignette(load("machines.png", THUMB), 0.3)
-title = text_block(["UPGRADE", "YOUR SLIME!"], 170, GOLD_TOP, GOLD_BOTTOM, 15)
-place(img, title, 1850, 40, rotate=-3, anchor="topright")
-pill(img, "x3 VALUE UPGRADERS", 1840, 450, 60, (255, 95, 170), anchor="topright", rotate=-3)
-img.convert("RGB").save(os.path.join(args.out, "thumbnail_2_upgrade.png"), optimize=True)
+def save(img, name):
+    path = os.path.join(args.out, name)
+    img.convert("RGB").save(path, optimize=True)
+    written.append(path)
 
-# 3. Gloopy at the hub: rebirths.
-img = vignette(load("hub.png", THUMB), 0.25)
-title = text_block(["REBIRTH", "FOR MORE", "CASH!"], 170, PINK_TOP, PINK_BOTTOM, 15)
-place(img, title, 70, 60, rotate=3)
-pill(img, "UNLOCK THE SLIME ROCKET", 90, 640, 58, (70, 170, 255), rotate=3)
-img.convert("RGB").save(os.path.join(args.out, "thumbnail_3_rebirth.png"), optimize=True)
 
-# 4. The whole map: play with friends (+10% cash per friend in the server).
-img = vignette(load("aerial.png", THUMB), 0.25)
-title = text_block(["PLAY WITH", "FRIENDS!"], 180, SLIME_TOP, SLIME_BOTTOM, 16, align="center")
-place(img, title, 960 - title.width // 2, 20)
-pill(img, "+10% CASH PER FRIEND", 960, 1040, 64, (255, 160, 30), anchor="bottomcenter")
-img.convert("RGB").save(os.path.join(args.out, "thumbnail_4_friends.png"), optimize=True)
+# Rules for every caption (Roblox's thumbnail guidance):
+# - it says what the picture shows and what the game really has;
+# - nothing important in the bottom fifth: Roblox draws the player count there;
+# - it must still read on a tile about 384 pixels wide, so few, big words.
+# The game's name is not repeated: Roblox prints it next to every tile.
 
-# Icon: Gloopy's face, plain and with a banner.
+# 1. The fully built factory fills the frame; one short line.
+img = vignette(load("factory.png", THUMB), 0.25)
+pill(img, "BUILD YOUR SLIME EMPIRE!", 50, 36, 104, PURPLE, rotate=2)
+save(img, "thumbnail_1_factory.png")
+
+# 2. Close-up: slime changes colour under the x2 and x3 upgraders, then sells.
+img = vignette(load("upgrade.png", THUMB), 0.25)
+title = text_block(["UPGRADE", "YOUR SLIME!"], 132, GOLD_TOP, GOLD_BOTTOM, 13, align="center")
+place(img, title, 1890, 6, anchor="topright")
+pill(img, "UP TO x3 VALUE", 1870, 770, 84, PINK, anchor="topright", rotate=-3)
+save(img, "thumbnail_2_upgrade.png")
+
+# 3. The Slime Rocket, the reward for rebirthing, with its owner.
+img = vignette(load("rebirth.png", THUMB), 0.25)
+title = text_block(["REBIRTH", "FOR MORE", "CASH!"], 176, PINK_TOP, PINK_BOTTOM, 15)
+place(img, title, 60, 40, rotate=3)
+pill(img, "UNLOCK THE SLIME ROCKET", 80, 640, 70, BLUE, rotate=3)
+save(img, "thumbnail_3_rebirth.png")
+
+# 4. Friends between two neighbouring factories (+10% cash per friend in the
+# server). The sticker sits under the title, not on the bottom edge.
+img = vignette(load("friends.png", THUMB), 0.25)
+title = text_block(["PLAY WITH FRIENDS!"], 168, SLIME_TOP, SLIME_BOTTOM, 15, align="center")
+place(img, title, 960, 20, anchor="topcenter")
+pill(img, "+10% CASH PER FRIEND", 960, 210, 84, ORANGE, anchor="topcenter")
+save(img, "thumbnail_4_friends.png")
+
+# 5. Event art (not a store thumbnail): use it for a Roblox Event when a 2x
+# cash weekend runs.
+img = vignette(load("weekend.png", THUMB), 0.25)
+title = text_block(["2x SLIME WEEKEND!"], 150, GOLD_TOP, GOLD_BOTTOM, 14)
+place(img, title, 1890, 16, anchor="topright")
+pill(img, "DOUBLE CASH!", 540, 196, 62, PURPLE)
+save(img, "thumbnail_5_weekend.png")
+
+# Icon: Gloopy in front of the conveyors, plain and with a banner.
 icon = load("icon.png", (512, 512))
-icon.convert("RGB").save(os.path.join(args.out, "icon_plain.png"), optimize=True)
-banner = text_block(["TYCOON"], 112, GOLD_TOP, GOLD_BOTTOM, 11, align="center")
-place(icon, banner, 256 - banner.width // 2, 512 - banner.height + 6)
-icon.convert("RGB").save(os.path.join(args.out, "icon.png"), optimize=True)
+save(icon, "icon_plain.png")
+banner = text_block(["TYCOON"], 118, GOLD_TOP, GOLD_BOTTOM, 12, align="center")
+place(icon, banner, 256 - banner.width // 2, 512 - banner.height + 8)
+save(icon, "icon.png")
+
+for path in written:
+    size = os.path.getsize(path)
+    assert size < 3_000_000, f"{path} is over Roblox's 3 MB limit"
+
+# Small copies at the sizes Roblox shows them (icon about 150 px, thumbnail
+# tiles about 384 px wide): look at these before uploading.
+if args.tiles:
+    os.makedirs(args.tiles, exist_ok=True)
+    for path in written:
+        img = Image.open(path)
+        width = 150 if img.width == img.height else 384
+        small = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
+        small.save(os.path.join(args.tiles, os.path.basename(path)))
+    print("Tile-size copies written to", args.tiles)
 
 print("Store images written to", args.out)

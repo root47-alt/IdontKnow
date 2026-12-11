@@ -3,9 +3,11 @@
 	renderer (tools/render/render_scene.py), used to make the game icon and
 	thumbnails from the game's real models.
 
-	Factory 1 is shown fully built (everything a player can own), a few
-	neighbours are part-built, slime blobs ride the belts and some blocky
-	players walk around.
+	The scene is a full server: Factory 1 is fully built (everything a player
+	can own, including the rebirth rewards), its neighbours are built to
+	different stages, slime blobs ride the belts and some blocky players walk
+	around. Parts and texts may carry a group ("g"): the renderer only draws a
+	group in the shots that ask for it, so one export serves every picture.
 
 	Run from the repository root:
 	    lune run tools/export_scene.luau [place.rbxl] [out.json]
@@ -32,14 +34,21 @@ assert(templates, "ServerStorage.Templates is missing: build the place first")
 
 local parts = {}
 local texts = {}
+local floats = {}
+-- Everything exported while this is set only appears in shots that ask for it.
+local currentGroup: string? = nil
 
 -- Sign text to show instead of the place file's defaults, per plot.
+-- Every plot has an owner (a full server), so no shot shows an "Empty Factory".
 local OWNERS = {
 	Plot1 = { Owner = "YOUR Factory", Bank = "$4.8M" },
-	Plot2 = { Owner = "Mia's Factory", Bank = "$12.4K" },
-	Plot8 = { Owner = "Leo's Factory", Bank = "$310K" },
-	Plot3 = { Owner = "Zoe's Factory", Bank = "$2.1K" },
-	Plot7 = { Owner = "Max's Factory", Bank = "$640" },
+	Plot2 = { Owner = "Mia's Factory", Bank = "$310K" },
+	Plot8 = { Owner = "Leo's Factory", Bank = "$1.2M" },
+	Plot3 = { Owner = "Zoe's Factory", Bank = "$12.4K" },
+	Plot7 = { Owner = "Max's Factory", Bank = "$46K" },
+	Plot4 = { Owner = "Ava's Factory", Bank = "$640" },
+	Plot5 = { Owner = "Sam's Factory", Bank = "$88K" },
+	Plot6 = { Owner = "Kai's Factory", Bank = "$2.1K" },
 }
 local currentPlot: string? = nil
 
@@ -90,6 +99,7 @@ local function add(shape: string, cf, size, color, material: string, transparenc
 		m = material,
 		t = round(transparency or 0, 2),
 		n = name,
+		g = currentGroup,
 	})
 end
 
@@ -123,6 +133,7 @@ local function exportTexts(part, cf)
 						r = rotation(cf),
 						z = { round(part.Size.X), round(part.Size.Y), round(part.Size.Z) },
 						c = { round(c.R), round(c.G), round(c.B) },
+						g = currentGroup,
 					})
 					break -- one label per sign is plenty
 				end
@@ -303,11 +314,51 @@ local function firstItems(n: number): { [string]: boolean }
 	return owned
 end
 
-addSlimes(buildPlot("Plot1", everything), 7)
-addSlimes(buildPlot("Plot2", firstItems(14)), 11)
-addSlimes(buildPlot("Plot8", firstItems(22)), 13)
-addSlimes(buildPlot("Plot3", firstItems(8)), 17)
-addSlimes(buildPlot("Plot7", firstItems(5)), 19)
+local plot1Lines = buildPlot("Plot1", everything)
+addSlimes(plot1Lines, 7)
+addSlimes(buildPlot("Plot2", firstItems(99)), 11)
+addSlimes(buildPlot("Plot8", firstItems(99)), 13)
+addSlimes(buildPlot("Plot3", firstItems(14)), 17)
+addSlimes(buildPlot("Plot7", firstItems(22)), 19)
+addSlimes(buildPlot("Plot4", firstItems(5)), 23)
+addSlimes(buildPlot("Plot5", firstItems(18)), 29)
+addSlimes(buildPlot("Plot6", firstItems(8)), 31)
+
+-- The floating "+$" text the game shows above a seller (Effects.FloatText:
+-- green, 6 studs wide, rising from 7 studs above the sell point). The renderer
+-- turns each one to face the camera, like a BillboardGui.
+local function float(position, text: string, size: number?)
+	table.insert(floats, {
+		text = text,
+		p = { round(position.X), round(position.Y), round(position.Z) },
+		c = { round(130 / 255), 1, round(140 / 255) },
+		size = size or 6,
+		g = currentGroup,
+	})
+end
+
+local SOLD = { A = { "+$96", 0.8 }, B = { "+$2.4K", 2.2 }, C = { "+$57.6K", 1.4 } }
+for name, line in plot1Lines do
+	local sold = SOLD[name]
+	local sellPoint = line.Start + line.Dir * line.Length
+	float(sellPoint + Vector3.new(0, 7 + sold[2], 0), sold[1])
+end
+
+-- For the icon only: Gloopy (the hub statue, without its pedestal) stands on
+-- Factory 1's floor in front of the first conveyor, so the small icon shows the
+-- mascot and what the game is about (belts, slime and cash) at once.
+do
+	local gloopy = workspace.Map:FindFirstChild("Gloopy", true)
+	assert(gloopy, "the hub mascot is missing")
+	currentGroup = "icon"
+	local transform = plotOrigins.Plot1 * CFrame.new(26.5, -5, 27)
+	for _, d in gloopy:GetDescendants() do
+		if d:IsA("BasePart") and not string.find(d.Name, "Pedestal") then
+			exportPart(d, transform * d.CFrame)
+		end
+	end
+	currentGroup = nil
+end
 
 ---------------------------------------------------------------------------
 -- Players (classic blocky avatars)
@@ -340,14 +391,42 @@ local function onPlot(plotName: string, x: number, z: number, facing: number)
 	return plotOrigins[plotName] * CFrame.new(x, 0, z) * CFrame.Angles(0, math.rad(facing), 0)
 end
 
-avatar(onPlot("Plot1", 8, 30, 160), Color3.fromRGB(255, 80, 90), Color3.fromRGB(40, 60, 140), true)
-avatar(onPlot("Plot1", -18, 24, 200), Color3.fromRGB(70, 170, 255), DARK)
-avatar(onPlot("Plot1", 22, 2, 250), Color3.fromRGB(255, 105, 180), Color3.fromRGB(60, 40, 90))
-avatar(onPlot("Plot1", 2, 48, 180), Color3.fromRGB(255, 200, 50), Color3.fromRGB(30, 30, 30))
-avatar(onPlot("Plot2", 0, 40, 170), Color3.fromRGB(138, 92, 255), DARK)
-avatar(onPlot("Plot8", -10, 36, 190), Color3.fromRGB(92, 220, 90), Color3.fromRGB(40, 60, 140))
-avatar(CFrame.new(-14, 0.4, 30) * CFrame.Angles(0, math.rad(30), 0), Color3.fromRGB(255, 130, 40), DARK, true)
+local RED = Color3.fromRGB(255, 80, 90)
+local BLUE = Color3.fromRGB(70, 170, 255)
+local PINK = Color3.fromRGB(255, 105, 180)
+local YELLOW = Color3.fromRGB(255, 200, 50)
+local PURPLE = Color3.fromRGB(138, 92, 255)
+local GREEN = Color3.fromRGB(92, 220, 90)
+local ORANGE = Color3.fromRGB(255, 130, 40)
+local NAVY = Color3.fromRGB(40, 60, 140)
+
+-- Players at work in their factories (the wide shots).
+currentGroup = "players"
+avatar(onPlot("Plot1", 8, 30, 160), RED, NAVY, true)
+avatar(onPlot("Plot1", -18, 24, 200), BLUE, DARK)
+avatar(onPlot("Plot1", 22, 2, 250), PINK, Color3.fromRGB(60, 40, 90))
+avatar(onPlot("Plot1", 2, 48, 180), YELLOW, Color3.fromRGB(30, 30, 30))
+avatar(onPlot("Plot2", 0, 40, 170), PURPLE, DARK)
+avatar(onPlot("Plot8", -10, 36, 190), GREEN, NAVY)
+avatar(CFrame.new(-14, 0.4, 30) * CFrame.Angles(0, math.rad(30), 0), ORANGE, DARK, true)
 avatar(CFrame.new(10, 0.4, 34) * CFrame.Angles(0, math.rad(-20), 0), Color3.fromRGB(70, 210, 255), DARK)
+
+-- The owner showing off the rocket (the rebirth shot).
+currentGroup = "rebirth"
+avatar(onPlot("Plot1", -32.5, 25.5, 215), RED, NAVY, true)
+avatar(onPlot("Plot1", -28.5, 24, 240), BLUE, DARK)
+
+-- Friends meeting on the path between two neighbouring factories (the
+-- friends shot looks from Factory 1's gate towards Factory 2).
+currentGroup = "friends"
+avatar(onPlot("Plot1", -16, 125.5, 165), RED, NAVY, true)
+avatar(onPlot("Plot1", -20.5, 123.5, 185), PURPLE, DARK, true)
+avatar(onPlot("Plot1", -25.5, 121.5, 200), GREEN, NAVY)
+avatar(onPlot("Plot1", -30, 118, 215), YELLOW, Color3.fromRGB(30, 30, 30), true)
+avatar(onPlot("Plot2", -6, 66, 185), ORANGE, DARK, true)
+avatar(onPlot("Plot2", 6, 44, 170), PINK, Color3.fromRGB(60, 40, 90))
+avatar(onPlot("Plot1", 6, 66, 170), BLUE, DARK, true)
+currentGroup = nil
 
 ---------------------------------------------------------------------------
 -- Write
@@ -368,6 +447,7 @@ local scene = {
 	version = 1,
 	parts = parts,
 	texts = texts,
+	floats = floats,
 	points = points,
 }
 local dir = string.match(outPath, "^(.*)/[^/]*$")

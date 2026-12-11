@@ -42,8 +42,11 @@ players → **Start**.
    *Game Settings → Places*, or in the Creator Dashboard (create.roblox.com)
    in your place's settings ("server size"). With more than 8 players, extra
    players wait for a free factory and are told so.
-3. On the Creator Dashboard, upload `store/icon.png` as the game icon and the
-   `store/thumbnail_*.png` images as thumbnails.
+3. On the Creator Dashboard, upload `store/icon.png` as the game icon and
+   `store/thumbnail_1` to `thumbnail_4` as thumbnails, and make all four
+   active on the thumbnails page's **Home Page** tab too. Keep
+   `thumbnail_5_weekend.png` for a 2x cash weekend event. LAUNCH_CHECKLIST.md
+   has the steps and a description to paste.
 4. Set the game to **Public** when you're happy with it.
 5. Optional, free: turn on Roblox's automatic translation so players see the
    game in their own language (LAUNCH_CHECKLIST.md, step 2b). The game

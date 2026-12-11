@@ -28,7 +28,7 @@ WHITE = (255, 255, 255)
 # ring colours (outer, inner), big text (or None), ribbon text, text colours.
 BADGES = {
     "Welcome": {
-        "render": "icon.png",
+        "render": "mascot.png",
         "centre": (0.5, 0.5),
         "height": 1.0,
         "ring": ((120, 230, 80), (40, 160, 50)),
