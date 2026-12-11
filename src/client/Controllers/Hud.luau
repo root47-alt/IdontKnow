@@ -10,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
 
 local UI = script.Parent.Parent:WaitForChild("UI")
@@ -21,6 +22,10 @@ local player = Players.LocalPlayer
 local Hud = {}
 
 Hud.Screen = nil :: ScreenGui?
+
+-- Opens the shop on one item's card (set by the Shop controller, which starts
+-- after this one).
+Hud.OpenShop = nil :: ((key: string) -> ())?
 
 -- Fires when the menu, the top HUD or the screen changes size, so the notices
 -- around them can move.
@@ -295,8 +300,13 @@ function Hud.Start()
 		Color = Theme.Colors.Money,
 	})
 
-	local boostPill = Instance.new("Frame")
+	-- The boost timer. Tapping it opens the shop on the 2x Boost (only the
+	-- shop: buying still takes a tap on its price there).
+	local boostProduct = Config.Products.Boost30
+	local boostPill = Instance.new("TextButton")
 	boostPill.Name = "Boost"
+	boostPill.AutoButtonColor = false
+	boostPill.Text = ""
 	boostPill.AnchorPoint = Vector2.new(0.5, 0)
 	boostPill.Position = UDim2.new(0.5, 0, 0, 108)
 	boostPill.Size = UDim2.fromOffset(270, 34)
@@ -314,6 +324,20 @@ function Hud.Start()
 		TextSize = 22,
 		Fit = true, -- "2x CASH 1h 59m" is long
 	})
+	boostPill.Activated:Connect(function()
+		local open = Hud.OpenShop
+		if open and boostProduct.Id ~= 0 then
+			local click = Components.OnClick
+			if click then
+				click()
+			end
+			open("Boost30")
+		end
+	end)
+	-- Once a visit, and not in its first minutes, the timer says it can be
+	-- tapped for more as the boost runs out.
+	local startedAt = os.clock()
+	local boostHint = "none" -- then "showing", then "shown"
 
 	-- Rebirth progress, under the cash (the top-right corner belongs to Roblox's player list).
 	local rebirthBox = Instance.new("TextButton")
@@ -394,6 +418,7 @@ function Hud.Start()
 	local drawnCash: number? = nil
 	local drawnIncome: number? = nil
 	local drawnBoost: number? = nil
+	local drawnHint: string? = nil
 	-- The rebirth bar shows cash against the price; -1 stands for "ready".
 	local drawnPercent: number? = nil
 	local drawnPrice: number? = nil
@@ -429,9 +454,28 @@ function Hud.Start()
 			topContentHeight = y + rebirthHeight
 			layoutChanged:Fire()
 		end
-		if boosted and boost ~= drawnBoost then
-			drawnBoost = boost
-			Components.SetText(boostLabel, "🚀 2x CASH " .. Format.Time(boost))
+		if boosted then
+			local offers = Config.Offers
+			if
+				boostHint == "none"
+				and boost <= offers.BoostHintSeconds
+				and boostProduct.Id ~= 0
+				and os.clock() - startedAt >= offers.MinMinutesPlayed * 60
+			then
+				boostHint = "showing"
+			elseif boostHint == "showing" and boost > offers.BoostHintSeconds then
+				boostHint = "shown" -- more boost time arrived
+			end
+			if boost ~= drawnBoost or boostHint ~= drawnHint then
+				drawnBoost, drawnHint = boost, boostHint
+				if boostHint == "showing" then
+					Components.SetText(boostLabel, "🚀 " .. Format.Time(boost) .. " left. Tap for more!")
+				else
+					Components.SetText(boostLabel, "🚀 2x CASH " .. Format.Time(boost))
+				end
+			end
+		elseif boostHint == "showing" then
+			boostHint = "shown"
 		end
 
 		local price = num("RebirthPrice")

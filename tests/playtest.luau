@@ -69,6 +69,7 @@ local TEST_IDS = {
 	CashMedium = 202,
 	CashLarge = 203,
 	Boost30 = 204,
+	StarterPack = 205,
 	Welcome = 301,
 	FullFactory = 302,
 	FirstRebirth = 303,
@@ -1811,13 +1812,13 @@ scenario("top_ups_kept", function()
 	local market = Runtime.Game():GetService("MarketplaceService")
 	local processReceipt = market.ProcessReceipt
 	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
 	local Format = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Format)
 	local stores = Runtime.DataStores.Stores
 	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
 	local store = stores[SAVE_STORE]
 	local HOURS = 12
 	local nightSeconds = math.min(HOURS, Config.Offline.NightShiftMaxHours) * 3600
-	local freeSeconds = math.min(HOURS, Config.Offline.FreeMaxHours) * 3600
 	local vaultMinutes = Config.Products.CashLarge.IncomeMinutes
 
 	-- Olga owns 2x Cash and Night Shift. She comes back after 12 hours while
@@ -1846,8 +1847,11 @@ scenario("top_ups_kept", function()
 	local income = olga:GetAttribute("Income") or 0
 	local vaultPaid = math.floor(income * vaultMinutes * 60)
 	local vaultOwed = math.floor(income * Config.Economy.DoubleCashMultiplier * vaultMinutes * 60)
-	local offlinePaid = math.floor(income * freeSeconds * Config.Offline.FreeRate)
-	local offlineOwed = math.floor(income * Config.Economy.DoubleCashMultiplier * nightSeconds * Config.Offline.NightShiftRate)
+	-- (Offline earnings are kept between two shares of the next rebirth's
+	-- price, so they are worked out with the game's own rule.)
+	local away = HOURS * 3600
+	local offlinePaid = Logic.OfflineEarnings(1000, 1000 + away, income, false, 10)
+	local offlineOwed = Logic.OfflineEarnings(1000, 1000 + away, income * Config.Economy.DoubleCashMultiplier, true, 10)
 	local offline = remotesTo(olga, "OfflineEarnings")
 	expect(
 		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and cash(olga) == vaultPaid and vaultPaid > Config.Products.CashLarge.Minimum,
@@ -3443,11 +3447,23 @@ scenario("ads", function()
 	expect(cheat.Done and cheat.Results[2] == false, "the server refuses another video during the wait")
 	expect(showsFor(ben) == 1, "and plays none")
 	local checksBefore = checksFor(ben)
-	Runtime.Advance(cooldown - 30)
+	Runtime.Advance(cooldown - 30, 0.5)
 	expect(checksFor(ben) == checksBefore, "Roblox isn't asked about ads during the wait")
 	Runtime.Advance(40)
-	expect(checksFor(ben) > checksBefore, "Roblox is asked again when the wait is over")
-	expect(caption(ben) == "Free!", "and the button is ready again (" .. caption(ben) .. ")")
+	expect(caption(ben) == "Free!", "the button is ready again when the wait is over (" .. caption(ben) .. ")")
+	-- Roblox asks games to check for an ad close to showing one. It had an ad
+	-- last time, so it isn't asked again in the background, however long the
+	-- player stays: only when the window opens (and right before a video).
+	Runtime.Advance(15 * 60, 0.5)
+	expect(checksFor(ben) == checksBefore, "Roblox isn't asked again in the background once it has had an ad (" .. checksFor(ben) - checksBefore .. " checks)")
+	Runtime.Click(video) -- closes the window
+	Runtime.Advance(0.5)
+	expect(adPanel and not adPanel.Visible, "(Ben closes the Free Cash window)")
+	Runtime.Click(video)
+	Runtime.Advance(0.5)
+	expect(checksFor(ben) == checksBefore + 1, "it is asked when the Free Cash window opens (" .. checksFor(ben) - checksBefore .. ")")
+	Runtime.Advance(60)
+	expect(checksFor(ben) == checksBefore + 1, "and not again while the window stays open")
 
 	-- A video closed before the end gives nothing, and no wait.
 	Runtime.AdResult = "ShowInterrupted"
@@ -3457,20 +3473,74 @@ scenario("ads", function()
 	expect(showsFor(ben) == 2, "the second video plays")
 	expect(#receiptsFor(ben) == 1 and cash(ben) == before, "a video closed early pays nothing")
 	expect(toastShown(ben, "before the end"), "and the player is told why")
-	expect(caption(ben) == "Free!", "and can try again straight away")
+	expect(caption(ben) == "Free!", "and the button stays ready")
+
+	-- A try that played no video to the end holds the next one for a few
+	-- seconds, so a client asking over and over (200 times in 10 seconds here)
+	-- doesn't have the server ask Roblox for an ad every time.
+	local early = invoke(ben)
+	Runtime.Advance(1)
+	expect(
+		early.Done and early.Results[2] == false and showsFor(ben) == 2 and string.find(tostring(early.Results[3]), "moment", 1, true) ~= nil,
+		"right after a video that didn't finish, the server asks the player to wait a moment: " .. tostring(early.Results and early.Results[3])
+	)
+	Runtime.Advance(10)
+	local adSeconds = Runtime.AdSeconds
+	Runtime.AdSeconds = 0
+	Runtime.AdResult = "AdNotReady"
+	local showsBefore = showsFor(ben)
+	local spam = {}
+	for _ = 1, 200 do
+		table.insert(spam, invoke(ben))
+		Runtime.Advance(0.05)
+	end
+	Runtime.Advance(1)
+	local answered = 0
+	for _, call in spam do
+		if call.Done and call.Results[2] == false then
+			answered += 1
+		end
+	end
+	expect(answered == 200, "200 requests in 10 seconds while Roblox has no ad are all answered (" .. answered .. ")")
+	expect(
+		showsFor(ben) - showsBefore <= 2,
+		"and Roblox is asked to play an ad at most twice, not 200 times (" .. showsFor(ben) - showsBefore .. ")"
+	)
+	-- Roblox's ad service failing outright holds the next try for longer, and
+	-- longer again each time.
+	Runtime.Advance(10)
+	Runtime.AdResult = "ShowInterrupted"
+	Runtime.AdShowError = "AdService request failed"
+	local failed = invoke(ben)
+	Runtime.Advance(1)
+	Runtime.AdShowError = nil
+	expect(failed.Done and failed.Results[2] == false, "(Roblox's ad service fails)")
+	showsBefore = showsFor(ben)
+	Runtime.Advance(15)
+	local soon = invoke(ben)
+	Runtime.Advance(1)
+	expect(soon.Done and soon.Results[2] == false and showsFor(ben) == showsBefore, "after an error the next try waits longer than a few seconds")
+	Runtime.Advance(20)
+	local later = invoke(ben)
+	Runtime.Advance(1)
+	expect(showsFor(ben) == showsBefore + 1, "and then plays")
+	Runtime.AdSeconds = adSeconds
+	Runtime.Advance(10)
+	expect(later.Done and ben:GetAttribute("AdReadyAt") == readyAt, "(none of this started a new wait)")
+	local benShowsSoFar = showsFor(ben)
 
 	-- Two requests at once play one video.
 	Runtime.AdResult = "ShowCompleted"
 	local first, second = invoke(ben), invoke(ben)
 	Runtime.Advance(Runtime.AdSeconds + 3)
-	expect(showsFor(ben) == 3, "two requests at once play one video (" .. showsFor(ben) .. ")")
+	expect(showsFor(ben) == benShowsSoFar + 1, "two requests at once play one video (" .. showsFor(ben) - benShowsSoFar .. ")")
 	expect(first.Done and second.Done, "both requests are answered")
 	local answers = { first.Results and first.Results[2], second.Results and second.Results[2] }
 	expect(table.find(answers, true) and table.find(answers, false), "one plays, the other is refused")
 	expect(#receiptsFor(ben) == 2, "the played one is rewarded")
 
 	-- The reward can also arrive before Roblox says the video ended.
-	Runtime.Advance(cooldown + 10)
+	Runtime.Advance(cooldown + 10, 0.5)
 	Runtime.AdReceiptFirst = true
 	local readyBefore = ben:GetAttribute("AdReadyAt")
 	local thanked = notified(ben, "Thanks for watching! You got")
@@ -3485,7 +3555,7 @@ scenario("ads", function()
 	-- Roblox says to grant from the receipt, not from how ShowRewardedVideoAdAsync
 	-- says the video ended: a reward Roblox sends for a video it reports as
 	-- anything else still counts, and starts the wait.
-	Runtime.Advance(cooldown + 10)
+	Runtime.Advance(cooldown + 10, 0.5)
 	Runtime.AdResult = "InternalError"
 	Runtime.AdRewarded = true
 	readyBefore = ben:GetAttribute("AdReadyAt")
@@ -3505,7 +3575,7 @@ scenario("ads", function()
 
 	-- The same when that reward arrives before Roblox says how the video ended:
 	-- the wait it started stays, in the save too.
-	Runtime.Advance(cooldown + 10)
+	Runtime.Advance(cooldown + 10, 0.5)
 	Runtime.AdResult = "InternalError"
 	Runtime.AdRewarded = true
 	Runtime.AdReceiptFirst = true
@@ -3634,7 +3704,7 @@ scenario("ads", function()
 		ben:GetAttribute("AdReadyAt") == waitEnds and menuButton(ben, "Video") ~= nil and not shown(ben) and checksFor(ben) == 0,
 		"and the button waits when the game loads on the device after the save"
 	)
-	Runtime.Advance(waitEnds - (Runtime.Epoch + Runtime.Now()) + 50)
+	Runtime.Advance(waitEnds - (Runtime.Epoch + Runtime.Now()) + 50, 0.5)
 	expect(shown(ben) and caption(ben) == "Free!", "the button is back once the wait is over")
 	Runtime.RemovePlayer(ben)
 	Runtime.Advance(2)
@@ -3751,7 +3821,7 @@ scenario("ads", function()
 	)
 	expect(
 		math.abs(ivyGained - ivyExpected) <= 1,
-		string.format("a video pays ten minutes of income, without the boost (%d, expected %d)", ivyGained, ivyExpected)
+		string.format("a video pays the Bucket of Cash's minutes of income, without the boost (%d, expected %d)", ivyGained, ivyExpected)
 	)
 	expect(ivyShown == "+" .. Format.Money(ivyGained), "and the window said exactly that (" .. ivyShown .. ")")
 	Runtime.RemovePlayer(ivy)
@@ -3771,7 +3841,7 @@ scenario("ads", function()
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	Runtime.AdResult = "ShowCompleted"
 	expect(showsFor(jon) == 1 and jon:GetAttribute("AdReadyAt") == nil, "(Jon closes his video early: no reward and no wait)")
-	Runtime.Advance(cooldown + 10)
+	Runtime.Advance(cooldown + 10, 0.5)
 	local straggler = Runtime.Await(function()
 		return market.ProcessReceipt({
 			PlayerId = 4010,
@@ -3849,8 +3919,10 @@ scenario("ads", function()
 	local dan = Runtime.AddPlayer({ Name = "Dan", UserId = 4004, Client = true })
 	Runtime.Advance(60)
 	expect(not shown(dan) and checksFor(dan) == 1, "no ad yet: no button")
+	Runtime.Advance(200)
+	expect(checksFor(dan) == 1, "with no ad, Roblox is asked again only rarely (" .. checksFor(dan) .. " checks in the first 4 minutes)")
 	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
-	Runtime.Advance(125)
+	Runtime.Advance(105)
 	expect(shown(dan) and checksFor(dan) == 2, "the button shows once Roblox has an ad (" .. checksFor(dan) .. " checks)")
 
 	-- Roblox's answer right before the video is what counts: with no ad then,
@@ -3865,8 +3937,12 @@ scenario("ads", function()
 	expect(showsFor(dan) == 0 and toastShown(dan, "No video is ready right now"), "with no ad right before the video, none plays and the player is told")
 	-- Roblox can also say its ad isn't ready once it comes to show it: no
 	-- reward, no wait, and the player is told.
+	local danChecks = checksFor(dan)
+	Runtime.Click(danWatch)
+	Runtime.Advance(1)
+	expect(checksFor(dan) == danChecks, "tapping again straight away doesn't ask Roblox again")
 	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
-	Runtime.Advance(125)
+	Runtime.Advance(15)
 	Runtime.AdResult = "AdNotReady"
 	Runtime.Click(danWatch)
 	Runtime.Advance(Runtime.AdSeconds + 3)
@@ -3878,11 +3954,13 @@ scenario("ads", function()
 	)
 	expect(toastShown(dan, "Try again in a little while"), "and the player is told")
 	-- A video that fails to start says so, and the next try plays.
+	Runtime.Advance(10)
 	Runtime.AdShowError = "AdService request failed"
 	Runtime.Click(danWatch)
 	Runtime.Advance(2)
 	Runtime.AdShowError = nil
 	expect(toastShown(dan, "couldn't play"), "a video that fails to start says so")
+	Runtime.Advance(35)
 	Runtime.AdResult = "ShowInterrupted"
 	Runtime.Click(danWatch)
 	Runtime.Advance(Runtime.AdSeconds + 3)
@@ -3904,7 +3982,7 @@ scenario("ads", function()
 	Runtime.Advance(60)
 	expect(not shown(eve), "a failing ad check shows no button")
 	Runtime.AdAvailabilityError = nil
-	Runtime.Advance(125)
+	Runtime.Advance(305)
 	expect(shown(eve), "and the button shows once the check works")
 
 	-- Tia owns 2x Cash, but Roblox can't confirm it while she watches a video
@@ -3971,6 +4049,281 @@ scenario("ads", function()
 
 	noUnexpectedWarnings("ads", { "Could not play a rewarded video ad", "Could not check pass", "Could not confirm pass" })
 	report("ads")
+end)
+
+-- The shop's honesty and the offers around it: prices come from Roblox only,
+-- cash packs say how far they go, the Starter Pack is sold once, and the
+-- offers in the moment are capped and never open a purchase by themselves.
+scenario("shop_offers", function()
+	start({ TestIds = true })
+	local game = Runtime.Game()
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local market = game:GetService("MarketplaceService")
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
+	local function card(player: any, key: string): any
+		local shop = panel(player, "Shop")
+		return shop and shop:FindFirstChild(key, true)
+	end
+	local function priceOf(player: any, key: string): string
+		local found = card(player, key)
+		local priceButton = found and found:FindFirstChildWhichIsA("TextButton")
+		return priceButton and priceButton.Text or "?"
+	end
+	local function labelOf(player: any, key: string, name: string): string
+		local found = card(player, key)
+		local label = found and found:FindFirstChild(name)
+		return label and label.Text or "?"
+	end
+	local function receipt(userId: number, productId: number, purchaseId: string): any
+		return Runtime.Await(function()
+			return market.ProcessReceipt({
+				PlayerId = userId,
+				ProductId = productId,
+				PurchaseId = purchaseId,
+				CurrencySpent = 99,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end, 30)
+	end
+
+	-- Roblox's price for every item is 77 R$ here, which is nobody's
+	-- suggested price. It can't say what VIP and the Bucket of Cash cost yet.
+	for _, id in TEST_IDS do
+		if Runtime.ProductInfo[id] then
+			Runtime.ProductInfo[id].PriceInRobux = 77
+		end
+	end
+	local vipInfo = Runtime.ProductInfo[TEST_IDS.VIP]
+	local bucketInfo = Runtime.ProductInfo[TEST_IDS.CashSmall]
+	Runtime.ProductInfo[TEST_IDS.VIP] = nil
+	Runtime.ProductInfo[TEST_IDS.CashSmall] = nil
+	local nia = Runtime.AddPlayer({ Name = "Nia", UserId = 5001, Client = true })
+	Runtime.Advance(8) -- (the daily reward window has opened by then)
+	Runtime.Click(menuButton(nia, "Shop"))
+	Runtime.Advance(1)
+	local shop = panel(nia, "Shop")
+	expect(shop and shop.Visible, "(Nia opens the shop)")
+	expect(priceOf(nia, "DoubleCash") == " R$ 77", "a card shows the price Roblox gives (" .. priceOf(nia, "DoubleCash") .. ")")
+	expect(priceOf(nia, "VIP") == "R$ ...", "a price Roblox hasn't given shows a placeholder (" .. priceOf(nia, "VIP") .. ")")
+	expect(priceOf(nia, "CashSmall") == "R$ ...", "for a product too (" .. priceOf(nia, "CashSmall") .. ")")
+	local invented = {}
+	for _, source in { Config.GamePasses, Config.Products } do
+		for key in source do
+			local text = priceOf(nia, key)
+			if text ~= " R$ 77" and text ~= "R$ ..." then
+				table.insert(invented, key .. "=" .. text)
+			end
+		end
+	end
+	expect(#invented == 0, "no card shows a price Roblox didn't give: " .. table.concat(invented, ", "))
+	local prompts = #Runtime.Prompts
+	Runtime.Click(card(nia, "VIP"):FindFirstChildWhichIsA("TextButton"))
+	Runtime.Advance(0.5)
+	local vipPrompt = Runtime.Prompts[#Runtime.Prompts]
+	expect(
+		#Runtime.Prompts == prompts + 1 and vipPrompt.Kind == "GamePass" and vipPrompt.Id == TEST_IDS.VIP,
+		"the card can still be bought: Roblox's own window shows the price"
+	)
+	-- The lookup is tried again by itself, waiting longer each time.
+	Runtime.Advance(10)
+	Runtime.ProductInfo[TEST_IDS.VIP] = vipInfo
+	Runtime.Advance(25)
+	expect(priceOf(nia, "VIP") == " R$ 77", "a failed price lookup is tried again (" .. priceOf(nia, "VIP") .. ")")
+	-- After a few tries it stops asking in the background (a wrong ID never
+	-- answers), and asks again when the shop opens.
+	Runtime.Advance(40, 0.5)
+	Runtime.ProductInfo[TEST_IDS.CashSmall] = bucketInfo
+	Runtime.Advance(60, 0.5)
+	expect(priceOf(nia, "CashSmall") == "R$ ...", "after several failures it stops asking in the background")
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(nia, "Shop"))
+	Runtime.Advance(1)
+	expect(priceOf(nia, "CashSmall") == " R$ 77", "and asks again when the shop opens (" .. priceOf(nia, "CashSmall") .. ")")
+
+	-- Cash packs say how far they go towards the next rebirth, which takes the
+	-- cash that is left over. Nia's factory makes nothing yet: packs pay their
+	-- minimums, against a first rebirth of $300K.
+	local rebirthPrice = nia:GetAttribute("RebirthPrice")
+	expect(
+		labelOf(nia, "CashSmall", "Cover") == Format.RebirthCover(Config.Products.CashSmall.Minimum, rebirthPrice)
+			and labelOf(nia, "CashSmall", "Cover") == "Less than 1% of your next rebirth",
+		"a small pack says it covers little of the next rebirth (" .. labelOf(nia, "CashSmall", "Cover") .. ")"
+	)
+	expect(
+		labelOf(nia, "CashLarge", "Cover") == "Covers 30% of your next rebirth",
+		"a big pack says what share it covers, rounded down (" .. labelOf(nia, "CashLarge", "Cover") .. ")"
+	)
+	expect(card(nia, "Boost30") and card(nia, "Boost30"):FindFirstChild("Cover") == nil, "a boost has no such line")
+
+	-- The Starter Pack isn't offered to a brand-new player.
+	local starter = card(nia, "StarterPack")
+	expect(starter ~= nil and not starter.Visible, "the Starter Pack is hidden from a brand-new player")
+	-- Nor is the boost timer's hint shown in the first minutes of a visit.
+	local niaData = DataService.Get(nia) :: any
+	niaData.BoostSeconds = 50
+	Runtime.Advance(3)
+	local pill = gui(nia).HUD:FindFirstChild("Boost", true)
+	local pillText = pill and pill:FindFirstChildWhichIsA("TextLabel")
+	expect(pill and pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true), "(Nia's boost is about to run out)")
+	expect(pillText and not string.find(pillText.Text, "Tap", 1, true), "the boost timer shows no offer in the first minutes of a visit")
+	Runtime.Advance(60)
+	expect(pill and not pill.Visible, "(her boost ends)")
+
+	-- After 15 minutes of play the Starter Pack appears.
+	niaData.Stats.PlayTime = Config.Offers.StarterPackMinutes * 60 - 5
+	Runtime.Advance(2)
+	expect(not starter.Visible, "(not quite 15 minutes played)")
+	Runtime.Advance(8)
+	expect(starter.Visible, "the Starter Pack appears after 15 minutes of play")
+	expect(priceOf(nia, "StarterPack") == " R$ 77", "with Roblox's price")
+	expect(findText(starter, "%d:%d%d") == nil and findText(starter, "OFF") == nil, "and no countdown or discount")
+
+	-- Later in the visit, a boost about to run out says it can be tapped for
+	-- more. Tapping opens the shop on the 2x Boost, and nothing else.
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(math.max(0, Config.Offers.MinMinutesPlayed * 60 - Runtime.Now()) + 20, 0.5)
+	niaData.BoostSeconds = 55
+	Runtime.Advance(3)
+	expect(pillText and string.find(pillText.Text, "left. Tap for more!", 1, true), "later, a boost about to run out says to tap for more (" .. (pillText and pillText.Text or "?") .. ")")
+	prompts = #Runtime.Prompts
+	Runtime.Click(pill)
+	Runtime.Advance(0.5)
+	local boostCard = card(nia, "Boost30")
+	expect(shop.Visible and boostCard and boostCard.Parent.Visible and boostCard.LayoutOrder == -1, "tapping the timer opens the shop on the 2x Boost card")
+	expect(#Runtime.Prompts == prompts, "and opens no purchase window")
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(nia, "Shop"))
+	Runtime.Advance(0.5)
+	expect(boostCard.LayoutOrder ~= -1, "the card goes back to its place the next time the shop opens")
+	Runtime.Advance(70)
+	niaData.BoostSeconds = 50
+	Runtime.Advance(3)
+	expect(
+		pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true) and not string.find(pillText.Text, "Tap", 1, true),
+		"the hint shows once a visit (" .. (pillText and pillText.Text or "?") .. ")"
+	)
+	niaData.BoostSeconds = 0
+	Runtime.Advance(2)
+
+	-- Buying the Starter Pack: cash, 30 minutes of 2x cash and the Founder tag.
+	local before = cash(nia)
+	expect(receipt(5001, TEST_IDS.StarterPack, "starter-1") == Enum.ProductPurchaseDecision.PurchaseGranted, "the Starter Pack is granted")
+	Runtime.Advance(1)
+	local pack = Config.Products.StarterPack
+	expect(cash(nia) - before == pack.Minimum and pack.Minimum >= 10000, "it pays its cash (" .. cash(nia) - before .. ")")
+	expect(math.abs(niaData.BoostSeconds - 30 * 60) < 5, "and 30 minutes of 2x cash")
+	expect(niaData.StarterPack == true and nia:GetAttribute("Founder") == true, "and marks the player a Founder")
+	local tag = nia.Character and nia.Character:FindFirstChild("NameTag", true)
+	local tagInfo = tag and tag:FindFirstChild("Info")
+	expect(tagInfo and string.find(tagInfo.Text, "Founder", 1, true), "whose name tag says so (" .. (tagInfo and tagInfo.Text or "?") .. ")")
+	expect(notified(nia, "the Founder name tag") == 1, "the thank-you names everything in it")
+	expect(not starter.Visible, "the shop hides the Starter Pack once it is bought")
+	expect(savedData(5001).Data.StarterPack == true, "which is saved")
+	-- The same receipt again gives nothing more. A second payment (Roblox can
+	-- still sell it from a window that was already open) gives the cash and
+	-- the boost again.
+	before = cash(nia)
+	receipt(5001, TEST_IDS.StarterPack, "starter-1")
+	expect(cash(nia) == before, "the same receipt gives nothing twice")
+	local boostBefore = niaData.BoostSeconds
+	expect(receipt(5001, TEST_IDS.StarterPack, "starter-2") == Enum.ProductPurchaseDecision.PurchaseGranted, "a second payment is granted too")
+	Runtime.Advance(1)
+	expect(
+		cash(nia) - before == pack.Minimum and niaData.BoostSeconds - boostBefore > 30 * 60 - 5,
+		"and gives its cash and boost again"
+	)
+	expect(notified(nia, "the Founder name tag") == 1 and niaData.StarterPack == true, "the tag is given once")
+	Runtime.RemovePlayer(nia)
+	Runtime.Advance(5)
+	local niaFlows, niaIn, niaOut = cashFlowsOf(nia)
+	expect(
+		niaFlows["+IAP/StarterPack"] == 2 * pack.Minimum and niaIn - niaOut == savedData(5001).Data.Cash,
+		"analytics: the Starter Pack's cash is reported (" .. tostring(niaFlows["+IAP/StarterPack"]) .. ")"
+	)
+
+	-- Otto comes back after 5 hours without Night Shift: the welcome-back
+	-- pop-up says what Night Shift would have paid, with a button to the shop.
+	local now = Runtime.Epoch + math.floor(Runtime.Now())
+	local function away(userId: number, playTime: number)
+		store["Player_" .. userId] = {
+			Data = {
+				Cash = 0,
+				Rebirths = 2,
+				Owned = { A_Dropper1 = true },
+				LastSeen = now - 5 * 3600,
+				StarterPack = userId == 5002,
+				Stats = { PlayTime = playTime },
+			},
+		}
+	end
+	away(5002, 7200)
+	local otto = Runtime.AddPlayer({ Name = "Otto", UserId = 5002, Client = true })
+	Runtime.AdvanceUntil(function()
+		return #remotesTo(otto, "OfflineEarnings") > 0
+	end, 30)
+	Runtime.Advance(1)
+	local sent = remotesTo(otto, "OfflineEarnings")[1]
+	local paid, withNightShift = sent and sent.Args[1], sent and sent.Args[3]
+	local offline = Config.Offline
+	local ratio = (5 * offline.NightShiftRate) / (offline.FreeMaxHours * offline.FreeRate)
+	expect(
+		type(paid) == "number" and type(withNightShift) == "number" and math.abs(withNightShift / paid - ratio) < 0.01,
+		string.format("the server works out what Night Shift would have paid (%s, paid %s)", tostring(withNightShift), tostring(paid))
+	)
+	local popup = gui(otto).Notifications:FindFirstChild("Popup")
+	expect(
+		popup and findText(popup, "With Night Shift this would have been " .. string.gsub(Format.Money(withNightShift or 0), "%p", "%%%0")),
+		"the welcome-back pop-up says so"
+	)
+	local see = popup and popup:FindFirstChild("Extra")
+	expect(see ~= nil, "and has a button to see Night Shift")
+	prompts = #Runtime.Prompts
+	Runtime.Click(see)
+	Runtime.Advance(0.5)
+	local nightCard = card(otto, "NightShift")
+	local ottoShop = panel(otto, "Shop")
+	expect(
+		gui(otto).Notifications:FindFirstChild("Popup") == nil and ottoShop.Visible and nightCard.Parent.Visible and nightCard.LayoutOrder == -1,
+		"which closes the pop-up and opens the shop on the Night Shift card"
+	)
+	expect(#Runtime.Prompts == prompts, "without opening a purchase window")
+	expect(otto:GetAttribute("Founder") == true and not card(otto, "StarterPack").Visible, "(Otto bought the Starter Pack before: he is a Founder, and the shop doesn't offer it again)")
+	Runtime.RemovePlayer(otto)
+	Runtime.Advance(3)
+
+	-- Not for a player who owns Night Shift, not in a player's first minutes
+	-- in the game, and not while Roblox hasn't said whether they own it.
+	Runtime.OwnedPasses[5003] = { [TEST_IDS.NightShift] = true }
+	away(5003, 7200)
+	away(5004, 120)
+	local pam = Runtime.AddPlayer({ Name = "Pam", UserId = 5003 })
+	local quin = Runtime.AddPlayer({ Name = "Quin", UserId = 5004 })
+	Runtime.AdvanceUntil(function()
+		return #remotesTo(pam, "OfflineEarnings") > 0 and #remotesTo(quin, "OfflineEarnings") > 0
+	end, 30)
+	local pamSent = remotesTo(pam, "OfflineEarnings")[1]
+	local quinSent = remotesTo(quin, "OfflineEarnings")[1]
+	expect(pamSent and pamSent.Args[1] > 0 and pamSent.Args[3] == nil, "an owner of Night Shift gets no offer")
+	expect(quinSent and quinSent.Args[1] > 0 and quinSent.Args[3] == nil, "nor does a player in their first 5 minutes of play")
+	away(5005, 7200)
+	Runtime.PassOutageUntil = math.huge
+	local rae = Runtime.AddPlayer({ Name = "Rae", UserId = 5005 })
+	Runtime.AdvanceUntil(function()
+		return #remotesTo(rae, "OfflineEarnings") > 0
+	end, 120)
+	local raeSent = remotesTo(rae, "OfflineEarnings")[1]
+	expect(raeSent and raeSent.Args[1] > 0 and raeSent.Args[3] == nil, "nor a player Roblox hasn't said owns it or not")
+	Runtime.PassOutageUntil = 0
+
+	noUnexpectedWarnings("shop_offers", { "Could not check pass" })
+	report("shop_offers")
 end)
 
 scenario("datastores", function()

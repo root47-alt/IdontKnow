@@ -275,7 +275,24 @@ local function payOffline(player: Player, data: Logic.PlayerData, leaving: boole
 	end
 	if amount >= 1 then
 		TycoonService.Refresh(player)
-		Net.Event("OfflineEarnings"):FireClient(player, amount, seconds)
+		-- What Night Shift would have paid, for players who are sure not to own
+		-- it and are past their first minutes in the game. The welcome-back
+		-- pop-up says so once, with a button to the shop.
+		local withNightShift: number? = nil
+		if
+			not TycoonService.HasPass(player, "NightShift")
+			and Config.GamePasses.NightShift.Id ~= 0
+			and MarketService.PassKnown(player, "NightShift")
+			and data.Stats.PlayTime >= Config.Offers.MinMinutesPlayed * 60
+		then
+			local better = offlineAmount(pending, ctx, function(key)
+				return key == "NightShift" or MarketService.HasConfirmedPass(player, key)
+			end)
+			if better > amount then
+				withNightShift = better
+			end
+		end
+		Net.Event("OfflineEarnings"):FireClient(player, amount, seconds, withNightShift)
 	end
 	if seconds > 0 then
 		MarketService.TopUpLater(player, {

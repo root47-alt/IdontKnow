@@ -21,46 +21,91 @@ local player = Players.LocalPlayer
 
 local Shop = {}
 
+-- Prices come from Roblox only (MarketplaceService:GetProductInfoAsync). A
+-- price can differ by country, so the number in Config is never shown: it
+-- could disagree with Roblox's own purchase window. Until Roblox answers, the
+-- button shows PRICE_UNKNOWN.
+local PRICE_UNKNOWN = "R$ ..."
+-- Seconds between tries while Roblox doesn't answer: 2, 4, 8... After
+-- PRICE_TRIES tries in a row the item is only asked about again when the shop
+-- opens (a wrong ID in Config never answers).
+local PRICE_RETRY_FIRST = 2
+local PRICE_TRIES = 6
+local PRICE_REOPEN_GAP = 10 -- seconds between tries started by opening the shop
+
 local priceCache: { [string]: number } = {}
+local asking: { [string]: boolean } = {}
+local lastAsked: { [string]: number } = {}
 
 type Card = {
 	Key: string,
 	IsPass: boolean,
 	Info: any,
+	Frame: Frame,
+	Order: number,
+	Outline: UIStroke,
 	PriceButton: TextButton,
 	RewardLabel: TextLabel?,
+	CoverLabel: TextLabel?,
 }
 
 local cards: { Card } = {}
+local showTab: ((passes: boolean) -> ())? = nil
+local featured: Card? = nil -- the card Shop.OpenOn put first
 
+local function cacheKeyOf(card: Card): string
+	return (if card.IsPass then "pass" else "product") .. tostring(card.Info.Id)
+end
+
+-- Asks Roblox for the card's price until it answers or PRICE_TRIES tries
+-- have failed, waiting longer each time.
 local function fetchPrice(card: Card)
 	local id = card.Info.Id
 	if id == 0 then
 		return
 	end
-	local cacheKey = (if card.IsPass then "pass" else "product") .. tostring(id)
-	if priceCache[cacheKey] then
+	local cacheKey = cacheKeyOf(card)
+	if priceCache[cacheKey] or asking[cacheKey] then
 		return
 	end
+	asking[cacheKey] = true
 	task.spawn(function()
-		local ok, info = pcall(function()
-			return MarketplaceService:GetProductInfoAsync(id, if card.IsPass then Enum.InfoType.GamePass else Enum.InfoType.Product)
-		end)
-		if ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
-			priceCache[cacheKey] = info.PriceInRobux
-			Shop.Refresh()
+		local delay = PRICE_RETRY_FIRST
+		for try = 1, PRICE_TRIES do
+			lastAsked[cacheKey] = os.clock()
+			local ok, info = pcall(function()
+				return MarketplaceService:GetProductInfoAsync(id, if card.IsPass then Enum.InfoType.GamePass else Enum.InfoType.Product)
+			end)
+			if ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
+				priceCache[cacheKey] = info.PriceInRobux
+				break
+			end
+			if try < PRICE_TRIES then
+				task.wait(delay)
+				delay *= 2
+			end
 		end
+		asking[cacheKey] = nil
+		Shop.Refresh()
 	end)
 end
 
+-- Opening the shop asks again about prices Roblox hasn't given yet.
+local function fetchMissingPrices()
+	local now = os.clock()
+	for _, card in cards do
+		if now - (lastAsked[cacheKeyOf(card)] or -math.huge) >= PRICE_REOPEN_GAP then
+			fetchPrice(card)
+		end
+	end
+end
+
 local function priceText(card: Card): string
-	local id = card.Info.Id
-	if id == 0 then
+	if card.Info.Id == 0 then
 		return "Soon"
 	end
-	local cacheKey = (if card.IsPass then "pass" else "product") .. tostring(id)
-	local price = priceCache[cacheKey] or card.Info.SuggestedPrice
-	return " R$ " .. Format.Commas(price)
+	local price = priceCache[cacheKeyOf(card)]
+	return if price then " R$ " .. Format.Commas(price) else PRICE_UNKNOWN
 end
 
 function Shop.Refresh()
@@ -70,7 +115,12 @@ function Shop.Refresh()
 	if type(boost) == "number" and boost > 0 then
 		incomeNumber /= Config.Economy.BoostMultiplier -- rewards are worked out without the boost
 	end
+	local rebirthPrice = player:GetAttribute("RebirthPrice")
 	for _, card in cards do
+		if card.Info.OneTime then
+			-- The Starter Pack: only while the server says it is on offer.
+			card.Frame.Visible = player:GetAttribute("StarterPackOffered") == true
+		end
 		if card.IsPass and player:GetAttribute("Pass_" .. card.Key) == true then
 			Components.SetText(card.PriceButton, "OWNED ✔")
 			Components.Recolor(card.PriceButton, Theme.Colors.Gray)
@@ -88,6 +138,12 @@ function Shop.Refresh()
 			if info.IncomeMinutes then
 				local amount = Logic.CashPackAmount(info, incomeNumber)
 				Components.SetText(reward, "Get " .. Format.Money(amount) .. " now!")
+				-- Cash is for rebirths in the end, and a rebirth takes what is left
+				-- over: say how far this pack goes towards the next one.
+				local cover = card.CoverLabel
+				if cover then
+					Components.SetText(cover, Format.RebirthCover(amount, if type(rebirthPrice) == "number" then rebirthPrice else 0))
+				end
 			elseif info.BoostSeconds then
 				Components.SetText(reward, "Lasts " .. Format.Time(info.BoostSeconds))
 			end
@@ -169,7 +225,7 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 	frame.LayoutOrder = order
 	frame.BackgroundColor3 = Theme.Colors.PanelAlt
 	Components.Corner(frame, 16)
-	Components.Stroke(frame, 3)
+	local outline = Components.Stroke(frame, 3)
 	frame.Parent = parent
 
 	Components.Label({ Parent = frame, Text = info.Icon, Size = layout.IconSize, Position = layout.IconPosition, TextSize = 46 })
@@ -196,9 +252,23 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 		Fit = true,
 	})
 	local rewardLabel: TextLabel? = nil
+	local coverLabel: TextLabel? = nil
+	if not isPass and info.IncomeMinutes then
+		coverLabel = Components.Label({
+			Parent = frame,
+			Name = "Cover",
+			Text = "",
+			Size = UDim2.new(1, -16, 0, 20),
+			Position = UDim2.new(0, 8, 1, -104),
+			TextSize = 16,
+			Color = Theme.Colors.GrayDark,
+			Fit = true,
+		})
+	end
 	if not isPass then
 		rewardLabel = Components.Label({
 			Parent = frame,
+			Name = "Reward",
 			Text = "",
 			Size = layout.RewardSize,
 			Position = layout.RewardPosition,
@@ -225,11 +295,58 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 		Key = key,
 		IsPass = isPass,
 		Info = info,
+		Frame = frame,
+		Order = order,
+		Outline = outline,
 		PriceButton = button,
 		RewardLabel = rewardLabel,
+		CoverLabel = coverLabel,
 	}
 	table.insert(cards, card)
 	fetchPrice(card)
+end
+
+-- Puts the featured card back in its place.
+local function unfeature()
+	local card = featured
+	if card then
+		featured = nil
+		card.Frame.LayoutOrder = card.Order
+		card.Outline.Color = Theme.Colors.Outline
+		card.Outline.Thickness = 3
+	end
+end
+
+-- Opens the shop on one item: its tab, with its card first and outlined in
+-- gold. Only the shop opens. Roblox's purchase window still takes a tap on the
+-- card's price button.
+function Shop.OpenOn(key: string)
+	local panel = Shop.Panel
+	local index = 0
+	for i, each in cards do
+		if each.Key == key then
+			index = i
+		end
+	end
+	if not panel or index == 0 then
+		return
+	end
+	local card = cards[index]
+	unfeature()
+	card.Frame.LayoutOrder = -1
+	card.Outline.Color = Theme.Colors.Gold
+	card.Outline.Thickness = 6
+	if showTab then
+		showTab(card.IsPass)
+	end
+	local list = card.Frame.Parent
+	if list and list:IsA("ScrollingFrame") then
+		list.CanvasPosition = Vector2.zero
+	end
+	if not panel.IsOpen() then
+		panel.Open()
+	end
+	featured = card
 end
 
 local function sortedKeys(source: { [string]: any }): { string }
@@ -287,6 +404,7 @@ function Shop.Start()
 		Components.Recolor(passTab, if passes then Theme.Colors.Purple else Theme.Colors.Gray)
 		Components.Recolor(productTab, if passes then Theme.Colors.Gray else Theme.Colors.Purple)
 	end
+	showTab = show
 	passTab = Components.Button({
 		Parent = tabs,
 		Text = "⭐ Game Passes",
@@ -316,7 +434,18 @@ function Shop.Start()
 		makeCard(productList, key, (Config.Products :: any)[key], false, i)
 	end
 
-	panel.OnOpen(Shop.Refresh)
+	panel.OnOpen(function()
+		unfeature() -- (Shop.OpenOn features its card after opening)
+		fetchMissingPrices()
+		Shop.Refresh()
+	end)
+	Hud.OpenShop = Shop.OpenOn
+	player:GetAttributeChangedSignal("StarterPackOffered"):Connect(Shop.Refresh)
+	player:GetAttributeChangedSignal("RebirthPrice"):Connect(function()
+		if panel.IsOpen() then
+			Shop.Refresh()
+		end
+	end)
 	for key in Config.GamePasses :: { [string]: Config.GamePassInfo } do
 		player:GetAttributeChangedSignal("Pass_" .. key):Connect(Shop.Refresh)
 	end

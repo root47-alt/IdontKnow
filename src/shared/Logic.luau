@@ -56,6 +56,9 @@ export type PlayerData = {
 	-- watching a video ad is allowed.
 	AdReadyAt: number,
 	Receipts: { string },
+	-- The one-time Starter Pack has been bought (it comes with the Founder
+	-- name tag, and the shop stops offering it).
+	StarterPack: boolean,
 	Settings: Settings,
 	Stats: Stats,
 	-- The onboarding funnel steps reported to Roblox's analytics, one bit
@@ -150,6 +153,7 @@ function Logic.NewData(now: number): PlayerData
 		BoostSeconds = 0,
 		AdReadyAt = 0,
 		Receipts = {},
+		StarterPack = false,
 		Settings = { Music = true, Sounds = true, Guide = true },
 		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
 		Funnel = 0,
@@ -282,6 +286,7 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 			end
 		end
 	end
+	data.StarterPack = raw.StarterPack == true
 	if type(raw.Settings) == "table" then
 		for _, key in Logic.SETTING_KEYS do
 			local v = raw.Settings[key]
@@ -619,6 +624,16 @@ end
 
 function Logic.CashPackAmount(product: Config.ProductInfo, income: number): number
 	return Logic.IncomeReward(income, product.IncomeMinutes, product.Minimum)
+end
+
+-- Whether the shop offers this player the one-time Starter Pack: not at the
+-- very start (after the first rebirth or some minutes of play), and never
+-- once it has been bought.
+function Logic.StarterPackOffered(data: PlayerData): boolean
+	if data.StarterPack then
+		return false
+	end
+	return data.Rebirths >= 1 or data.Stats.PlayTime >= Config.Offers.StarterPackMinutes * 60
 end
 
 -- A copy of what sets the income (the factory and rebirths), for working a

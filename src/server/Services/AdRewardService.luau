@@ -37,6 +37,16 @@ local playing: { [Player]: boolean } = {}
 local shownAt: { [Player]: number } = {}
 local warned = false
 
+-- After a try that played no video to the end, the player's next try waits a
+-- little (os.clock() time in retryAt), and longer each time Roblox's ad
+-- service fails outright. Without this, a client asking over and over would
+-- have the server ask Roblox for an ad every time.
+local RETRY_SECONDS = 8
+local ERROR_RETRY_SECONDS = 30
+local ERROR_RETRY_MAX_SECONDS = 5 * 60
+local retryAt: { [Player]: number } = {}
+local errorsInARow: { [Player]: number } = {}
+
 -- The developer product a watched ad gives, if its Id has been set.
 function AdRewardService.RewardProduct(): Config.ProductInfo?
 	local product = (Config.Products :: any)[Config.Ads.Reward] :: Config.ProductInfo?
@@ -88,6 +98,9 @@ local function onWatchAd(player: Player): (boolean, string)
 	if wait > 0 then
 		return false, "Your next free video is ready in " .. Format.Time(math.ceil(wait)) .. "."
 	end
+	if (retryAt[player] or 0) > os.clock() then
+		return false, "Give it a moment, then try again!"
+	end
 	playing[player] = true
 	local started = Workspace:GetServerTimeNow()
 	shownAt[player] = started
@@ -105,6 +118,19 @@ local function onWatchAd(player: Player): (boolean, string)
 	end)
 	playing[player] = nil
 	local completed = ok and result == Enum.ShowAdResult.ShowCompleted
+	if player.Parent == Players then
+		if completed then
+			retryAt[player] = nil
+			errorsInARow[player] = nil
+		elseif ok then
+			retryAt[player] = os.clock() + RETRY_SECONDS
+			errorsInARow[player] = nil
+		else
+			local errors = (errorsInARow[player] or 0) + 1
+			errorsInARow[player] = errors
+			retryAt[player] = os.clock() + math.min(ERROR_RETRY_MAX_SECONDS, ERROR_RETRY_SECONDS * 2 ^ (errors - 1))
+		end
+	end
 	if completed then
 		AdRewardService.Rewarded(player)
 	elseif player.Parent == Players then
@@ -149,6 +175,8 @@ function AdRewardService.Start()
 		readyAt[player] = nil
 		playing[player] = nil
 		shownAt[player] = nil
+		retryAt[player] = nil
+		errorsInARow[player] = nil
 	end)
 end
 

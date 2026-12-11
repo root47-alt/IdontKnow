@@ -287,18 +287,26 @@ function Notify.CashPopup(amount: number)
 end
 
 -- Modal message with one button.
-function Notify.Popup(title: string, body: string, buttonText: string?)
+export type PopupExtra = {
+	Text: string,
+	OnClick: () -> (),
+}
+
+-- `extra`: a second, smaller button above the main one (the pop-up grows to
+-- hold it). Either button closes the pop-up.
+function Notify.Popup(title: string, body: string, buttonText: string?, extra: PopupExtra?)
+	local more = if extra then 80 else 0 -- room for a longer text and the second button
 	local frame = Instance.new("Frame")
 	frame.Name = "Popup"
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Position = UDim2.fromScale(0.5, 0.5)
-	frame.Size = UDim2.fromOffset(520, 300)
+	frame.Size = UDim2.fromOffset(520, 300 + more)
 	frame.BackgroundColor3 = Theme.Colors.Panel
 	frame.Active = true
 	frame.ZIndex = 40
 	Components.Corner(frame, 22)
 	Components.Stroke(frame, 4)
-	Components.AutoScale(frame, { Fit = Vector2.new(520, 300) })
+	Components.AutoScale(frame, { Fit = Vector2.new(520, 300 + more) })
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 70)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -310,13 +318,31 @@ function Notify.Popup(title: string, body: string, buttonText: string?)
 	Components.Label({
 		Parent = frame,
 		Text = body,
-		Size = UDim2.new(1, -40, 0, 130),
+		Size = UDim2.new(1, -40, 0, if extra then 156 else 130),
 		Position = UDim2.fromOffset(20, 80),
 		TextSize = 26,
 		Color = Theme.Colors.TextDark,
 		Wrapped = true,
 		ZIndex = 41,
+		Fit = extra ~= nil,
 	})
+	if extra then
+		Components.Button({
+			Parent = frame,
+			Name = "Extra",
+			Text = extra.Text,
+			Size = UDim2.fromOffset(320, 48),
+			Position = UDim2.new(0.5, 0, 1, -94),
+			AnchorPoint = Vector2.new(0.5, 1),
+			Color = Theme.Colors.Purple,
+			TextSize = 24,
+			ZIndex = 42,
+			OnClick = function()
+				frame:Destroy()
+				extra.OnClick()
+			end,
+		})
+	end
 	Components.Button({
 		Parent = frame,
 		Text = buttonText or "Awesome!",
@@ -452,20 +478,39 @@ function Notify.Start()
 		Sound.Play("Collect")
 		Notify.CashPopup(amount)
 	end)
-	Net.Event("OfflineEarnings").OnClientEvent:Connect(function(amount: number, seconds: number)
+	-- The Night Shift line shows at most once a visit.
+	local nightShiftOffered = false
+	Net.Event("OfflineEarnings").OnClientEvent:Connect(function(amount: number, seconds: number, withNightShift: number?)
 		local where = if player:GetAttribute("Pass_AutoCollect")
 			then "It's already in your wallet!"
 			else "It's waiting for you at your collector!"
-		Notify.Popup(
-			"Welcome back!",
-			string.format(
-				"Your factory made %s while you were away (%s).\n%s",
-				Format.Money(amount),
-				Format.Time(seconds),
-				where
-			),
-			"Let's go!"
+		local body = string.format(
+			"Your factory made %s while you were away (%s).\n%s",
+			Format.Money(amount),
+			Format.Time(seconds),
+			where
 		)
+		-- The server sends what Night Shift would have paid only for players
+		-- who don't own it and are past their first minutes in the game.
+		local extra: PopupExtra? = nil
+		local openShop = Hud.OpenShop
+		if
+			not nightShiftOffered
+			and openShop
+			and type(withNightShift) == "number"
+			and withNightShift > amount
+			and player:GetAttribute("Pass_NightShift") ~= true
+		then
+			nightShiftOffered = true
+			body ..= "\nWith Night Shift this would have been " .. Format.Money(withNightShift) .. "."
+			extra = {
+				Text = "🌙 See Night Shift",
+				OnClick = function()
+					openShop("NightShift")
+				end,
+			}
+		end
+		Notify.Popup("Welcome back!", body, "Let's go!", extra)
 	end)
 	Net.Event("Rebirthed").OnClientEvent:Connect(function(who: Player, rebirths: number)
 		if who == player then

@@ -53,7 +53,7 @@ The shop is already built into the game (🛒 button). Each item shows **Soon**
 until you create it on Roblox and paste its ID into the game's settings file.
 
 1. Creator Dashboard → your game → **Monetization → Passes**: create these 5
-   passes. **Developer Products**: create these 4 products. You can upload any
+   passes. **Developer Products**: create these 5 products. You can upload any
    square picture as an image.
 2. Copy each item's **ID number**.
 3. In Studio, open **ReplicatedStorage → Shared → Config** and paste each ID
@@ -66,25 +66,48 @@ until you create it on Roblox and paste its ID into the game's settings file.
 | 2x Cash | Doubles all income forever | 199 R$ |
 | Auto Collect | Cash goes straight to the wallet | 149 R$ |
 | Turbo Droppers | Droppers work 50% faster | 129 R$ |
-| VIP | +20% cash, gold [VIP] chat tag, VIP name tag | 249 R$ |
+| VIP | +20% cash, gold [VIP] chat tag, VIP name tag | 149 R$ |
 | Night Shift | Earn 60% offline for up to 12 h (instead of 25% for 2 h) | 99 R$ |
 
-| Developer product (buy again and again) | What it gives | Suggested price |
+| Developer product | What it gives | Suggested price |
 | --- | --- | --- |
+| Starter Pack (once per player) | 30 minutes of 2x cash, 10 minutes of income (at least $10,000) and a "Founder" name tag to keep | 99 R$ |
 | Bucket of Cash | 10 minutes of income | 25 R$ |
 | Barrel of Cash | 1 hour of income | 99 R$ |
 | Vault of Cash | 6 hours of income | 399 R$ |
 | 2x Boost (30 min) | Double cash for 30 minutes | 49 R$ |
 
-Cash packs scale with the player's income, so they stay worth buying all game long.
+The cash packs and the boost can be bought again and again. The Starter Pack
+shows in the shop after a player's first rebirth or 15 minutes of play, and
+goes away once they buy it. It has no countdown and no made-up discount.
+
+Cash packs scale with the player's income, so they stay worth buying all game
+long. A rebirth takes the cash a player has left, so each pack's card says
+how far it goes ("Covers 40% of your next rebirth").
+The shop only shows the price Roblox gives it ("R$ ..." until it answers).
+Roblox can set a different price in each country, so the prices above are
+only what to type in when you create the items.
 Purchases are saved safely: a player is never charged without getting the item,
 and never gets an item twice for one payment.
 
-You also earn **Premium Payouts** automatically when Roblox Premium members play,
-and Premium members get +10% cash in game (a reason for them to stay).
+The game makes two offers in the moment, each at most once a visit and never
+in a player's first 5 minutes: a line on the welcome-back pop-up saying what
+Night Shift would have earned, and a "tap for more" hint on the boost timer
+as it runs out. Both only open the shop. Roblox's purchase window opens only
+when a player taps a price.
+
+You also earn from Roblox's **Creator Rewards** (they replaced Premium Payouts
+in July 2025). The *Daily Engagement Reward* pays you 5 Robux a day for each
+player who spends Robux on Roblox, when your game is one of the first three
+they play that day and they play it for 10 minutes or more. The *Audience
+Expansion Reward* pays 35% of what a new or returning Roblox user spends
+(their first $100, for 60 days) when they arrive through your Share Link; it
+needs an ID-verified account and 100+ daily players on average. Roblox holds
+both for 60 days. See LAUNCH_CHECKLIST.md, steps 3 and 4.
+Premium members still get +10% cash in game.
 
 **Video ads (optional):** players can choose to watch a short video ad for a
-free Bucket of Cash (once every 10 minutes), and Roblox pays you for every ad
+free Bucket of Cash (once every 30 minutes), and Roblox pays you for every ad
 watched to the end. The 📺 button is already in the game. It stays hidden until
 Roblox serves your game ads, which takes about 2,000 visitors a month and a
 switch in the Creator Dashboard (see LAUNCH_CHECKLIST.md, step 3b). Roblox
@@ -101,7 +124,7 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
   Members get +10% cash and a "Join our group" button appears in Settings.
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
-  `Config.Gifts`, `Config.Offline` and `Config.Ads`. Machine prices are in `Shared → Catalog`.
+  `Config.Gifts`, `Config.Offline`, `Config.Ads` and `Config.Offers`. Machine prices are in `Shared → Catalog`.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
 
 ## How a session plays
@@ -113,7 +136,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   per friend, up to +50%) and global leaderboards bring players back.
 - **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
   start again each visit, so sessions run longer. Roblox ranks games partly
-  on play time, and Premium Payouts follow it too. Tune them in `Config.Gifts`.
+  on play time, and its Daily Engagement Reward counts players who stay 10
+  minutes or more. Tune them in `Config.Gifts`.
 - These rewards are sized to what the player is saving for: minutes of the
   income of their best factory (the one from before their last rebirth
   counts, so a reward is never $0 just after a rebirth), kept between two

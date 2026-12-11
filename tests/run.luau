@@ -747,6 +747,63 @@ test("Cash packs scale with income but respect minimums", function()
 	eq(Logic.CashPackAmount(boost, 100), 0)
 end)
 
+test("Cash packs say how far they go towards the next rebirth", function()
+	eq(Format.RebirthCover(1000, 300000), "Less than 1% of your next rebirth")
+	eq(Format.RebirthCover(3000, 300000), "Covers 1% of your next rebirth")
+	eq(Format.RebirthCover(27000, 300000), "Covers 9% of your next rebirth")
+	eq(Format.RebirthCover(132000, 300000), "Covers 40% of your next rebirth", "rounded down to a step of 5%")
+	eq(Format.RebirthCover(299999, 300000), "Covers 95% of your next rebirth", "never rounded up to a whole rebirth")
+	eq(Format.RebirthCover(300000, 300000), "Covers 100% of your next rebirth")
+	eq(Format.RebirthCover(300001, 300000), "More than your next rebirth")
+	eq(Format.RebirthCover(0, 300000), "")
+	eq(Format.RebirthCover(1000, 0), "", "no rebirth price known yet")
+	eq(Format.RebirthCover(0 / 0, 300000), "")
+	eq(Format.Translatable(Format.RebirthCover(132000, 300000)), true)
+end)
+
+test("The Starter Pack is offered late, once, and survives a bad save", function()
+	local pack = Config.Products.StarterPack
+	truthy(pack.OneTime and pack.BoostSeconds == 30 * 60 and (pack.Minimum or 0) >= 10000, "what the Starter Pack holds")
+	eq(pack.IncomeMinutes, Config.Products.CashSmall.IncomeMinutes, "its cash is a Bucket's worth of income")
+	for key, info in Config.Products do
+		truthy(key == "StarterPack" or not info.OneTime, key .. " is not a one-time product")
+	end
+	local d = Logic.NewData(0)
+	eq(d.StarterPack, false)
+	eq(Logic.StarterPackOffered(d), false, "not to a brand-new player")
+	d.Stats.PlayTime = Config.Offers.StarterPackMinutes * 60
+	eq(Logic.StarterPackOffered(d), true, "after 15 minutes of play")
+	d.Stats.PlayTime = 0
+	d.Rebirths = 1
+	eq(Logic.StarterPackOffered(d), true, "or after the first rebirth")
+	d.StarterPack = true
+	eq(Logic.StarterPackOffered(d), false, "never once bought")
+	eq(Logic.Reconcile({ StarterPack = true }, 0).StarterPack, true)
+	for _, garbage in { "yes", 1, {}, 0 / 0 } do
+		eq(Logic.Reconcile({ StarterPack = garbage }, 0).StarterPack, false, "garbage is not a purchase")
+	end
+	eq(Logic.Reconcile({}, 0).StarterPack, false, "an older save")
+end)
+
+test("Monetization settings keep to Roblox's rules", function()
+	-- A video ad's reward must be a product the shop also sells, and must not
+	-- unbalance the economy: no more than a third of the income it stands for.
+	local reward = Config.Products[Config.Ads.Reward]
+	truthy(reward and reward.IncomeMinutes and not reward.OneTime, "the ad reward is a cash pack")
+	truthy(Config.Ads.CooldownSeconds >= 3 * reward.IncomeMinutes * 60, "an ad's cash is at most a third of the income in its wait")
+	-- A free gift opens when a visit reaches 10 minutes, the play time Roblox's
+	-- Daily Engagement Reward counts. (The biggest ones still come later, so
+	-- staying beats rejoining for the early gifts again.)
+	local atTen = false
+	for _, gift in Config.Gifts do
+		atTen = atTen or gift.Minutes == 10
+	end
+	truthy(atTen, "a gift opens at 10 minutes")
+	-- VIP gives the least cash of the cash passes, so it isn't the dearest.
+	truthy(Config.GamePasses.VIP.SuggestedPrice < Config.GamePasses.DoubleCash.SuggestedPrice, "VIP costs less than 2x Cash")
+	truthy(Config.Offers.MinMinutesPlayed >= 5, "no offers in the first 5 minutes")
+end)
+
 test("Badges", function()
 	local d = Logic.NewData(0)
 	truthy(Logic.BadgeEarned("Welcome", d))

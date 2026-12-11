@@ -657,6 +657,13 @@ function MarketService.WaitForPassChecks(player: Player, onSlow: (() -> ())?): b
 	return player.Parent == Players
 end
 
+-- Whether Roblox has said if the player owns this pass. False while it is
+-- quiet about it, so nothing is offered to someone who may already own it.
+function MarketService.PassKnown(player: Player, key: string): boolean
+	local unknown = unknownPasses[player]
+	return unknown ~= nil and unknown[key] == nil
+end
+
 -- Call after paying a reward worked out from the player's income. If Roblox
 -- has not yet said whether they own some of request.Passes, or a purchase of
 -- one is being confirmed, the player is paid the difference once it says they
@@ -820,6 +827,14 @@ local function grantProduct(
 	if product.BoostSeconds then
 		data.BoostSeconds += product.BoostSeconds
 		table.insert(parts, Format.Time(product.BoostSeconds) .. " of 2x cash")
+	end
+	if product.OneTime then
+		-- The Starter Pack: its cash and boost are given each time it is paid
+		-- for, the Founder tag once (TycoonService.Refresh shows it).
+		if not data.StarterPack then
+			table.insert(parts, "the Founder name tag")
+		end
+		data.StarterPack = true
 	end
 	return table.concat(parts, " + ")
 end

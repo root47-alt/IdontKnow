@@ -31,6 +31,9 @@ export type ProductInfo = {
 	Minimum: number?,
 	-- Boosts: seconds of 2x cash added to the player's boost timer.
 	BoostSeconds: number?,
+	-- Sold once per player: the shop hides it once bought. It also gives the
+	-- permanent "Founder" name tag.
+	OneTime: boolean?,
 }
 
 export type BadgeInfo = {
@@ -120,7 +123,7 @@ Config.GamePasses = {
 		Name = "VIP",
 		Description = "+20% cash, a gold VIP chat tag and a VIP name tag!",
 		Icon = "👑",
-		SuggestedPrice = 249,
+		SuggestedPrice = 149,
 		Order = 4,
 	} :: GamePassInfo,
 	NightShift = {
@@ -134,6 +137,20 @@ Config.GamePasses = {
 }
 
 Config.Products = {
+	-- One per player. The shop shows it after the first rebirth or
+	-- Config.Offers.StarterPackMinutes of play, and hides it once bought.
+	StarterPack = {
+		Id = 0,
+		Name = "Starter Pack",
+		Description = "30 min of 2x cash, a pile of cash and a Founder name tag to keep!",
+		Icon = "🎁",
+		SuggestedPrice = 99,
+		Order = 0,
+		IncomeMinutes = 10,
+		Minimum = 10_000,
+		BoostSeconds = 30 * 60,
+		OneTime = true,
+	} :: ProductInfo,
 	CashSmall = {
 		Id = 0,
 		Name = "Bucket of Cash",
@@ -187,8 +204,11 @@ Config.Ads = {
 	-- The developer product a watched ad gives. Roblox requires one that is also
 	-- sold in the shop, and its Id above must be set.
 	Reward = "CashSmall",
-	-- How long a player waits between ad rewards.
-	CooldownSeconds = 10 * 60,
+	-- How long a player waits between ad rewards. Roblox's rules say an ad's
+	-- reward must not inflate the game's currency or unbalance its economy:
+	-- ten minutes of income every 30 minutes is a third more cash at most. A
+	-- shorter wait gets close to a free 2x Cash pass.
+	CooldownSeconds = 30 * 60,
 	-- Optional: a Placement ID from Monetization → Ads → Placements, to see
 	-- this button's results on their own in the Creator Dashboard.
 	PlacementId = 0,
@@ -280,9 +300,10 @@ Config.Daily = {
 
 -- Free gifts for playing: each session a gift opens after each of these
 -- minutes of play. They start again when the player rejoins, which keeps
--- sessions going (and Premium Payouts follow play time). Later gifts are
--- worth much more than early ones, so staying always beats rejoining for the
--- first gifts again (tests/run.luau checks that).
+-- sessions going: Roblox's Creator Rewards pay for players who spend Robux on
+-- Roblox and play here for 10 minutes or more that day (the Daily Engagement
+-- Reward). Later gifts are worth much more than early ones, so staying always
+-- beats rejoining for the first gifts again (tests/run.luau checks that).
 Config.Gifts = {
 	{ Minutes = 2, IncomeMinutes = 0.5, FloorShare = 0.0002, CapShare = 0.002 },
 	{ Minutes = 5, IncomeMinutes = 0.5, FloorShare = 0.0004, CapShare = 0.004 },
@@ -293,6 +314,22 @@ Config.Gifts = {
 	{ Minutes = 45, IncomeMinutes = 2, FloorShare = 0.008, CapShare = 0.12 },
 	{ Minutes = 60, IncomeMinutes = 3, FloorShare = 0.015, CapShare = 0.25, BoostSeconds = 5 * 60 },
 } :: { GiftReward }
+
+-- Shop offers shown in the moment (the Night Shift line on the welcome-back
+-- pop-up, the "tap for more" hint on the boost timer). Each shows at most once
+-- a visit, never to a player who owns the item, and only opens the shop:
+-- Roblox's purchase window never opens by itself.
+Config.Offers = {
+	-- No offer before a player has played this long (in total for the
+	-- welcome-back pop-up, which only shows as a visit starts; this visit for
+	-- the boost timer).
+	MinMinutesPlayed = 5,
+	-- The boost timer's hint shows when this little of the boost is left.
+	BoostHintSeconds = 60,
+	-- The Starter Pack shows in the shop after the first rebirth or this many
+	-- minutes of play in total.
+	StarterPackMinutes = 15,
+}
 
 -- Codes live on the server only: ServerScriptService → Server → Codes.
 

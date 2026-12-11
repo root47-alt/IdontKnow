@@ -16,7 +16,7 @@ Net.Events = {
 	"CashPopup", -- server -> client: (amount: number)
 	"ItemBuilt", -- server -> client: (itemId: string)
 	"Rebirthed", -- server -> all: (player: Player, rebirths: number)
-	"OfflineEarnings", -- server -> client: (amount: number, seconds: number)
+	"OfflineEarnings", -- server -> client: (amount: number, seconds: number, withNightShift: number?)
 	"Announce", -- server -> all: (text: string)
 	"ChangeSetting", -- client -> server: (key: string, value: boolean)
 	"RecheckGroup", -- client -> server: ()

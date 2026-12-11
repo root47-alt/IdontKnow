@@ -537,8 +537,15 @@ end
 -- Free Cash: a reward for watching a short video ad (see AdRewardService)
 ---------------------------------------------------------------------------
 
+-- Roblox asks games to check for an ad as close as possible to showing one,
+-- not all the time. So: one check early in a visit decides whether the button
+-- shows at all, then a check each time the window opens and one right before a
+-- video plays. Only while Roblox has no ad just now (no fill) is it asked
+-- again in the background, and then rarely.
 local AD_FIRST_CHECK = 45 -- seconds into a visit before the button can first show
-local AD_RETRY = 120 -- seconds between checks while Roblox has no ad to show
+local AD_RETRY = 300 -- seconds between background checks while Roblox has no ad to show
+local AD_FRESH = 5 -- an answer this new isn't asked for again when the window opens
+local AD_ASK_AGAIN = 10 -- seconds before the Watch button asks again after "no ad"
 
 -- What Roblox says about showing this player a video ad now: "ready",
 -- "later" (none to show just now) or "never" (Roblox doesn't show ads to this
@@ -614,7 +621,8 @@ local function buildVideo(screen: ScreenGui)
 	local checking = false
 	local busy = false
 	local readyAt = 0 -- server time of the next ad reward (the "AdReadyAt" attribute)
-	local nextCheck = AD_FIRST_CHECK -- os.clock() of the next availability check
+	local nextCheck = AD_FIRST_CHECK -- os.clock() of the next background check
+	local lastChecked = -math.huge -- os.clock() of Roblox's last answer
 
 	local function waitLeft(): number
 		return math.max(0, readyAt - Workspace:GetServerTimeNow())
@@ -664,7 +672,8 @@ local function buildVideo(screen: ScreenGui)
 		if answer == "ready" then
 			everReady = true
 		end
-		nextCheck = os.clock() + AD_RETRY
+		lastChecked = os.clock()
+		nextCheck = lastChecked + AD_RETRY
 	end
 
 	-- Asks Roblox whether it has an ad for this player, and when to ask again.
@@ -688,7 +697,22 @@ local function buildVideo(screen: ScreenGui)
 		Color = Theme.Colors.Gray,
 		TextSize = 28,
 		OnClick = function()
-			if busy or checking or waitLeft() > 0 or availability ~= "ready" then
+			if busy then
+				return
+			end
+			-- A tap while Roblox is still answering the window's own check
+			-- (it opened a moment ago) waits for that answer.
+			busy = true
+			while checking do
+				task.wait(0.1)
+			end
+			busy = false
+			if waitLeft() > 0 or (availability ~= "ready" and availability ~= "later") then
+				return
+			end
+			if availability == "later" and os.clock() - lastChecked < AD_ASK_AGAIN then
+				-- Roblox has just said it has no ad: don't ask again on every tap.
+				Notify.Toast("No video is ready right now. Try again in a little while!", "info")
 				return
 			end
 			-- Roblox's answer is good for one ad only, so ask again right before playing.
@@ -701,13 +725,10 @@ local function buildVideo(screen: ScreenGui)
 				Notify.Toast("No video is ready right now. Try again in a little while!", "info")
 				return
 			end
+			-- After a video the wait starts. Roblox is asked for the next ad when
+			-- the window opens again and right before that video, not before.
 			local ok, message = ask("WatchAd")
 			busy = false
-			if ok then
-				-- Roblox has a new ad to find before this one could show again.
-				availability = "later"
-				nextCheck = os.clock() + 5
-			end
 			refresh()
 			if message ~= "" then
 				Notify.Toast(message, if ok then "reward" else "info")
@@ -719,7 +740,13 @@ local function buildVideo(screen: ScreenGui)
 		readyAt = num("AdReadyAt")
 		refresh()
 	end)
-	panel.OnOpen(refresh)
+	panel.OnOpen(function()
+		refresh()
+		-- The player is about to choose a video: see what Roblox has now.
+		if not busy and waitLeft() <= 0 and os.clock() - lastChecked >= AD_FRESH then
+			task.spawn(check)
+		end
+	end)
 	Hud.AddMenuButton("Video", "📺", "Video", Theme.Colors.Red, 8, function()
 		Components.Toggle(panel)
 	end)
@@ -729,7 +756,10 @@ local function buildVideo(screen: ScreenGui)
 	task.spawn(function()
 		while availability ~= "never" do
 			task.wait(1)
-			if not busy and waitLeft() <= 0 and os.clock() >= nextCheck then
+			-- In the background only before Roblox's first answer and while its
+			-- last one was "no ad right now".
+			local asks = availability == "unknown" or availability == "later"
+			if asks and not busy and waitLeft() <= 0 and os.clock() >= nextCheck then
 				check()
 			end
 			refresh()

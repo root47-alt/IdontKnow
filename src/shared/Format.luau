@@ -80,6 +80,24 @@ function Format.Multiplier(x: number): string
 	return "x" .. trimZeros(string.format("%.2f", x))
 end
 
+-- What a cash pack is worth next to the player's next rebirth, which is what
+-- cash is for in the end (and a rebirth takes the cash that is left). Rounded
+-- down, and in steps of 5% from 10% up, so it never promises too much and
+-- there are few different texts to translate.
+function Format.RebirthCover(amount: number, rebirthPrice: number): string
+	if rebirthPrice <= 0 or amount ~= amount or amount <= 0 then
+		return ""
+	end
+	local percent = amount / rebirthPrice * 100
+	if percent > 100 then
+		return "More than your next rebirth"
+	elseif percent < 1 then
+		return "Less than 1% of your next rebirth"
+	end
+	local shown = if percent >= 10 then math.floor(percent / 5) * 5 else math.floor(percent)
+	return string.format("Covers %d%% of your next rebirth", shown)
+end
+
 -- Whether Roblox's automatic translation (turned on in the Creator Dashboard)
 -- may translate a text players see. Not if it shows an amount of cash or a
 -- time ("$1.5K", "R$ 99", "4m 30s", "4:30"): each new value would be another

@@ -65,9 +65,17 @@ allowance) and lets Roblox translate everything else.
 
 ## 3. Turn on earning (20 minutes)
 
-- [ ] Create the 5 **game passes** and 4 **developer products** listed in
+- [ ] Create the 5 **game passes** and 5 **developer products** listed in
       README.md (suggested prices are there). Paste each ID into Config, then
-      publish again.
+      publish again. The **Starter Pack** is a developer product like the
+      others (99 R$): the game itself sells it once per player.
+- [ ] Leave **Free Trials** off for these passes for now (it is a switch on
+      each pass, off by default for new passes). When a trial starts, Roblox
+      tells the game the pass was bought and that the player owns it, so the
+      game would thank the player and announce a purchase that hasn't
+      happened yet.
+- [ ] Leave **regional pricing** as Roblox sets it. The shop shows the price
+      Roblox gives each player, so it always matches Roblox's purchase window.
 - [ ] Play once in Studio and look at the **Output** window. A message like
       *"Game pass VIP (id …) does not exist"* or *"… could not be checked while
       the others could"* means that ID in Config is wrong: copy it again from
@@ -83,12 +91,26 @@ allowance) and lets Roblox translate everything else.
       Output shows *"Could not award badge …"*, check that ID and that the
       badge is enabled.
 - [ ] Optional: enable **paid private servers** (around 50–100 R$/month). Tycoon
-      fans like playing alone with friends.
+      fans like playing alone with friends. Keep them paid, and pick the
+      price once: changing it later cancels every player's subscription.
 - [ ] Optional: create a **Roblox group** and put its ID in `Config.GroupId`.
       Members get +10% cash, which grows the group you can announce updates to.
 
-Roblox also pays **Premium Payouts** automatically, based on how long Premium
-members play, so keeping players around earns money even without purchases.
+Roblox also pays **Creator Rewards** (they replaced Premium Payouts on 24
+July 2025; see Creator Hub docs → *Creator Rewards*), so keeping players
+around earns money even without purchases in your game:
+
+- **Daily Engagement Reward**: 5 Robux a day for each *Active Spender* (a
+  player who has spent about $10 or more on Roblox in the last 60 days),
+  when your game is one of the first three they play that day and they
+  play it for 10 minutes or more in total. This is why the game's biggest
+  free gift opens at 10 minutes.
+- **Audience Expansion Reward**: 35% of what a new or returning Roblox user
+  spends on Roblox (their first $100, for 60 days) when they arrive
+  through your **Share Link** (a direct link or a search for your game also
+  counts). You need an ID-verified account, and the game needs 100 or more
+  daily players on average over those 60 days.
+- Roblox holds both rewards for 60 days before they reach your balance.
 
 ## 3b. Turn on video ads (once you have about 2,000 visitors a month)
 
@@ -106,24 +128,36 @@ players Roblox doesn't show ads to (for example under-13s).
       Roblox gives a product the game also sells as the ad's reward.
 - [ ] Creator Dashboard → your game → **Monetization → Ads → Settings** →
       *Rewarded Video* → turn on **Serving enabled**.
+- [ ] On the same page, **Select the reward**: pick the **Bucket of Cash**.
+      It must be the product Config → `Ads.Reward` names.
+- [ ] Turn **Exclude your most likely purchasers from Rewarded Video Ads**
+      on, so players who tend to buy see the shop, not ads.
 - [ ] Optional: **Monetization → Ads → Placements** → *Create placement*, then
       paste its Placement ID into Config → `Ads.PlacementId` to see the
       button's results on their own.
 - [ ] Optional: tune it in Config → `Ads`. You can pick another product as the
-      reward, or change the wait between videos (10 minutes to start).
-      *Exclude your most likely purchasers* in the same settings page keeps
-      ads away from players who tend to buy.
+      reward (select the same one in the Creator Dashboard), or change the
+      wait between videos (30 minutes to start). Keep the wait long: Roblox's
+      rules say an ad's reward must not inflate the game's currency or
+      unbalance its economy, and 10 minutes of income every 10 minutes would
+      be a free 2x Cash pass.
 
 ## 4. Get the first players (week 1)
 
 Roblox mostly recommends games that keep players playing and coming back, so
 the first goal is good numbers from a small, steady stream of players.
 
+- [ ] Make a **Share Link** for the game (Creator Hub docs → *Creator
+      Rewards* says how) and use it everywhere you point people at the game.
+      New and returning Roblox users who arrive through it earn you the
+      Audience Expansion Reward (step 3). Its results are under Creator
+      Dashboard → Analytics → **Share Links**.
 - [ ] Share the game with friends and ask them to play **together** (the friend
       bonus rewards this, and the in-game **Invite** button makes it one tap).
 - [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
       going from empty to full, a rebirth celebration, a "how fast can I
-      rebirth" challenge. Put a code in the caption (e.g. `GOOEY`).
+      rebirth" challenge. Put your Share Link in every video's description
+      or profile, and a code in the caption (e.g. `GOOEY`).
 - [ ] Post new codes regularly (ServerScriptService → Server → Codes). They give people a reason to
       return and to follow your group or socials.
 - [ ] **Paid, optional:** Roblox **Ads Manager** sponsored ads and search ads.
@@ -135,7 +169,7 @@ the first goal is good numbers from a small, steady stream of players.
 | Number | What it tells you | A good first target |
 | --- | --- | --- |
 | Day-1 retention | Did new players come back the next day? | 10%+ |
-| Average session length | Is the early game fun? | 12+ minutes |
+| Average session length | Is the early game fun? | 12+ minutes (the Daily Engagement Reward needs 10) |
 | Thumbnail click-through | Do people click the game when they see it? | Try other thumbnails if it's low |
 | Paying users / revenue per user | Are the shop prices right? | Compare after a price change |
 
@@ -148,7 +182,7 @@ game is published and people play; the charts can take a day to fill in.
   visit: a player who comes back carries on from the step they reached).
   Where the numbers drop most is the step to make easier.
 - **Economy**: where the cash comes from (factory income, daily rewards, free
-  gifts, codes, cash packs, video ads) and where it goes (each machine,
+  gifts, codes, cash packs and the Starter Pack, video ads) and where it goes (each machine,
   rebirths).
 - **Explore** (custom events): rebirths (with the minutes played to reach each
   level), daily reward streak days, free gifts opened and codes redeemed.

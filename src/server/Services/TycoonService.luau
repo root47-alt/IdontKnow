@@ -156,7 +156,9 @@ local function updateNameTag(player: Player)
 	nameLabel.Text = if vip then "👑 " .. player.DisplayName else player.DisplayName
 	nameLabel.TextColor3 = if vip then Color3.fromRGB(255, 215, 70) else Color3.new(1, 1, 1)
 	local rebirths = if data then data.Rebirths else 0
-	info.Text = if rebirths > 0 then "♻️ Rebirth " .. tostring(rebirths) else "🟢 Slime Rookie"
+	local rank = if rebirths > 0 then "♻️ Rebirth " .. tostring(rebirths) else "🟢 Slime Rookie"
+	-- Starter Pack buyers keep a Founder tag next to their rank.
+	info.Text = if data and data.StarterPack then "🏅 Founder · " .. rank else rank
 	info.AutoLocalize = Format.Translatable(info.Text)
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
@@ -184,6 +186,12 @@ function TycoonService.Refresh(player: Player)
 	player:SetAttribute("BonusPercent", Logic.BonusPercent(ctx))
 	player:SetAttribute("FriendsInServer", ctx.FriendsInServer)
 	player:SetAttribute("OwnsEverything", Logic.OwnsEverything(data))
+	-- The shop shows the Starter Pack only while it is on offer.
+	player:SetAttribute("StarterPackOffered", Logic.StarterPackOffered(data))
+	if data.StarterPack and player:GetAttribute("Founder") ~= true then
+		player:SetAttribute("Founder", true)
+		updateNameTag(player)
+	end
 	PlotService.SetBank(player, data.Bank)
 	local rebirthValue, cashValue = ensureLeaderstats(player)
 	rebirthValue.Value = data.Rebirths
