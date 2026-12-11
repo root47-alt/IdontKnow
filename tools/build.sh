@@ -58,5 +58,10 @@ lune run tests/run.luau
 step "Verifying the place file"
 lune run tools/verify_place.luau "$PLACE"
 
+if [ "${SKIP_PLAYTESTS:-0}" != "1" ]; then
+	step "Playtests (simulated servers and players; takes a few minutes, SKIP_PLAYTESTS=1 skips)"
+	lune run tests/playtest.luau
+fi
+
 cp "$PLACE" SlimeFactoryTycoon.rbxl
 step "Done: SlimeFactoryTycoon.rbxl is ready to open in Roblox Studio"

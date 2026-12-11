@@ -109,6 +109,12 @@ for _, inst in scripts do
 		check(remote and remote:IsA("RemoteFunction"), inst:GetFullName() .. " uses missing RemoteFunction " .. name)
 		remoteUses += 1
 	end
+	-- Menus call RemoteFunctions through a small helper: ask("Name", ...).
+	for name in string.gmatch(source, '[^%w_]ask%("([%w_]+)"') do
+		local remote = remotes and remotes:FindFirstChild(name)
+		check(remote and remote:IsA("RemoteFunction"), inst:GetFullName() .. " asks missing RemoteFunction " .. name)
+		remoteUses += 1
+	end
 end
 
 check(requireCount >= 50, "the require check matched too few calls; is its pattern still right?")

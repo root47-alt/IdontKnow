@@ -6,10 +6,14 @@
 	between servers can never have two copies of their save open at once (the
 	classic way tycoon progress gets duplicated or wiped).
 
-	Saved value format: { Data = PlayerData, Lock = { JobId, Time }? }
+	Saved value format: { Data = PlayerData, Lock = { JobId, Session, Time }? }
+	Every play session gets its own Session id, so even a player who rejoins
+	the same server cannot have an old and a new copy fighting each other.
 
-	In Studio without "Enable Studio Access to API Services" the game still runs;
-	progress just is not saved (players are told so).
+	On a live server a save that cannot be loaded means the player is asked to
+	rejoin (playing on a blank save would look like a wipe). In Studio without
+	"Enable Studio Access to API Services" the game still runs; progress just
+	is not saved (players are told so).
 ]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -21,31 +25,44 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Logic = require(Shared:WaitForChild("Logic"))
+local Net = require(Shared:WaitForChild("Net"))
 
 type PlayerData = Logic.PlayerData
 
 type Profile = {
 	Player: Player,
 	Key: string,
+	Session: string,
 	Data: PlayerData,
 	Persistent: boolean,
 	Saving: boolean,
+	Releasing: boolean,
 	Released: boolean,
+	LastSeenAtLoad: number,
 }
 
 local DataService = {}
 
+local IS_STUDIO = RunService:IsStudio()
+
+-- Seconds to wait before each attempt to save a leaving player (about a minute in total).
+local RELEASE_DELAYS = { 0, 3, 6, 10, 15, 25 }
+
 local profiles: { [Player]: Profile } = {}
 local loading: { [Player]: boolean } = {}
+-- Saves this server is still loading or releasing, by key. A rejoining player
+-- waits for these so they never load an older copy than the one being saved.
+local busyKeys: { [string]: number } = {}
 local loadedCallbacks: { (Player, PlayerData, boolean) -> () } = {}
 local releasingCallbacks: { (Player, PlayerData) -> () } = {}
 
-local jobId = if RunService:IsStudio() or game.JobId == "" then "studio-" .. HttpService:GenerateGUID(false) else game.JobId
+local jobId = if IS_STUDIO or game.JobId == "" then "studio-" .. HttpService:GenerateGUID(false) else game.JobId
 
 local store: DataStore? = nil
 local storeWorking = true
 
-local function isAccessError(message: string): boolean
+-- Studio refuses DataStore requests unless API access is turned on.
+local function isStudioAccessError(message: string): boolean
 	local lower = string.lower(message)
 	return string.find(lower, "403", 1, true) ~= nil
 		or string.find(lower, "studio", 1, true) ~= nil
@@ -64,7 +81,9 @@ local function getStore(): DataStore?
 		store = result
 	else
 		warn("[DataService] DataStores unavailable:", result)
-		storeWorking = false
+		if IS_STUDIO then
+			storeWorking = false
+		end
 	end
 	return store
 end
@@ -73,64 +92,88 @@ local function keyFor(player: Player): string
 	return "Player_" .. tostring(player.UserId)
 end
 
--- Returns: data (or nil), persistent?
-local function loadAsync(player: Player): (PlayerData?, boolean)
-	local ds = getStore()
-	if not ds then
-		return Logic.Reconcile(nil, os.time()), false
+local function markBusy(key: string, delta: number)
+	local count = (busyKeys[key] or 0) + delta
+	busyKeys[key] = if count > 0 then count else nil
+end
+
+-- Returns: data (or nil), persistent?, the LastSeen time stored in the save.
+local function loadAsync(player: Player, key: string, session: string): (PlayerData?, boolean, number)
+	if not getStore() then
+		return Logic.Reconcile(nil, os.time()), false, 0
 	end
-	local key = keyFor(player)
 	local attempts = Config.Data.LoadRetries
+	local toldWaiting = false
 	for attempt = 1, attempts do
+		local ds = getStore()
+		if not ds then
+			return Logic.Reconcile(nil, os.time()), false, 0
+		end
 		local loaded: PlayerData? = nil
+		local lastSeen = 0
 		local lockedElsewhere = false
 		local steal = attempt == attempts
 		local ok, err = pcall(function()
 			ds:UpdateAsync(key, function(saved: any)
+				-- UpdateAsync may run this more than once: start clean every time.
+				loaded = nil
+				lockedElsewhere = false
 				local now = os.time()
 				if type(saved) == "table" and type(saved.Lock) == "table" and not steal then
 					local lock = saved.Lock
-					if
-						lock.JobId ~= jobId
-						and type(lock.Time) == "number"
-						and now - lock.Time < Config.Data.SessionLockSeconds
-					then
+					local recent = type(lock.Time) == "number" and now - lock.Time < Config.Data.SessionLockSeconds
+					if recent and lock.JobId ~= jobId then
 						lockedElsewhere = true
 						return nil
 					end
 				end
 				local data = Logic.Reconcile(if type(saved) == "table" then saved.Data else nil, now)
 				loaded = data
-				return { Data = data, Lock = { JobId = jobId, Time = now } }
+				lastSeen = data.LastSeen
+				return { Data = data, Lock = { JobId = jobId, Session = session, Time = now } }
 			end)
 		end)
 		if ok and loaded then
-			return loaded, true
+			return loaded, true, lastSeen
 		end
 		if not ok then
 			local message = tostring(err)
 			warn(string.format("[DataService] Load attempt %d for %s failed: %s", attempt, player.Name, message))
-			if isAccessError(message) then
+			if IS_STUDIO and isStudioAccessError(message) then
 				storeWorking = false
 				store = nil
-				return Logic.Reconcile(nil, os.time()), false
+				return Logic.Reconcile(nil, os.time()), false, 0
 			end
 		end
 		if player.Parent ~= Players then
-			return nil, false
+			return nil, false, 0
 		end
-		-- Either the request failed or the save is still open on another server
-		-- (usually because the player just switched servers). Wait and retry.
-		task.wait(if lockedElsewhere then 4 + attempt * 2 else 2 * attempt)
-		if player.Parent ~= Players then
-			return nil, false
+		if lockedElsewhere and not toldWaiting then
+			toldWaiting = true
+			Net.Event("Notify"):FireClient(player, "Loading your save... it was still open in another server.", "info")
+		end
+		if attempt < attempts then
+			-- Either the request failed or the save is still open on another
+			-- server (usually because the player just switched servers).
+			task.wait(if lockedElsewhere then 4 + attempt * 2 else 2 * attempt)
+			if player.Parent ~= Players then
+				return nil, false, 0
+			end
 		end
 	end
-	return nil, false
+	if IS_STUDIO then
+		warn("[DataService] Could not load " .. player.Name .. "'s save in Studio, playing without saving.")
+		return Logic.Reconcile(nil, os.time()), false, 0
+	end
+	return nil, false, 0
 end
 
+-- Writes the save. With release = true the session lock is given up too.
 local function saveAsync(profile: Profile, release: boolean): boolean
 	if not profile.Persistent then
+		if release then
+			profile.Released = true
+		end
 		return true
 	end
 	local ds = getStore()
@@ -148,34 +191,68 @@ local function saveAsync(profile: Profile, release: boolean): boolean
 	local lockLost = false
 	local ok, err = pcall(function()
 		ds:UpdateAsync(profile.Key, function(saved: any)
-			if type(saved) == "table" and type(saved.Lock) == "table" and saved.Lock.JobId ~= jobId then
+			lockLost = false
+			local lock = if type(saved) == "table" then saved.Lock else nil
+			if type(lock) ~= "table" or lock.Session ~= profile.Session then
+				-- Another session (on this server or another) owns the save now.
 				lockLost = true
 				return nil
 			end
-			local lock = if release then nil else { JobId = jobId, Time = os.time() }
-			return { Data = profile.Data, Lock = lock }
+			local newLock = if release then nil else { JobId = jobId, Session = profile.Session, Time = os.time() }
+			return { Data = profile.Data, Lock = newLock }
 		end)
 	end)
 	profile.Saving = false
-	if release or lockLost then
-		profile.Released = true
-	end
 	if not ok then
 		warn(string.format("[DataService] Save for %s failed: %s", profile.Player.Name, tostring(err)))
-		if release then
-			-- Keep the profile usable so BindToClose can retry once.
-			profile.Released = false
-		end
 		return false
 	end
 	if lockLost then
+		profile.Released = true
 		warn("[DataService] Session for " .. profile.Player.Name .. " was taken over by another server.")
 		if profile.Player.Parent == Players then
 			profile.Player:Kick("Your save was opened on another server. Please rejoin!")
 		end
 		return false
 	end
+	if release then
+		profile.Released = true
+	end
 	return true
+end
+
+-- Saves a leaving player and gives the save back, retrying for about a minute.
+local function releaseAsync(profile: Profile)
+	if profile.Releasing then
+		while not profile.Released and profile.Releasing do
+			task.wait(0.2)
+		end
+		return
+	end
+	profile.Releasing = true
+	markBusy(profile.Key, 1)
+	for _, callback in releasingCallbacks do
+		local ok, err = pcall(callback, profile.Player, profile.Data)
+		if not ok then
+			warn("[DataService] Releasing callback error:", err)
+		end
+	end
+	for _, delay in RELEASE_DELAYS do
+		if delay > 0 then
+			task.wait(delay)
+		end
+		if profile.Released or saveAsync(profile, true) then
+			break
+		end
+	end
+	if not profile.Released then
+		warn("[DataService] Could not save " .. profile.Player.Name .. " after several tries.")
+	end
+	profile.Releasing = false
+	markBusy(profile.Key, -1)
+	if profiles[profile.Player] == profile then
+		profiles[profile.Player] = nil
+	end
 end
 
 local function onPlayerAdded(player: Player)
@@ -183,7 +260,21 @@ local function onPlayerAdded(player: Player)
 		return
 	end
 	loading[player] = true
-	local data, persistent = loadAsync(player)
+	local key = keyFor(player)
+	-- Rejoined this same server? Wait until the previous session is saved.
+	local waited = 0
+	while busyKeys[key] and player.Parent == Players and waited < 75 do
+		task.wait(0.5)
+		waited += 0.5
+	end
+	if player.Parent ~= Players then
+		loading[player] = nil
+		return
+	end
+	markBusy(key, 1)
+	local session = HttpService:GenerateGUID(false)
+	local data, persistent, lastSeen = loadAsync(player, key, session)
+	markBusy(key, -1)
 	loading[player] = nil
 	if not data then
 		if player.Parent == Players then
@@ -193,18 +284,21 @@ local function onPlayerAdded(player: Player)
 	end
 	local profile: Profile = {
 		Player = player,
-		Key = keyFor(player),
+		Key = key,
+		Session = session,
 		Data = data,
 		Persistent = persistent,
 		Saving = false,
+		Releasing = false,
 		Released = false,
+		LastSeenAtLoad = lastSeen,
 	}
+	profiles[player] = profile
 	if player.Parent ~= Players then
 		-- Left while loading: give the save straight back.
-		saveAsync(profile, true)
+		releaseAsync(profile)
 		return
 	end
-	profiles[player] = profile
 	data.Stats.Joins += 1
 	if data.FirstJoin <= 0 then
 		data.FirstJoin = os.time()
@@ -218,26 +312,8 @@ end
 
 local function onPlayerRemoving(player: Player)
 	local profile = profiles[player]
-	if not profile then
-		return
-	end
-	for _, callback in releasingCallbacks do
-		local ok, err = pcall(callback, player, profile.Data)
-		if not ok then
-			warn("[DataService] Releasing callback error:", err)
-		end
-	end
-	local saved = saveAsync(profile, true)
-	if saved or not profile.Persistent then
-		profiles[player] = nil
-	else
-		-- One more try shortly after; BindToClose also retries leftovers.
-		task.delay(5, function()
-			if profiles[player] == profile then
-				saveAsync(profile, true)
-				profiles[player] = nil
-			end
-		end)
+	if profile and not profile.Released then
+		releaseAsync(profile)
 	end
 end
 
@@ -267,6 +343,13 @@ function DataService.IsPersistent(player: Player): boolean
 	return profile ~= nil and profile.Persistent
 end
 
+-- When the player was last seen before this session (for offline earnings).
+-- Unlike Data.LastSeen this does not change when the game saves.
+function DataService.GetLastSeenAtLoad(player: Player): number
+	local profile = profiles[player]
+	return if profile then profile.LastSeenAtLoad else 0
+end
+
 -- Saves immediately (used after Robux purchases). Returns true on success.
 function DataService.SaveNow(player: Player): boolean
 	local profile = profiles[player]
@@ -279,7 +362,7 @@ end
 function DataService.OnLoaded(callback: (Player, PlayerData, boolean) -> ())
 	table.insert(loadedCallbacks, callback)
 	for player, profile in profiles do
-		if not profile.Released then
+		if not profile.Released and not profile.Releasing then
 			task.spawn(callback, player, profile.Data, profile.Persistent)
 		end
 	end
@@ -300,8 +383,13 @@ function DataService.Start()
 	task.spawn(function()
 		while true do
 			task.wait(Config.Data.AutosaveSeconds)
-			for player, profile in profiles do
-				if not profile.Released and player.Parent == Players then
+			-- Copy first: players can join while this loop waits between saves.
+			local list: { Profile } = {}
+			for _, profile in profiles do
+				table.insert(list, profile)
+			end
+			for _, profile in list do
+				if not profile.Released and not profile.Releasing and profile.Player.Parent == Players then
 					task.spawn(saveAsync, profile, false)
 					task.wait(1)
 				end
@@ -310,21 +398,24 @@ function DataService.Start()
 	end)
 
 	game:BindToClose(function()
-		local pending = 0
-		for player, profile in profiles do
+		local pending: { Profile } = {}
+		for _, profile in profiles do
 			if not profile.Released then
-				pending += 1
-				task.spawn(function()
-					for _, callback in releasingCallbacks do
-						pcall(callback, player, profile.Data)
-					end
-					saveAsync(profile, true)
-					pending -= 1
-				end)
+				table.insert(pending, profile)
+				task.spawn(releaseAsync, profile)
 			end
 		end
 		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		while os.clock() < deadline do
+			local done = true
+			for _, profile in pending do
+				if not profile.Released and profile.Persistent then
+					done = false
+				end
+			end
+			if done then
+				break
+			end
 			task.wait(0.2)
 		end
 	end)

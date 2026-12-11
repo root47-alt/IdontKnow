@@ -133,7 +133,7 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 		Text = info.Description,
 		Size = UDim2.new(1, -20, 0, 70),
 		Position = UDim2.fromOffset(10, 104),
-		TextSize = 17,
+		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
 		Wrapped = true,
 		YAlign = Enum.TextYAlignment.Top,

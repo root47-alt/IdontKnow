@@ -263,7 +263,8 @@ local function onRebirth(player: Player): (boolean, string)
 end
 
 local function onChangeSetting(player: Player, key: unknown, value: unknown)
-	if type(key) ~= "string" or type(value) ~= "boolean" then
+	-- Check the key before using it anywhere (it comes from the client).
+	if type(key) ~= "string" or type(value) ~= "boolean" or not table.find(Logic.SETTING_KEYS, key) then
 		return
 	end
 	if not rateLimit(player, "Setting" .. key, 0.2) then
@@ -292,7 +293,7 @@ local function onDataLoaded(player: Player, data: PlayerData, persistent: boolea
 		TycoonService.Notify(
 			player,
 			"Progress is NOT being saved (Studio: turn on Game Settings > Security > Studio Access to API Services).",
-			"error"
+			"alert"
 		)
 	end
 end
@@ -346,9 +347,15 @@ function TycoonService.Start()
 			for _, player in Players:GetPlayers() do
 				local data = DataService.Get(player)
 				if data and PlotService.GetPlot(player) then
-					local ctx = TycoonService.GetContext(player)
-					Logic.Tick(data, ctx, dt, TycoonService.HasPass(player, "AutoCollect"))
-					TycoonService.Refresh(player)
+					-- One player's problem must never stop everyone's income.
+					local ok, err = pcall(function()
+						local ctx = TycoonService.GetContext(player)
+						Logic.Tick(data, ctx, dt, TycoonService.HasPass(player, "AutoCollect"))
+						TycoonService.Refresh(player)
+					end)
+					if not ok then
+						warn("[TycoonService] Income tick failed for " .. player.Name .. ": " .. tostring(err))
+					end
 				end
 			end
 		end

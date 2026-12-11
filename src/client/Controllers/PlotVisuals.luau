@@ -46,6 +46,19 @@ end
 -- Build animation
 ---------------------------------------------------------------------------
 
+-- Floors, belts and other wide flat parts: a player may be standing right
+-- where they appear, so they fade in place instead of dropping in.
+local function isWideAndFlat(part: BasePart): boolean
+	local cf, size = part.CFrame, part.Size
+	local height = math.abs(cf.RightVector.Y) * size.X
+		+ math.abs(cf.UpVector.Y) * size.Y
+		+ math.abs(cf.LookVector.Y) * size.Z
+	local footprint = size.X * size.Y * size.Z / math.max(height, 0.05)
+	return height <= 1.5 and footprint >= 24
+end
+
+local BUILD_TIME = 0.35
+
 local function animateBuild(model: Instance)
 	local parts: { BasePart } = {}
 	for _, d in model:GetDescendants() do
@@ -57,15 +70,29 @@ local function animateBuild(model: Instance)
 	for i, part in parts do
 		local targetCF = part.CFrame
 		local targetT = part.Transparency
+		local collide = part.CanCollide
 		-- Parts holding attachments stay put (the slime visuals read them).
-		if not part:FindFirstChildOfClass("Attachment") then
+		local drop = not part:FindFirstChildOfClass("Attachment") and not isWideAndFlat(part)
+		if drop then
 			part.CFrame = targetCF + Vector3.new(0, 4, 0)
 		end
+		-- No collisions while animating, so nothing shoves the player around.
+		part.CanCollide = false
 		part.Transparency = 1
 		local delayTime = math.min(0.6, i * 0.015)
 		task.delay(delayTime, function()
-			local info = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-			TweenService:Create(part, info, { CFrame = targetCF, Transparency = targetT }):Play()
+			local info = TweenInfo.new(BUILD_TIME, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			local goal: { [string]: any } = { Transparency = targetT }
+			if drop then
+				goal.CFrame = targetCF
+			end
+			TweenService:Create(part, info, goal):Play()
+			task.delay(BUILD_TIME + 0.05, function()
+				if part.Parent then
+					part.CFrame = targetCF
+					part.CanCollide = collide
+				end
+			end)
 		end)
 		center = if center then center:Lerp(targetCF.Position, 1 / i) else targetCF.Position
 	end
@@ -151,7 +178,9 @@ local function ensureBeam(): (Beam?, Attachment?)
 	if not fromAttachment or fromAttachment.Parent ~= root then
 		local a = Instance.new("Attachment")
 		a.Name = "GuideFrom"
-		a.Position = Vector3.new(0, -2, 0)
+		-- A beam curves along its attachments' X axis: point it up so the
+		-- guide arcs over the ground instead of swinging sideways.
+		a.CFrame = CFrame.new(0, -2, 0) * CFrame.Angles(0, 0, math.rad(90))
 		a.Parent = root
 		fromAttachment = a
 	end

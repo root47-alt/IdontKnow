@@ -1,0 +1,706 @@
+--[[
+	Headless playtests: the real place file and the game's real server and
+	client scripts, run on tests/runtime/Runtime.luau with simulated players.
+
+	    lune run tests/playtest.luau            -- every scenario
+	    lune run tests/playtest.luau basic      -- one scenario
+	    lune run tests/playtest.luau basic -v   -- with script output
+
+	Build the place first (tools/build.sh does both).
+]]
+
+local process = require("@lune/process")
+local roblox = require("@lune/roblox")
+local stdio = require("@lune/stdio")
+
+local Runtime = require("./runtime/Runtime")
+
+local Enum = roblox.Enum
+
+local PLACE = "build/SlimeFactoryTycoon.rbxl"
+local SAVE_STORE = "SlimeFactory_PlayerData_v1/global"
+
+local scenarios: { [string]: () -> () } = {}
+local order: { string } = {}
+local failures: { string } = {}
+local checks = 0
+
+local function scenario(name: string, fn: () -> ())
+	scenarios[name] = fn
+	table.insert(order, name)
+end
+
+local function expect(condition: any, message: string)
+	checks += 1
+	if not condition then
+		table.insert(failures, message)
+		print("  FAIL: " .. message .. string.format("  (t=%.1fs)", Runtime.Now()))
+	end
+end
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+
+local TEST_IDS = {
+	DoubleCash = 101,
+	AutoCollect = 102,
+	TurboDroppers = 103,
+	VIP = 104,
+	NightShift = 105,
+	CashSmall = 201,
+	CashMedium = 202,
+	CashLarge = 203,
+	Boost30 = 204,
+}
+
+type StartOptions = {
+	TestIds: boolean?,
+	GroupId: number?,
+	FrameTime: number?,
+	Studio: boolean?,
+	ApiAccess: boolean?,
+	Viewport: any?,
+}
+
+local function start(options: StartOptions?): any
+	local opts = options or {}
+	Runtime.Echo = table.find(process.args, "-v") ~= nil
+	Runtime.FrameTime = opts.FrameTime or 1 / 30
+	Runtime.IsStudio = opts.Studio == true
+	Runtime.StudioApiAccess = opts.ApiAccess
+	if opts.Viewport then
+		Runtime.ViewportSize = opts.Viewport
+	end
+	local game = Runtime.Load(PLACE)
+	local config = game.ReplicatedStorage.Shared.Config
+	local source = config.Source
+	if opts.TestIds then
+		source = string.gsub(source, "\n\t(%w+) = {\n\t\tId = 0,", function(key)
+			local id = TEST_IDS[key]
+			assert(id, "no test id for " .. key)
+			return "\n\t" .. key .. " = {\n\t\tId = " .. id .. ","
+		end)
+		for key, id in TEST_IDS do
+			Runtime.ProductInfo[id] = { Name = key, PriceInRobux = 99, Description = key }
+		end
+	end
+	if opts.GroupId then
+		source = string.gsub(source, "Config.GroupId = 0", "Config.GroupId = " .. opts.GroupId)
+	end
+	config.Source = source
+	Runtime.StartServer()
+	Runtime.Advance(1)
+	return game
+end
+
+local function plotOf(player: any): any
+	local id = player:GetAttribute("PlotId")
+	return id and Runtime.Game().Workspace.Plots:FindFirstChild("Plot" .. id)
+end
+
+local function button(player: any, itemId: string): any
+	local plot = plotOf(player)
+	return plot and plot.Buttons:FindFirstChild(itemId)
+end
+
+local function hasItem(player: any, itemId: string): boolean
+	local plot = plotOf(player)
+	return plot ~= nil and plot.Items:FindFirstChild(itemId) ~= nil
+end
+
+local function touchButton(player: any, itemId: string): boolean
+	local b = button(player, itemId)
+	if not b then
+		return false
+	end
+	Runtime.Touch(b.Pad, player)
+	Runtime.Advance(0.7)
+	return true
+end
+
+local function collect(player: any)
+	Runtime.Touch(plotOf(player).CollectPad, player)
+	Runtime.Advance(0.6)
+end
+
+local function cash(player: any): number
+	return player:GetAttribute("Cash") or 0
+end
+
+local function savedData(userId: number): any
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	local saved = store and store["Player_" .. userId]
+	return saved
+end
+
+local function remotesTo(player: any, name: string): { any }
+	local list = {}
+	for _, entry in Runtime.RemoteLog do
+		if entry.Remote == name and (entry.Player == player or entry.Direction == "toAll") then
+			table.insert(list, entry)
+		end
+	end
+	return list
+end
+
+local function gui(player: any): any
+	return player:FindFirstChild("PlayerGui")
+end
+
+local function findText(root: any, pattern: string, className: string?): any
+	for _, d in root:GetDescendants() do
+		if (className == nil or d:IsA(className)) and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then
+			if string.find(d.Text, pattern) then
+				return d
+			end
+		end
+	end
+	return nil
+end
+
+local function panel(player: any, titlePart: string): any
+	for _, d in gui(player):GetDescendants() do
+		if d:IsA("Frame") and string.find(d.Name, titlePart, 1, true) and string.sub(d.Name, -5) == "Panel" then
+			return d
+		end
+	end
+	return nil
+end
+
+local function menuButton(player: any, key: string): any
+	local hud = gui(player):FindFirstChild("HUD")
+	local menu = hud and hud:FindFirstChild("Menu")
+	return menu and menu:FindFirstChild(key)
+end
+
+local function toastShown(player: any, pattern: string): boolean
+	local screen = gui(player):FindFirstChild("Notifications")
+	return screen ~= nil and findText(screen, pattern) ~= nil
+end
+
+-- Buys the cheapest button the player can afford. Returns the item id.
+local function buyCheapest(player: any): string?
+	local plot = plotOf(player)
+	local best, bestPrice = nil, math.huge
+	for _, b in plot.Buttons:GetChildren() do
+		local price = b:GetAttribute("Price")
+		if price <= cash(player) and price < bestPrice then
+			best, bestPrice = b, price
+		end
+	end
+	if best then
+		local id = best.Name
+		Runtime.Touch(best.Pad, player)
+		Runtime.Advance(0.7)
+		return id
+	end
+	return nil
+end
+
+-- Plays like a sensible player: collect often, buy whatever is cheapest.
+local function playUntil(player: any, condition: () -> boolean, maxSeconds: number): boolean
+	local deadline = Runtime.Now() + maxSeconds
+	while Runtime.Now() < deadline do
+		if condition() then
+			return true
+		end
+		collect(player)
+		while buyCheapest(player) do
+		end
+		Runtime.Advance(3)
+	end
+	return condition()
+end
+
+local function report(name: string)
+	local errors = Runtime.Errors
+	local warnings = Runtime.Warnings
+	for _, e in errors do
+		print("  SCRIPT ERROR: " .. e)
+	end
+	for _, w in warnings do
+		print("  warning: " .. w)
+	end
+	expect(#errors == 0, name .. ": scripts raised " .. #errors .. " error(s)")
+	print(string.format("  %s", Runtime.Stats()))
+end
+
+local function noUnexpectedWarnings(name: string, allowed: { string }?)
+	for _, w in Runtime.Warnings do
+		local ok = false
+		for _, pattern in allowed or {} do
+			if string.find(w, pattern, 1, true) then
+				ok = true
+			end
+		end
+		expect(ok, name .. ": unexpected warning: " .. w)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Scenarios
+---------------------------------------------------------------------------
+
+scenario("basic", function()
+	-- The game exactly as shipped: no pass/product ids, no group.
+	local game = start()
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+
+	expect(alice:GetAttribute("DataLoaded") == true, "save loads on join")
+	expect(alice:GetAttribute("SavingEnabled") == true, "saving is enabled on a live server")
+	expect(plotOf(alice) ~= nil, "player gets a plot")
+	expect(hasItem(alice, "A_Line"), "starter conveyor is built")
+	expect(button(alice, "A_Dropper1") ~= nil, "free dropper button is shown")
+	expect(gui(alice):FindFirstChild("HUD") ~= nil, "HUD is created")
+	local leaderstats = alice:FindFirstChild("leaderstats")
+	expect(leaderstats and leaderstats:FindFirstChild("Cash") and leaderstats:FindFirstChild("Rebirths"), "leaderstats exist")
+	local sign = plotOf(alice):FindFirstChild("OwnerLabel", true)
+	expect(sign and string.find(sign.Text, "Alice", 1, true), "plot sign shows the owner")
+	local root = alice.Character and alice.Character.PrimaryPart
+	local spawnPad = plotOf(alice):FindFirstChild("Spawn")
+	expect(root and (root.CFrame.Position - spawnPad.CFrame.Position).Magnitude < 8, "character is moved to the plot")
+
+	-- The daily reward panel pops up by itself for a new player.
+	local daily = panel(alice, "Daily")
+	expect(daily and daily.Visible, "daily reward panel opens automatically")
+
+	-- First purchase: the free dropper.
+	touchButton(alice, "A_Dropper1")
+	expect(hasItem(alice, "A_Dropper1"), "free dropper is built after touching its button")
+	expect(button(alice, "A_Dropper1") == nil, "bought button disappears")
+	expect(button(alice, "A_Dropper2") ~= nil and button(alice, "Floor") ~= nil, "next buttons appear")
+	expect(#remotesTo(alice, "ItemBuilt") == 1, "client is told an item was built")
+
+	-- Income piles up on the plot until collected.
+	Runtime.Advance(20)
+	local bank = plotOf(alice):GetAttribute("Bank")
+	expect(bank and bank >= 15, "income piles up in the plot bank (got " .. tostring(bank) .. ")")
+	local padLabel = plotOf(alice).CollectPad.CollectGui.Amount
+	expect(string.find(padLabel.Text, "%$"), "collector shows the banked cash: " .. padLabel.Text)
+	collect(alice)
+	expect(cash(alice) >= 15, "collecting moves the bank into cash")
+	-- (income keeps ticking during the collect walk, so allow a little)
+	expect((plotOf(alice):GetAttribute("Bank") or 0) < 5, "bank is empty after collecting")
+	Runtime.Advance(0.5)
+	local amountLabel = gui(alice).HUD.Top.Cash.Amount
+	expect(string.find(amountLabel.Text, "%$%d"), "HUD shows cash: " .. amountLabel.Text)
+
+	-- Too poor for an item: nothing happens, player is told why.
+	touchButton(alice, "A_Upgrader1")
+	expect(not hasItem(alice, "A_Upgrader1"), "cannot buy items that are still locked")
+
+	-- Play for a few minutes.
+	playUntil(alice, function()
+		return hasItem(alice, "B_Line")
+	end, 12 * 60)
+	expect(hasItem(alice, "B_Line"), "second conveyor reached within 12 minutes of play")
+
+	-- Menus. (The daily window may still be open from joining: close it first.)
+	if daily.Visible then
+		Runtime.Click(daily:FindFirstChild("Close", true))
+		Runtime.Advance(0.5)
+	end
+	expect(not daily.Visible, "the X button closes a window")
+	Runtime.Click(menuButton(alice, "Daily"))
+	Runtime.Advance(0.5)
+	expect(daily.Visible, "daily menu button opens the panel")
+	local before = cash(alice)
+	Runtime.Click(findText(daily, "CLAIM!", "TextButton"))
+	Runtime.Advance(1)
+	expect(cash(alice) > before, "claiming the daily reward pays out")
+	expect(alice:GetAttribute("DailyReady") == false, "daily reward can't be claimed twice")
+	expect(findText(daily, "Come back later", "TextButton") ~= nil, "claim button changes after claiming")
+
+	Runtime.Click(menuButton(alice, "Codes"))
+	Runtime.Advance(0.5)
+	local codes = panel(alice, "Codes")
+	expect(codes.Visible and not daily.Visible, "opening a panel closes the other one")
+	local box = codes:FindFirstChild("CodeBox", true)
+	box.Text = "slime"
+	before = cash(alice)
+	Runtime.Click(findText(codes, "REDEEM", "TextButton"))
+	Runtime.Advance(1)
+	expect(cash(alice) > before, "redeeming SLIME pays out")
+	Runtime.Advance(2.5) -- the server only allows one redeem every 2 seconds
+	box.Text = "SLIME"
+	before = cash(alice)
+	Runtime.Click(findText(codes, "REDEEM", "TextButton"))
+	Runtime.Advance(1)
+	expect(cash(alice) == before or cash(alice) > before, "second redeem does not crash")
+	expect(toastShown(alice, "already"), "second redeem tells the player the code was used")
+
+	Runtime.Click(menuButton(alice, "Settings"))
+	Runtime.Advance(0.5)
+	local settings = panel(alice, "Settings")
+	Runtime.Click(findText(settings, "Sounds", "TextButton"))
+	Runtime.Advance(1)
+	expect(alice:GetAttribute("Setting_Sounds") == false, "sound setting is turned off")
+	Runtime.Click(findText(settings, "Sounds", "TextButton"))
+	Runtime.Advance(1)
+	expect(alice:GetAttribute("Setting_Sounds") == true, "sound setting is turned back on")
+
+	Runtime.Click(menuButton(alice, "Shop"))
+	Runtime.Advance(1)
+	local shop = panel(alice, "Shop")
+	expect(shop.Visible, "shop opens")
+	local soon = findText(shop, "Soon", "TextButton")
+	expect(soon ~= nil, "unconfigured passes say Soon")
+	Runtime.Click(soon)
+	Runtime.Advance(0.5)
+	expect(#Runtime.Prompts == 0, "no purchase prompt for unconfigured items")
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(0.5)
+	expect(not shop.Visible, "close button closes the panel")
+
+	Runtime.Click(menuButton(alice, "Rebirth"))
+	Runtime.Advance(0.5)
+	local rebirthPanel = panel(alice, "Rebirth")
+	expect(findText(rebirthPanel, "Need %$", "TextButton") ~= nil, "rebirth button shows how much is missing")
+
+	-- A second player can't use Alice's factory.
+	local bob = Runtime.AddPlayer({ Name = "Bob" })
+	Runtime.Advance(5)
+	expect(plotOf(bob) ~= nil and plotOf(bob) ~= plotOf(alice), "second player gets their own plot")
+	local aliceButton = plotOf(alice).Buttons:GetChildren()[1]
+	local aliceItems = #plotOf(alice).Items:GetChildren()
+	Runtime.Touch(aliceButton.Pad, bob)
+	Runtime.Advance(1)
+	expect(#plotOf(alice).Items:GetChildren() == aliceItems, "touching someone else's button buys nothing")
+	expect(#remotesTo(bob, "Notify") >= 1, "the intruder is told whose factory it is")
+
+	-- Leaving saves the factory and frees the plot.
+	local aliceId = alice.UserId
+	local rebirthsBefore = alice:GetAttribute("Rebirths")
+	local ownedCount = #plotOf(alice).Items:GetChildren()
+	local plot = plotOf(alice)
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(3)
+	local saved = savedData(aliceId)
+	expect(saved and saved.Data and saved.Data.Owned.B_Line, "leaving saves the factory")
+	expect(saved and saved.Lock == nil, "leaving releases the session lock")
+	expect(#plot.Items:GetChildren() == 0 and #plot.Buttons:GetChildren() == 0, "the plot is cleared")
+	expect(plot:GetAttribute("OwnerUserId") == 0, "the plot is free again")
+
+	-- Coming back an hour later: same factory, plus offline earnings.
+	Runtime.Advance(3600, 1)
+	local again = Runtime.AddPlayer({ Name = "Alice", UserId = aliceId, Client = true })
+	Runtime.Advance(8)
+	expect(again:GetAttribute("DataLoaded") == true, "save loads again on rejoin")
+	expect(again:GetAttribute("Rebirths") == rebirthsBefore, "rebirths are kept")
+	expect(#plotOf(again).Items:GetChildren() == ownedCount, "the whole factory is rebuilt on rejoin")
+	expect(#remotesTo(again, "OfflineEarnings") >= 1, "offline earnings are paid after an hour away")
+	expect(findText(gui(again), "while you were away") ~= nil or findText(gui(again), "offline") ~= nil
+		or findText(gui(again), "Welcome back") ~= nil, "the player sees an offline earnings message")
+
+	-- Server shutdown saves everyone.
+	local bobId = bob.UserId
+	expect(Runtime.Shutdown(30), "BindToClose finishes in time")
+	expect(savedData(bobId) and savedData(bobId).Lock == nil, "shutdown saves and unlocks every player")
+	expect(savedData(aliceId).Data.Stats.Joins == 2, "join counter is saved")
+	noUnexpectedWarnings("basic")
+	report("basic")
+end)
+
+scenario("progression", function()
+	-- A full playthrough to Rebirth 3 using nothing but buttons and the UI.
+	start({ FrameTime = 0.25 })
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	local started = Runtime.Now()
+	for r = 1, 3 do
+		local price = alice:GetAttribute("RebirthPrice")
+		local reached = playUntil(alice, function()
+			return alice:GetAttribute("OwnsEverything") == true and cash(alice) >= price
+		end, 60 * 60)
+		expect(reached, string.format("can buy everything and afford rebirth %d within an hour", r))
+		print(string.format("  rebirth %d reached after %.1f min", r, (Runtime.Now() - started) / 60))
+		local rebirthPanel = panel(alice, "Rebirth")
+		Runtime.Click(menuButton(alice, "Rebirth"))
+		Runtime.Advance(0.5)
+		local rebirthButton = findText(rebirthPanel, "REBIRTH!", "TextButton")
+		expect(rebirthButton ~= nil, "rebirth button is ready")
+		if rebirthButton then
+			Runtime.Click(rebirthButton)
+		end
+		Runtime.Advance(3)
+		expect(alice:GetAttribute("Rebirths") == r, "rebirth " .. r .. " happened")
+		expect(#plotOf(alice).Items:GetChildren() == 1, "rebirth resets the factory to the starter conveyor")
+		expect(button(alice, "A_Dropper1") ~= nil, "after rebirth the first button is back")
+		expect(#remotesTo(alice, "Rebirthed") >= r, "everyone is told about the rebirth")
+		touchButton(alice, "A_Dropper1")
+		started = Runtime.Now()
+	end
+	local saved = savedData(alice.UserId)
+	expect(saved and saved.Data.Rebirths == 3, "rebirths are saved straight away")
+	-- Rebirth 3 unlocks everything: buy it all once more to prove every item works.
+	local reached = playUntil(alice, function()
+		return alice:GetAttribute("OwnsEverything") == true
+	end, 60 * 60)
+	expect(reached, "every item, including the Slime Rocket, can be bought at Rebirth 3")
+	expect(hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"), "late items are built")
+	local slime = Runtime.Game().Workspace:FindFirstChild("SlimeDrops")
+	expect(slime and #slime:GetChildren() > 0, "the client shows slime blobs on the conveyors")
+	noUnexpectedWarnings("progression")
+	report("progression")
+end)
+
+scenario("monetization", function()
+	start({ TestIds = true, GroupId = 4242 })
+	Runtime.OwnedPasses[2001] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Groups[2001] = { [4242] = 1 }
+	local alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2001, Client = true, Premium = true })
+	Runtime.Advance(8)
+	expect(alice:GetAttribute("Pass_DoubleCash") == true, "owned game pass is detected on join")
+	expect(math.abs((alice:GetAttribute("BonusPercent") or 0) - 0.2) < 1e-6, "group + premium bonus = 20%")
+	expect(math.abs((alice:GetAttribute("Multiplier") or 0) - 2.4) < 1e-6, "multiplier = 2 x 1.2 = 2.4")
+
+	-- Buying a pass in game.
+	Runtime.Click(menuButton(alice, "Shop"))
+	Runtime.Advance(1)
+	local shop = panel(alice, "Shop")
+	local autoCard = shop:FindFirstChild("AutoCollect", true)
+	expect(autoCard ~= nil, "shop has an Auto Collect card")
+	local priceButton = autoCard and findText(autoCard, "R%$", "TextButton")
+	expect(priceButton ~= nil, "pass card shows a Robux price")
+	if priceButton then
+		Runtime.Click(priceButton)
+	end
+	Runtime.Advance(0.5)
+	local prompt = Runtime.Prompts[#Runtime.Prompts]
+	expect(prompt and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS.AutoCollect, "clicking the card prompts the pass purchase")
+	Runtime.OwnedPasses[2001][TEST_IDS.AutoCollect] = true
+	local market = Runtime.Game():GetService("MarketplaceService")
+	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.AutoCollect, true)
+	Runtime.Advance(2)
+	expect(alice:GetAttribute("Pass_AutoCollect") == true, "bought pass is granted immediately")
+	expect(findText(autoCard, "OWNED", "TextButton") ~= nil, "shop card shows OWNED")
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(10)
+	expect(cash(alice) > 0 and plotOf(alice):GetAttribute("Bank") == 0, "auto collect puts income straight into cash")
+
+	-- Developer products.
+	local processReceipt = market.ProcessReceipt
+	expect(type(processReceipt) == "function", "ProcessReceipt is set")
+	local function receipt(productId: number, purchaseId: string, userId: number?)
+		return Runtime.Await(function()
+			return processReceipt({
+				PlayerId = userId or 2001,
+				ProductId = productId,
+				PurchaseId = purchaseId,
+				CurrencySpent = 25,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end, 30)
+	end
+	local before = cash(alice)
+	local decision = receipt(TEST_IDS.CashSmall, "purchase-1")
+	Runtime.Advance(0.5)
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "cash pack purchase is granted")
+	expect(cash(alice) >= before + 1000, "cash pack pays at least its minimum")
+	local saved = savedData(2001)
+	expect(saved and table.find(saved.Data.Receipts, "purchase-1"), "receipt is saved before granting")
+	expect(saved and saved.Data.Stats.RobuxSpent == 25, "Robux spent is tracked")
+	before = cash(alice)
+	decision = receipt(TEST_IDS.CashSmall, "purchase-1")
+	Runtime.Advance(0.5)
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "a repeated receipt is acknowledged")
+	expect(cash(alice) < before + 1000, "a repeated receipt does not pay twice")
+	decision = receipt(TEST_IDS.CashSmall, "purchase-2", 999999)
+	expect(decision == Enum.ProductPurchaseDecision.NotProcessedYet, "receipts for absent players wait")
+	decision = receipt(TEST_IDS.Boost30, "purchase-3")
+	Runtime.Advance(1)
+	expect((alice:GetAttribute("BoostSeconds") or 0) > 1700, "boost product adds 30 minutes of 2x")
+	Runtime.DataStores.FailNext = 10
+	decision = receipt(TEST_IDS.CashSmall, "purchase-4")
+	Runtime.DataStores.FailNext = 0
+	expect(decision == Enum.ProductPurchaseDecision.NotProcessedYet, "if the save fails the purchase is retried later")
+	decision = receipt(TEST_IDS.CashSmall, "purchase-4")
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "the retried purchase is granted")
+
+	-- VIP chat tag.
+	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
+	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.VIP, true)
+	Runtime.Advance(2)
+	expect(alice:GetAttribute("VIP") == true, "VIP pass sets the VIP attribute")
+	local chat = Runtime.Game():GetService("TextChatService")
+	local onMessage = chat.OnIncomingMessage
+	expect(type(onMessage) == "function", "chat tag callback is set")
+	if type(onMessage) == "function" then
+		local message = Runtime.Instance.new("TextChatMessage")
+		local sourceObj = Runtime.Instance.new("TextSource")
+		sourceObj.UserId = 2001
+		message.TextSource = sourceObj
+		message.PrefixText = "Alice:"
+		local props = Runtime.Await(function()
+			return onMessage(message)
+		end, 5, Runtime.Clients[alice])
+		expect(props and string.find(props.PrefixText, "VIP", 1, true), "VIP players get a [VIP] chat tag")
+	end
+	noUnexpectedWarnings("monetization", { "Save for Alice failed" })
+	report("monetization")
+end)
+
+scenario("datastores", function()
+	start()
+	-- Temporary DataStore outage: loading retries until it works.
+	Runtime.DataStores.FailNext = 2
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.AdvanceUntil(function()
+		return alice:GetAttribute("DataLoaded") == true
+	end, 30)
+	expect(alice:GetAttribute("DataLoaded") == true and alice:GetAttribute("SavingEnabled") == true, "loading survives DataStore errors")
+
+	-- A save still locked by another server (player just switched servers).
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_3001"] = {
+		Data = { Cash = 777, Rebirths = 2, Owned = { A_Dropper1 = true } },
+		Lock = { JobId = "another-server", Time = Runtime.Epoch + Runtime.Now() },
+	}
+	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 3001 })
+	Runtime.Advance(5)
+	expect(carol:GetAttribute("DataLoaded") ~= true, "a locked save is not opened straight away")
+	Runtime.AdvanceUntil(function()
+		return carol:GetAttribute("DataLoaded") == true
+	end, 120)
+	expect(carol:GetAttribute("DataLoaded") == true, "a stale lock is taken over after the retries")
+	expect(carol:GetAttribute("Rebirths") == 2, "the locked save's progress is kept")
+	expect(#Runtime.Kicks == 0, "nobody was kicked")
+
+	-- Leaving while the save is still loading.
+	Runtime.DataStores.Latency = 2
+	local dave = Runtime.AddPlayer({ Name = "Dave", UserId = 3002 })
+	Runtime.Advance(0.5)
+	Runtime.RemovePlayer(dave)
+	Runtime.Advance(10)
+	Runtime.DataStores.Latency = 0.15
+	local daveSave = savedData(3002)
+	expect(daveSave == nil or daveSave.Lock == nil, "a player who left during loading does not keep a lock")
+
+	-- Another server takes the save over: this server must stop saving it.
+	store["Player_" .. alice.UserId].Lock = { JobId = "thief", Time = Runtime.Epoch + Runtime.Now() }
+	Runtime.Advance(100, 0.5) -- autosave runs
+	expect(#Runtime.Kicks == 1 and Runtime.Kicks[1].Player == alice, "losing the session lock kicks the player")
+	expect(store["Player_" .. alice.UserId].Lock.JobId == "thief", "the other server's save is not overwritten")
+	noUnexpectedWarnings("datastores", {
+		"Load attempt",
+		"was taken over by another server",
+		"Save for",
+	})
+	report("datastores")
+end)
+
+scenario("studio", function()
+	-- Studio without "Enable Studio Access to API Services".
+	start({ Studio = true, ApiAccess = false })
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	expect(alice:GetAttribute("DataLoaded") == true, "the game still starts without DataStores")
+	expect(alice:GetAttribute("SavingEnabled") == false, "saving is reported as off")
+	expect(toastShown(alice, "NOT being saved"), "the player is told progress is not saved")
+	touchButton(alice, "A_Dropper1")
+	expect(hasItem(alice, "A_Dropper1"), "the game is playable without saving")
+	Runtime.Advance(130, 0.5)
+	local boards = Runtime.Game().Workspace.Map.Leaderboards
+	expect(boards.EarnedBoard:FindFirstChild("Status", true) ~= nil, "leaderboards survive missing DataStores")
+	expect(Runtime.Shutdown(30), "shutdown finishes without DataStores")
+	noUnexpectedWarnings("studio", { "DataStores unavailable", "Load attempt", "Leaderboard" })
+	report("studio")
+end)
+
+scenario("crowd", function()
+	-- A full server: 8 plots, a 9th player waits, friends boost each other.
+	start({ FrameTime = 0.2 })
+	Runtime.Friends[5001] = { [5002] = true }
+	Runtime.Friends[5002] = { [5001] = true }
+	local players = {}
+	for i = 1, 9 do
+		table.insert(players, Runtime.AddPlayer({ Name = "P" .. i, UserId = 5000 + i, Client = i == 1 }))
+		Runtime.Advance(0.3)
+	end
+	Runtime.Advance(10)
+	local plotIds = {}
+	for i = 1, 8 do
+		local id = players[i]:GetAttribute("PlotId")
+		expect(id ~= nil and not plotIds[id], "player " .. i .. " has a unique plot")
+		if id then
+			plotIds[id] = true
+		end
+	end
+	expect(players[9]:GetAttribute("PlotId") == nil, "the 9th player waits for a free plot")
+	expect(players[1]:GetAttribute("FriendsInServer") == 1, "friends in the server are counted")
+	expect(math.abs((players[1]:GetAttribute("BonusPercent") or 0) - 0.1) < 1e-6, "one friend gives +10%")
+	Runtime.RemovePlayer(players[3])
+	Runtime.Advance(5)
+	expect(players[9]:GetAttribute("PlotId") ~= nil, "the waiting player gets the freed plot")
+	expect(button(players[9], "A_Dropper1") ~= nil, "the late player's plot is built")
+	Runtime.RemovePlayer(players[2])
+	Runtime.Advance(3)
+	expect(players[1]:GetAttribute("FriendsInServer") == 0, "friend bonus ends when the friend leaves")
+	for _, p in players do
+		if p.Parent then
+			touchButton(p, "A_Dropper1")
+		end
+	end
+	-- Scores are sent every 3 minutes and the boards refresh every 2: by 4 minutes
+	-- in, everyone is on the board.
+	Runtime.Advance(240, 0.5)
+	local boards = Runtime.Game().Workspace.Map.Leaderboards
+	local rows = 0
+	for _, d in boards.EarnedBoard:GetDescendants() do
+		if d:IsA("TextLabel") and string.find(d.Text, "P%d") then
+			rows += 1
+		end
+	end
+	expect(rows >= 3, "the top earners board lists players (" .. rows .. " rows)")
+	noUnexpectedWarnings("crowd")
+	report("crowd")
+end)
+
+scenario("phone", function()
+	-- A small landscape phone screen: the UI must still build without errors.
+	start({ Viewport = roblox.Vector2.new(780, 360) })
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	for _, key in { "Shop", "Rebirth", "Daily", "Codes", "Settings" } do
+		Runtime.Click(menuButton(alice, key))
+		Runtime.Advance(0.5)
+	end
+	local hud = gui(alice).HUD
+	local scale = hud.Top:FindFirstChildOfClass("UIScale")
+	expect(scale and scale.Scale < 1 and scale.Scale >= 0.6, "HUD scales down on a phone (scale " .. tostring(scale and scale.Scale) .. ")")
+	noUnexpectedWarnings("phone")
+	report("phone")
+end)
+
+---------------------------------------------------------------------------
+
+local wanted = process.args[1]
+if wanted and wanted ~= "-v" then
+	local fn = scenarios[wanted]
+	assert(fn, "unknown scenario " .. wanted)
+	print("Scenario: " .. wanted)
+	fn()
+	print(string.format("  %d checks, %d failed", checks, #failures))
+	process.exit(if #failures == 0 then 0 else 1)
+else
+	local failed = {}
+	for _, name in order do
+		local result = process.exec("lune", { "run", "tests/playtest.luau", name })
+		stdio.write(result.stdout)
+		if result.stderr ~= "" then
+			stdio.write(result.stderr)
+		end
+		if not result.ok then
+			table.insert(failed, name)
+		end
+	end
+	if #failed > 0 then
+		print("Playtest scenarios failed: " .. table.concat(failed, ", "))
+		process.exit(1)
+	end
+	print("All playtest scenarios passed.")
+end

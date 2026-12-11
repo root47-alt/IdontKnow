@@ -400,13 +400,13 @@ function Logic.CashPackAmount(product: Config.ProductInfo, income: number): numb
 	return incomeReward(income, product.IncomeMinutes, product.Minimum)
 end
 
--- Offline earnings for the time since the last save. Returns amount and the
--- number of seconds that were paid for.
-function Logic.OfflineEarnings(data: PlayerData, now: number, income: number, nightShift: boolean): (number, number)
-	if data.LastSeen <= 0 then
+-- Offline earnings for the time since the player was last seen. Returns the
+-- amount and the number of seconds that were paid for.
+function Logic.OfflineEarnings(lastSeen: number, now: number, income: number, nightShift: boolean): (number, number)
+	if lastSeen <= 0 then
 		return 0, 0
 	end
-	local away = now - data.LastSeen
+	local away = now - lastSeen
 	if away < Config.Offline.MinSecondsAway then
 		return 0, 0
 	end

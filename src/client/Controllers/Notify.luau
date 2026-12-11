@@ -12,6 +12,7 @@ local Net = require(Shared:WaitForChild("Net"))
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Components = require(UI:WaitForChild("Components"))
 local Theme = require(UI:WaitForChild("Theme"))
+local Hud = require(script.Parent:WaitForChild("Hud"))
 local Sound = require(script.Parent:WaitForChild("Sound"))
 
 local player = Players.LocalPlayer
@@ -101,7 +102,9 @@ function Notify.Toast(text: string, kind: string?)
 	elseif k == "reward" then
 		Sound.Play("Reward")
 	end
-	fadeOutAndDestroy(frame, if k == "error" then 2.5 else 3.5)
+	-- Longer messages stay up longer so there is time to read them.
+	local minimum = if k == "error" then 2.5 else 3.5
+	fadeOutAndDestroy(frame, math.clamp(#text / 20, minimum, 8))
 end
 
 function Notify.Announce(text: string)
@@ -119,6 +122,8 @@ function Notify.Announce(text: string)
 		Position = UDim2.fromOffset(10, 0),
 		TextSize = 22,
 	})
+	-- Always just below the cash/rebirth HUD, whatever the screen size.
+	announceList.Position = UDim2.new(0.5, 0, 0, Hud.TopBottom() + 8)
 	frame.Parent = announceList
 	local count = 0
 	for _, child in announceList:GetChildren() do
@@ -147,7 +152,7 @@ function Notify.CashPopup(amount: number)
 		ZIndex = 30,
 	})
 	Components.TextStroke(label, 4)
-	Components.AutoScale(label)
+	Components.AutoScale(label, { Static = true })
 	local info = TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	TweenService:Create(label, info, { Position = UDim2.fromScale(0.5, 0.45), TextTransparency = 1 }):Play()
 	local stroke = label:FindFirstChildOfClass("UIStroke")
@@ -167,10 +172,11 @@ function Notify.Popup(title: string, body: string, buttonText: string?)
 	frame.Position = UDim2.fromScale(0.5, 0.5)
 	frame.Size = UDim2.fromOffset(520, 300)
 	frame.BackgroundColor3 = Theme.Colors.Panel
+	frame.Active = true
 	frame.ZIndex = 40
 	Components.Corner(frame, 22)
 	Components.Stroke(frame, 4)
-	Components.AutoScale(frame)
+	Components.AutoScale(frame, { Fit = Vector2.new(520, 300) })
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 70)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -202,11 +208,8 @@ function Notify.Popup(title: string, body: string, buttonText: string?)
 			frame:Destroy()
 		end,
 	})
-	local pop = Instance.new("UIScale")
-	pop.Scale = 0.7
-	pop.Parent = frame
 	frame.Parent = screen
-	TweenService:Create(pop, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	Components.Pop(frame, 0.7, 0.25)
 end
 
 -- Confetti + big title (used for rebirths).
@@ -251,7 +254,7 @@ function Notify.Celebrate(title: string, subtitle: string)
 		ZIndex = 51,
 	})
 	Components.TextStroke(big, 5)
-	Components.AutoScale(big)
+	Components.AutoScale(big, { Static = true })
 	local sub = Components.Label({
 		Parent = holder,
 		Text = subtitle,
@@ -261,7 +264,7 @@ function Notify.Celebrate(title: string, subtitle: string)
 		TextSize = 40,
 		ZIndex = 51,
 	})
-	Components.AutoScale(sub)
+	Components.AutoScale(sub, { Static = true })
 	task.delay(3.5, function()
 		holder:Destroy()
 	end)
@@ -293,7 +296,7 @@ function Notify.Start()
 	announceList.Name = "Announcements"
 	announceList.BackgroundTransparency = 1
 	announceList.AnchorPoint = Vector2.new(0.5, 0)
-	announceList.Position = UDim2.new(0.5, 0, 0, 150)
+	announceList.Position = UDim2.new(0.5, 0, 0, Hud.TopBottom() + 8)
 	announceList.Size = UDim2.fromOffset(620, 200)
 	announceList.Parent = screen
 	local announceLayout = Instance.new("UIListLayout")
@@ -303,7 +306,12 @@ function Notify.Start()
 	Components.AutoScale(announceList)
 
 	Net.Event("Notify").OnClientEvent:Connect(function(text: string, kind: string?)
-		Notify.Toast(text, kind)
+		if kind == "alert" then
+			-- Important: stays on screen until the player closes it.
+			Notify.Popup("Heads up!", text, "OK")
+		else
+			Notify.Toast(text, kind)
+		end
 	end)
 	Net.Event("Announce").OnClientEvent:Connect(function(text: string)
 		Notify.Announce(text)

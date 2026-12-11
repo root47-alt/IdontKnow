@@ -102,7 +102,10 @@ local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	end
 	local ctx = TycoonService.GetContext(player)
 	local income = Logic.RewardIncome(data, ctx)
-	local amount, seconds = Logic.OfflineEarnings(data, os.time(), income, TycoonService.HasPass(player, "NightShift"))
+	-- The save may already have been written since loading (which updates
+	-- LastSeen), so use the time recorded when the save was loaded.
+	local lastSeen = DataService.GetLastSeenAtLoad(player)
+	local amount, seconds = Logic.OfflineEarnings(lastSeen, os.time(), income, TycoonService.HasPass(player, "NightShift"))
 	data.LastSeen = os.time()
 	if amount >= 1 then
 		data.Bank += amount
@@ -122,9 +125,12 @@ function RewardsService.Start()
 	-- Keep the "daily reward ready" indicators fresh.
 	task.spawn(function()
 		while true do
-			task.wait(30)
+			task.wait(10)
 			for _, player in Players:GetPlayers() do
-				updateDailyAttributes(player)
+				local ok, err = pcall(updateDailyAttributes, player)
+				if not ok then
+					warn("[RewardsService] " .. tostring(err))
+				end
 			end
 		end
 	end)

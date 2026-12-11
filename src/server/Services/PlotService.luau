@@ -322,6 +322,7 @@ local function assign(player: Player): boolean
 			clearPlot(plot)
 			setSign(plot)
 			player:SetAttribute("PlotId", plot.Id)
+			player:SetAttribute("WaitingForPlot", nil)
 			if player.Character then
 				task.spawn(PlotService.TeleportHome, player)
 			end
@@ -419,7 +420,15 @@ function PlotService.Start()
 
 	local function onPlayerAdded(player: Player)
 		if not assign(player) then
+			-- Only happens if the server holds more players than there are plots
+			-- (set Max Players to the number of plots when publishing).
 			table.insert(waiting, player)
+			player:SetAttribute("WaitingForPlot", true)
+			Net.Event("Notify"):FireClient(
+				player,
+				"All factories are taken! You will get one as soon as somebody leaves.",
+				"info"
+			)
 		end
 		player.CharacterAdded:Connect(function(character)
 			onCharacterAdded(player, character)

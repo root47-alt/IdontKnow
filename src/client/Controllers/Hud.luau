@@ -22,6 +22,10 @@ Hud.Screen = nil :: ScreenGui?
 local menu: Frame
 local badges: { [string]: Frame } = {}
 
+local TOP_Y = 6
+-- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
+local topContentHeight = 170
+
 local function num(name: string): number
 	local v = player:GetAttribute(name)
 	return if type(v) == "number" then v else 0
@@ -51,7 +55,7 @@ function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Co
 		Text = caption,
 		Size = UDim2.new(1, 0, 0.34, 0),
 		Position = UDim2.fromScale(0, 0.64),
-		TextSize = 17,
+		TextSize = 18,
 	})
 	local badge = Instance.new("Frame")
 	badge.Name = "Badge"
@@ -66,6 +70,11 @@ function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Co
 	Components.Label({ Parent = badge, Text = "!", Size = UDim2.fromScale(1, 1), TextSize = 22, ZIndex = 6 })
 	badge.Parent = button
 	badges[key] = badge
+end
+
+-- Screen Y (pixels below the top bar) where the top HUD ends, so other UI can sit under it.
+function Hud.TopBottom(): number
+	return TOP_Y + topContentHeight * Components.CurrentScale()
 end
 
 function Hud.SetBadge(key: string, visible: boolean)
@@ -89,8 +98,8 @@ function Hud.Start()
 	top.Name = "Top"
 	top.BackgroundTransparency = 1
 	top.AnchorPoint = Vector2.new(0.5, 0)
-	top.Position = UDim2.new(0.5, 0, 0, 6)
-	top.Size = UDim2.fromOffset(360, 150)
+	top.Position = UDim2.new(0.5, 0, 0, TOP_Y)
+	top.Size = UDim2.fromOffset(360, 210)
 	top.Parent = screen
 	Components.AutoScale(top)
 
@@ -156,20 +165,19 @@ function Hud.Start()
 		TextSize = 22,
 	})
 
-	-- Right side: rebirth progress.
+	-- Rebirth progress, under the cash (the top-right corner belongs to Roblox's player list).
 	local rebirthBox = Instance.new("TextButton")
 	rebirthBox.Name = "RebirthProgress"
 	rebirthBox.AutoButtonColor = false
 	rebirthBox.Text = ""
-	rebirthBox.AnchorPoint = Vector2.new(1, 0)
-	rebirthBox.Position = UDim2.new(1, -12, 0, 8)
-	rebirthBox.Size = UDim2.fromOffset(250, 62)
+	rebirthBox.AnchorPoint = Vector2.new(0.5, 0)
+	rebirthBox.Position = UDim2.new(0.5, 0, 0, 108)
+	rebirthBox.Size = UDim2.fromOffset(270, 62)
 	rebirthBox.BackgroundColor3 = Theme.Colors.Outline
 	rebirthBox.BackgroundTransparency = 0.2
 	Components.Corner(rebirthBox, 14)
 	Components.Stroke(rebirthBox, 3)
-	rebirthBox.Parent = screen
-	Components.AutoScale(rebirthBox)
+	rebirthBox.Parent = top
 	local rebirthTitle = Components.Label({
 		Parent = rebirthBox,
 		Text = "♻️ Next rebirth",
@@ -194,22 +202,24 @@ function Hud.Start()
 		Parent = barBack,
 		Text = "0%",
 		Size = UDim2.fromScale(1, 1),
-		TextSize = 16,
+		TextSize = 17,
 		ZIndex = 2,
 	})
 
-	-- Left menu.
+	-- Left menu: two columns, kept above the bottom-left corner where phones
+	-- have their movement thumbstick.
 	menu = Instance.new("Frame")
 	menu.Name = "Menu"
 	menu.BackgroundTransparency = 1
 	menu.AnchorPoint = Vector2.new(0, 0.5)
-	menu.Position = UDim2.new(0, 14, 0.5, 0)
-	menu.Size = UDim2.fromOffset(96, 500)
+	menu.Position = UDim2.new(0, 14, 0.45, 0)
+	menu.Size = UDim2.fromOffset(180, 276)
 	menu.Parent = screen
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 12)
+	local layout = Instance.new("UIGridLayout")
+	layout.CellSize = UDim2.fromOffset(84, 84)
+	layout.CellPadding = UDim2.fromOffset(12, 12)
+	layout.FillDirectionMaxCells = 2
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
 	layout.Parent = menu
 	Components.AutoScale(menu)
 
@@ -232,8 +242,14 @@ function Hud.Start()
 		incomeLabel.Text = "+" .. Format.Money(income) .. "/s"
 
 		local boost = num("BoostSeconds")
-		boostPill.Visible = boost > 0
-		if boost > 0 then
+		local boosted = boost > 0
+		if boostPill.Visible ~= boosted then
+			boostPill.Visible = boosted
+			-- Make room for the boost timer above the rebirth bar.
+			rebirthBox.Position = UDim2.new(0.5, 0, 0, if boosted then 146 else 108)
+			topContentHeight = if boosted then 208 else 170
+		end
+		if boosted then
 			boostLabel.Text = "🚀 2x CASH " .. Format.Time(boost)
 		end
 

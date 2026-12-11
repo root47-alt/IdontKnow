@@ -26,6 +26,18 @@ local function num(name: string): number
 	return if type(v) == "number" then v else 0
 end
 
+-- Asks the server something. Never throws, so a button can't get stuck "busy".
+local function ask(remote: string, ...: any): (boolean, string)
+	local args = table.pack(...)
+	local called, ok, message = pcall(function()
+		return Net.Function(remote):InvokeServer(table.unpack(args, 1, args.n))
+	end)
+	if not called then
+		return false, "Couldn't reach the server. Try again!"
+	end
+	return ok == true, tostring(message)
+end
+
 local UNLOCKS = {
 	[1] = "Unlocks the Third Conveyor (Lava & Golden droppers)!",
 	[2] = "Unlocks the Golden Slime Statue!",
@@ -101,12 +113,13 @@ local function buildRebirth(screen: ScreenGui)
 				return
 			end
 			busy = true
-			local ok, message = Net.Function("RequestRebirth"):InvokeServer()
+			local ok, message = ask("RequestRebirth")
 			busy = false
 			if ok then
 				panel.Close()
+				Notify.Toast(message, "reward")
 			else
-				Notify.Toast(tostring(message), "error")
+				Notify.Toast(message, "error")
 			end
 		end,
 	})
@@ -211,7 +224,7 @@ local function buildDaily(screen: ScreenGui)
 			Text = describeDaily(day),
 			Size = UDim2.new(1, -8, 0, 60),
 			Position = UDim2.fromOffset(4, 92),
-			TextSize = 16,
+			TextSize = 18,
 			Color = Theme.Colors.GrayDark,
 			Wrapped = true,
 		})
@@ -241,15 +254,18 @@ local function buildDaily(screen: ScreenGui)
 				return
 			end
 			busy = true
-			local ok, message = Net.Function("ClaimDaily"):InvokeServer()
+			local ok, message = ask("ClaimDaily")
 			busy = false
-			Notify.Toast(tostring(message), if ok then "reward" else "error")
+			Notify.Toast(message, if ok then "reward" else "error")
 		end,
 	})
 
 	local waitStarted = os.clock()
 	local function refresh()
-		local ready = player:GetAttribute("DailyReady") == true
+		local waitSeconds = num("DailyWait")
+		local remaining = math.max(0, waitSeconds - (os.clock() - waitStarted))
+		-- The server re-checks every few seconds; don't sit on "0s" meanwhile.
+		local ready = player:GetAttribute("DailyReady") == true or (waitSeconds > 0 and remaining <= 0)
 		local day = num("DailyDay")
 		for d, tile in tiles do
 			local stroke = tile:FindFirstChildOfClass("UIStroke")
@@ -264,7 +280,6 @@ local function buildDaily(screen: ScreenGui)
 			Components.Recolor(claim, Theme.Colors.Green)
 			claim.Text = "CLAIM!"
 		else
-			local remaining = math.max(0, num("DailyWait") - (os.clock() - waitStarted))
 			status.Text = "Next reward in " .. Format.Time(remaining)
 			Components.Recolor(claim, Theme.Colors.Gray)
 			claim.Text = "Come back later"
@@ -281,9 +296,7 @@ local function buildDaily(screen: ScreenGui)
 	task.spawn(function()
 		while true do
 			task.wait(1)
-			if panel.IsOpen() then
-				refresh()
-			end
+			refresh() -- also keeps the menu badge right while the window is closed
 		end
 	end)
 
@@ -342,9 +355,9 @@ local function buildCodes(screen: ScreenGui)
 				return
 			end
 			busy = true
-			local ok, message = Net.Function("RedeemCode"):InvokeServer(box.Text)
+			local ok, message = ask("RedeemCode", box.Text)
 			busy = false
-			Notify.Toast(tostring(message), if ok then "reward" else "error")
+			Notify.Toast(message, if ok then "reward" else "error")
 			if ok then
 				box.Text = ""
 			end
@@ -355,7 +368,7 @@ local function buildCodes(screen: ScreenGui)
 		Text = "New codes are posted on our group page. Try SLIME!",
 		Size = UDim2.new(1, 0, 0, 30),
 		Position = UDim2.new(0, 0, 1, -30),
-		TextSize = 18,
+		TextSize = 20,
 		Color = Theme.Colors.GrayDark,
 	})
 	Hud.AddMenuButton("Codes", "🎟️", "Codes", Theme.Colors.Blue, 4, function()

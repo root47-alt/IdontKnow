@@ -1,6 +1,7 @@
 --!strict
 -- Small UI toolkit: cartoon-style labels, buttons and panels.
 
+local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -11,31 +12,85 @@ local Components = {}
 -- Set by the Sound controller so every button clicks.
 Components.OnClick = nil :: (() -> ())?
 
-local scales: { UIScale } = {}
+local MIN_HUD_SCALE = 0.6 -- HUD pieces never shrink below this (still readable on phones)
+local MIN_FIT_SCALE = 0.4 -- windows may shrink further so they always fit the screen
+local MAX_SCALE = 1.4
 
-local function currentScale(): number
+-- Every live auto-scaled object, with the size it must fit on screen (if any).
+local registered: { [UIScale]: { Fit: Vector2? } } = {}
+
+-- Screen space we can draw in: the viewport minus Roblox's top bar.
+local function usableSize(): Vector2
 	local camera = Workspace.CurrentCamera
 	if not camera then
-		return 1
+		return Theme.ReferenceSize
 	end
 	local size = camera.ViewportSize
+	local ok, topLeft = pcall(function()
+		return (GuiService:GetGuiInset())
+	end)
+	local inset = if ok and typeof(topLeft) == "Vector2" then topLeft.Y else 0
+	return Vector2.new(math.max(1, size.X), math.max(1, size.Y - inset))
+end
+
+-- The scale used for HUD pieces on this screen (1 at 1280x720).
+function Components.CurrentScale(): number
+	local size = usableSize()
 	local ref = Theme.ReferenceSize
-	return math.clamp(math.min(size.X / ref.X, size.Y / ref.Y), 0.6, 1.4)
+	return math.clamp(math.min(size.X / ref.X, size.Y / ref.Y), MIN_HUD_SCALE, MAX_SCALE)
+end
+
+local function scaleFor(fit: Vector2?): number
+	local s = Components.CurrentScale()
+	if fit then
+		local size = usableSize()
+		s = math.max(MIN_FIT_SCALE, math.min(s, size.X * 0.96 / fit.X, size.Y * 0.94 / fit.Y))
+	end
+	return s
 end
 
 local function updateScales()
-	local s = currentScale()
-	for _, scale in scales do
-		scale.Scale = s
+	for scale, info in registered do
+		scale.Scale = scaleFor(info.Fit)
 	end
 end
 
+export type ScaleOptions = {
+	-- Unscaled pixel size that must fit on screen (windows and pop-ups).
+	Fit: Vector2?,
+	-- Short-lived objects: scale once, don't follow later screen changes.
+	Static: boolean?,
+}
+
 -- Keeps a container readable on phones and huge monitors alike.
-function Components.AutoScale(guiObject: GuiObject)
+-- Use Components.Pop for open animations: an object must only have one UIScale.
+function Components.AutoScale(guiObject: GuiObject, options: ScaleOptions?): UIScale
+	local fit = if options then options.Fit else nil
 	local scale = Instance.new("UIScale")
-	scale.Scale = currentScale()
+	scale.Name = "AutoScale"
+	scale.Scale = scaleFor(fit)
 	scale.Parent = guiObject
-	table.insert(scales, scale)
+	if not (options and options.Static) then
+		registered[scale] = { Fit = fit }
+		guiObject.Destroying:Connect(function()
+			registered[scale] = nil
+		end)
+	end
+	return scale
+end
+
+-- Pops an auto-scaled object open (starts at `from` times its size).
+function Components.Pop(guiObject: GuiObject, from: number, duration: number)
+	local scale = guiObject:FindFirstChild("AutoScale")
+	if not (scale and scale:IsA("UIScale")) then
+		return
+	end
+	local info = registered[scale]
+	local target = scaleFor(if info then info.Fit else nil)
+	scale.Scale = target * from
+	TweenService:Create(scale, TweenInfo.new(duration, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Scale = target,
+	}):Play()
 end
 
 function Components.WatchViewport()
@@ -74,9 +129,20 @@ function Components.TextStroke(parent: TextLabel | TextButton | TextBox, thickne
 	s.Parent = parent
 end
 
+-- Two-colour gradient. Only for objects without their own text: a UIGradient
+-- tints an object's text too.
 function Components.Gradient(parent: GuiObject, top: Color3, bottom: Color3)
 	local g = Instance.new("UIGradient")
 	g.Color = ColorSequence.new(top, bottom)
+	g.Rotation = 90
+	g.Parent = parent
+end
+
+-- Darkens an object towards its bottom edge but keeps its colours, so white
+-- button text stays white. The colour itself is BackgroundColor3.
+function Components.Shade(parent: GuiObject, darkness: number)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1):Lerp(Color3.new(0, 0, 0), darkness))
 	g.Rotation = 90
 	g.Parent = parent
 end
@@ -138,7 +204,6 @@ export type ButtonProps = {
 	Position: UDim2?,
 	AnchorPoint: Vector2?,
 	Color: Color3?,
-	DarkColor: Color3?,
 	TextSize: number?,
 	ZIndex: number?,
 	OnClick: (() -> ())?,
@@ -152,7 +217,7 @@ function Components.Button(props: ButtonProps): TextButton
 	b.Size = props.Size
 	b.Position = props.Position or UDim2.new()
 	b.AnchorPoint = props.AnchorPoint or Vector2.zero
-	b.BackgroundColor3 = Color3.new(1, 1, 1)
+	b.BackgroundColor3 = props.Color or Theme.Colors.Green
 	b.Font = Theme.Font
 	b.Text = props.Text
 	b.TextSize = props.TextSize or 26
@@ -162,11 +227,10 @@ function Components.Button(props: ButtonProps): TextButton
 	Components.Corner(b, 14)
 	Components.Stroke(b, 3)
 	Components.TextStroke(b, 2)
-	local top = props.Color or Theme.Colors.Green
-	local bottom = props.DarkColor or top:Lerp(Color3.new(0, 0, 0), 0.25)
-	Components.Gradient(b, top, bottom)
+	Components.Shade(b, 0.22)
 
 	local scale = Instance.new("UIScale")
+	scale.Name = "Press"
 	scale.Parent = b
 	local info = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	b.MouseEnter:Connect(function()
@@ -194,12 +258,9 @@ function Components.Button(props: ButtonProps): TextButton
 	return b
 end
 
--- Changes a button's colours (e.g. green when affordable, gray when not).
-function Components.Recolor(button: GuiObject, top: Color3, bottom: Color3?)
-	local g = button:FindFirstChildOfClass("UIGradient")
-	if g then
-		g.Color = ColorSequence.new(top, bottom or top:Lerp(Color3.new(0, 0, 0), 0.25))
-	end
+-- Changes a button's colour (e.g. green when affordable, gray when not).
+function Components.Recolor(button: GuiObject, color: Color3)
+	button.BackgroundColor3 = color
 end
 
 export type Panel = {
@@ -222,17 +283,15 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	holder.Size = UDim2.fromOffset(size.X, size.Y)
 	holder.BackgroundColor3 = Theme.Colors.Panel
 	holder.Visible = false
+	holder.Active = true -- touches on the window must not move the camera behind it
 	holder.ZIndex = 20
 	Components.Corner(holder, 20)
 	Components.Stroke(holder, 4)
-	Components.AutoScale(holder)
-	local popScale = Instance.new("UIScale")
-	popScale.Name = "PopScale"
-	popScale.Parent = holder
+	Components.AutoScale(holder, { Fit = size })
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 64)
+	header.Size = UDim2.new(1, 0, 0, 72)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
 	header.ZIndex = 21
 	Components.Corner(header, 20)
@@ -262,8 +321,8 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	local content = Instance.new("Frame")
 	content.Name = "Content"
 	content.BackgroundTransparency = 1
-	content.Position = UDim2.fromOffset(18, 76)
-	content.Size = UDim2.new(1, -36, 1, -92)
+	content.Position = UDim2.fromOffset(18, 84)
+	content.Size = UDim2.new(1, -36, 1, -100)
 	content.ZIndex = 21
 	content.Parent = holder
 
@@ -286,10 +345,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		end
 		openPanel = panel
 		holder.Visible = true
-		popScale.Scale = 0.85
-		TweenService:Create(popScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Scale = 1,
-		}):Play()
+		Components.Pop(holder, 0.85, 0.18)
 		if onOpen then
 			onOpen()
 		end
@@ -299,8 +355,8 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		Parent = header,
 		Name = "Close",
 		Text = "X",
-		Size = UDim2.fromOffset(52, 52),
-		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(60, 60),
+		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Color = Theme.Colors.Red,
 		TextSize = 30,

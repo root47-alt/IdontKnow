@@ -10,6 +10,7 @@
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -63,9 +64,11 @@ local function getName(userId: number): string
 	local ok, name = pcall(function()
 		return Players:GetNameFromUserIdAsync(userId)
 	end)
-	local result = if ok and type(name) == "string" then name else "Player"
-	nameCache[userId] = result
-	return result
+	if ok and type(name) == "string" then
+		nameCache[userId] = name
+		return name
+	end
+	return "Player" -- not cached, so the real name shows up on a later refresh
 end
 
 local function findBoard(name: string): (Frame?, TextLabel?)
@@ -112,42 +115,59 @@ local function makeRow(list: Frame, rank: number, name: string, value: string)
 	row.Parent = list
 end
 
+local function unavailableMessage(): string
+	if game.PlaceId == 0 then
+		return "Leaderboards work once the game is published"
+	elseif RunService:IsStudio() then
+		return "Turn on Studio API access to see leaderboards"
+	end
+	return "Leaderboard is busy, trying again soon"
+end
+
 local function refreshBoard(board: Board)
 	local list, status = board.List, board.Status
 	if not list then
 		return
 	end
-	if not board.Store then
+	local store = board.Store
+	if not store then
 		if status then
-			status.Text = "Leaderboards work once the game is published"
+			status.Text = unavailableMessage()
 		end
 		return
 	end
-	local store = board.Store :: OrderedDataStore
 	local ok, pages = pcall(function()
 		return store:GetSortedAsync(false, Config.Leaderboard.Size)
 	end)
 	if not ok then
+		-- Keep the rows we already show; just explain why they are not updating.
 		if status then
-			status.Text = "Leaderboards work once the game is published"
+			status.Text = unavailableMessage()
 		end
 		return
 	end
 	local entries = (pages :: DataStorePages):GetCurrentPage()
+
+	-- Look up every name first (this can take a moment), then swap the rows in
+	-- one go so the board never sits half empty.
+	local rows = {}
+	for _, entry in entries do
+		local userId = tonumber(entry.key)
+		local value = tonumber(entry.value) or 0
+		if userId then
+			table.insert(rows, { Name = getName(userId), Value = board.Decode(value) })
+		end
+	end
 	for _, child in list:GetChildren() do
 		if child:IsA("Frame") then
 			child:Destroy()
 		end
 	end
-	for rank, entry in entries do
-		local userId = tonumber(entry.key)
-		local value = tonumber(entry.value) or 0
-		if userId then
-			makeRow(list, rank, getName(userId), board.Decode(value))
-		end
+	for rank, row in rows do
+		makeRow(list, rank, row.Name, row.Value)
 	end
 	if status then
-		status.Text = if #entries == 0 then "Be the first on the board!" else "Updates every few minutes"
+		status.Text = if #rows == 0 then "Be the first on the board!" else "Updates every few minutes"
 	end
 end
 
@@ -199,7 +219,10 @@ function LeaderboardService.Start()
 	task.spawn(function()
 		while true do
 			for _, board in boards do
-				refreshBoard(board)
+				local ok, err = pcall(refreshBoard, board)
+				if not ok then
+					warn("[LeaderboardService] Refresh failed: " .. tostring(err))
+				end
 			end
 			task.wait(Config.Leaderboard.RefreshSeconds)
 		end
@@ -211,7 +234,10 @@ function LeaderboardService.Start()
 			for _, player in Players:GetPlayers() do
 				local data = DataService.Get(player)
 				if data then
-					submit(boards, player, data)
+					local ok, err = pcall(submit, boards, player, data)
+					if not ok then
+						warn("[LeaderboardService] Submit failed: " .. tostring(err))
+					end
 					task.wait(0.5)
 				end
 			end

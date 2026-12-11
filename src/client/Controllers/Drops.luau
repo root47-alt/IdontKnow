@@ -30,6 +30,7 @@ local HIDDEN = CFrame.new(0, -5000, 0)
 type Upgrader = { Distance: number, Color: Color3, Multiplier: number }
 
 type Line = {
+	Key: string,
 	Start: Vector3,
 	Direction: Vector3,
 	Length: number,
@@ -73,6 +74,10 @@ local plots: { PlotState } = {}
 local blobs: { Blob } = {}
 local pool: { BasePart } = {}
 local folder: Folder
+
+-- Reused every frame to avoid garbage.
+local moveParts: { BasePart } = {}
+local moveFrames: { CFrame } = {}
 
 local function getPart(): BasePart
 	local part = table.remove(pool)
@@ -130,6 +135,7 @@ local function rebuild(state: PlotState)
 			if type(key) == "string" and start and sell then
 				local offset = sell - start
 				lines[key] = {
+					Key = key,
 					Start = start,
 					Direction = offset.Unit,
 					Length = offset.Magnitude,
@@ -176,6 +182,31 @@ local function rebuild(state: PlotState)
 		end)
 	end
 	state.Lines, state.Droppers = lines, droppers
+
+	-- Blobs already riding this plot's belts: move them onto the rebuilt line,
+	-- or remove them if their belt is gone (e.g. after a rebirth).
+	local i = 1
+	while i <= #blobs do
+		local blob = blobs[i]
+		if blob.Plot == state then
+			local line = lines[blob.Line.Key]
+			if line then
+				blob.Line = line
+				local nextUpgrader = 1
+				while nextUpgrader <= #line.Upgraders and line.Upgraders[nextUpgrader].Distance < blob.Distance do
+					nextUpgrader += 1
+				end
+				blob.NextUpgrader = nextUpgrader
+				i += 1
+			else
+				releasePart(blob.Part)
+				blobs[i] = blobs[#blobs]
+				blobs[#blobs] = nil
+			end
+		else
+			i += 1
+		end
+	end
 end
 
 local function ownerOf(state: PlotState): Player?
@@ -244,8 +275,9 @@ local function onHeartbeat(dt: number)
 		end
 	end
 
-	local parts: { BasePart } = {}
-	local frames: { CFrame } = {}
+	local parts, frames = moveParts, moveFrames
+	table.clear(parts)
+	table.clear(frames)
 	local i = 1
 	while i <= #blobs do
 		local blob = blobs[i]

@@ -25,7 +25,8 @@ local MarketService = {}
 
 local passKeyById: { [number]: TycoonService.PassKey } = {}
 local productKeyById: { [number]: string } = {}
-local unsavedReceipts: { [string]: boolean } = {}
+-- Purchases granted in memory but not saved yet (purchase id -> user id).
+local unsavedReceipts: { [string]: number } = {}
 local passChecksDone: { [Player]: boolean } = {}
 
 local function checkPasses(player: Player)
@@ -41,7 +42,32 @@ local function checkPasses(player: Player)
 			end
 		end
 	end
-	passChecksDone[player] = true
+	if player.Parent == Players then
+		passChecksDone[player] = true
+	end
+end
+
+-- Confirms a pass purchase with Roblox before granting it, so a faked purchase
+-- event cannot hand out perks. If Roblox cannot be reached the purchase event
+-- is trusted, so paying players are never left waiting.
+local function confirmPass(player: Player, passId: number): boolean
+	local unreachable = false
+	for attempt = 1, 3 do
+		local ok, owns = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+		end)
+		if ok and owns then
+			return true
+		end
+		unreachable = unreachable or not ok
+		if player.Parent ~= Players then
+			return false
+		end
+		if attempt < 3 then
+			task.wait(attempt * 2)
+		end
+	end
+	return unreachable
 end
 
 -- Waits (briefly) until we know which passes the player owns.
@@ -74,7 +100,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	local data = DataService.WaitFor(player, 20)
-	if not data then
+	if not data or player.Parent ~= Players then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 	local purchaseId = tostring(receipt.PurchaseId)
@@ -101,7 +127,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if type(receipt.CurrencySpent) == "number" then
 		data.Stats.RobuxSpent += receipt.CurrencySpent
 	end
-	unsavedReceipts[purchaseId] = true
+	unsavedReceipts[purchaseId] = player.UserId
 	TycoonService.Refresh(player)
 
 	if DataService.IsPersistent(player) and not DataService.SaveNow(player) then
@@ -136,7 +162,17 @@ function MarketService.Start()
 			return
 		end
 		local key = passKeyById[passId]
-		if not key then
+		if not key or TycoonService.HasPass(player, key) then
+			return
+		end
+		if not confirmPass(player, passId) then
+			warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
+			if player.Parent == Players then
+				TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
+			end
+			return
+		end
+		if player.Parent ~= Players or TycoonService.HasPass(player, key) then
 			return
 		end
 		TycoonService.SetPass(player, key, true)
@@ -153,6 +189,13 @@ function MarketService.Start()
 	end
 	Players.PlayerRemoving:Connect(function(player)
 		passChecksDone[player] = nil
+		-- Anything unsaved is written by the leave-save; if that fails, Roblox
+		-- simply offers the receipt again next time.
+		for purchaseId, userId in unsavedReceipts do
+			if userId == player.UserId then
+				unsavedReceipts[purchaseId] = nil
+			end
+		end
 	end)
 end
 
