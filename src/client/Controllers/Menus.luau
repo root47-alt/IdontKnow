@@ -404,7 +404,9 @@ end
 
 local function buildSettings(screen: ScreenGui)
 	local hasGroup = Config.GroupId > 0
-	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, Vector2.new(540, if hasGroup then 520 else 440))
+	local hasMusic = Config.Sounds.Music ~= "" -- no music track set yet: no music switch either
+	local rows = 3 + (if hasMusic then 1 else 0) + (if hasGroup then 1 else 0)
+	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, Vector2.new(540, 136 + rows * 76))
 	local c = panel.Content
 	local list = Instance.new("UIListLayout")
 	list.Padding = UDim.new(0, 12)
@@ -435,7 +437,9 @@ local function buildSettings(screen: ScreenGui)
 		player:GetAttributeChangedSignal("Setting_" .. key):Connect(render)
 		render()
 	end
-	toggle("Music", "🎵 Music", 1)
+	if hasMusic then
+		toggle("Music", "🎵 Music", 1)
+	end
 	toggle("Sounds", "🔊 Sounds", 2)
 	toggle("Guide", "➡️ Guide arrow", 3)
 
