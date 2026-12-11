@@ -470,12 +470,19 @@ function Logic.NormalizeCode(code: any): string?
 	return cleaned
 end
 
-function Logic.RedeemCode(data: PlayerData, rawCode: any, now: number, income: number): (Reward?, string?)
+-- `codes` is the server's code list (ServerScriptService → Server → Codes).
+function Logic.RedeemCode(
+	data: PlayerData,
+	rawCode: any,
+	now: number,
+	income: number,
+	codes: { [string]: Config.CodeReward }
+): (Reward?, string?)
 	local code = Logic.NormalizeCode(rawCode)
 	if not code then
 		return nil, "That code is not valid."
 	end
-	local def = Config.Codes[code]
+	local def = codes[code]
 	if not def then
 		return nil, "That code is not valid."
 	end

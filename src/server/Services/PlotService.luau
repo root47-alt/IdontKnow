@@ -63,6 +63,22 @@ local function playerFromHit(hit: BasePart): Player?
 	return player
 end
 
+-- Touches are reported by the player's own device (it simulates their
+-- character), so a cheat could claim to touch a pad from across the map. Only
+-- count touches from a character that is really at the pad (with some slack
+-- for lag and jumping).
+local TOUCH_REACH = 8
+local function nearPad(player: Player, pad: BasePart): boolean
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then
+		return false
+	end
+	local offset = root.CFrame.Position - pad.CFrame.Position
+	local reach = math.max(pad.Size.X, pad.Size.Y, pad.Size.Z) / 2 + TOUCH_REACH
+	return Vector3.new(offset.X, 0, offset.Z).Magnitude <= reach and math.abs(offset.Y) <= 14
+end
+
 local function debounce(player: Player, key: string, seconds: number): boolean
 	local map = touchDebounce[player]
 	if not map then
@@ -198,6 +214,9 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	pad.Touched:Connect(function(hit)
 		local player = playerFromHit(hit)
 		if not player then
+			return
+		end
+		if not nearPad(player, pad) then
 			return
 		end
 		if plot.Owner ~= player then
@@ -404,7 +423,7 @@ function PlotService.Start()
 		if pad and pad:IsA("BasePart") then
 			pad.Touched:Connect(function(hit)
 				local player = playerFromHit(hit)
-				if not player or plot.Owner ~= player then
+				if not player or plot.Owner ~= player or not nearPad(player, pad) then
 					return
 				end
 				if not debounce(player, "Collect", 0.5) then

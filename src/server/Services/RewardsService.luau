@@ -14,6 +14,7 @@ local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
+local Codes = require(Services.Parent:WaitForChild("Codes"))
 local DataService = require(Services:WaitForChild("DataService"))
 local MarketService = require(Services:WaitForChild("MarketService"))
 local TycoonService = require(Services:WaitForChild("TycoonService"))
@@ -85,7 +86,7 @@ local function onRedeemCode(player: Player, code: unknown): (boolean, string)
 		return false, "Your save is still loading."
 	end
 	local ctx = TycoonService.GetContext(player)
-	local reward, reason = Logic.RedeemCode(data, code, os.time(), Logic.RewardIncome(data, ctx))
+	local reward, reason = Logic.RedeemCode(data, code, os.time(), Logic.RewardIncome(data, ctx), Codes)
 	if not reward then
 		return false, reason or "That code is not valid."
 	end
@@ -95,8 +96,9 @@ end
 
 local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	updateDailyAttributes(player)
-	-- Offline earnings need to know about the Night Shift pass first.
-	MarketService.WaitForPasses(player, 8)
+	-- Offline earnings need to know about the Night Shift pass first (its check
+	-- retries for about 20 s if Roblox is having trouble).
+	MarketService.WaitForPasses(player, 30)
 	if player.Parent ~= Players then
 		return
 	end

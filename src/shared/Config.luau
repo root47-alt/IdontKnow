@@ -40,6 +40,14 @@ export type CodeReward = {
 	ExpiresAt: number?, -- unix time; nil = never expires
 }
 
+-- Id: "rbxassetid://<id>" or a built-in "rbxasset://" file. Speed changes the
+-- pitch (1 = as recorded).
+export type SoundInfo = {
+	Id: string,
+	Speed: number,
+	Volume: number,
+}
+
 export type DailyReward = {
 	IncomeMinutes: number,
 	Minimum: number,
@@ -189,12 +197,7 @@ Config.Daily = {
 	} :: { DailyReward },
 }
 
--- Codes are not case-sensitive. Share new ones on your group wall / socials.
-Config.Codes = {
-	SLIME = { IncomeMinutes = 5, Minimum = 250 },
-	RELEASE = { IncomeMinutes = 10, Minimum = 1_000 },
-	GOOEY = { BoostSeconds = 10 * 60 },
-} :: { [string]: CodeReward }
+-- Codes live on the server only: ServerScriptService → Server → Codes.
 
 Config.Leaderboard = {
 	RefreshSeconds = 120,
@@ -209,16 +212,20 @@ Config.Data = {
 	MaxReceiptsKept = 50,
 }
 
--- Sounds. The defaults are files that ship with Roblox itself. For better sounds,
--- grab free ones from the Creator Store and paste "rbxassetid://<id>" here.
+-- Sounds. The defaults use the few sound files built into Roblox itself, so they
+-- always load. For nicer ones: Studio → Toolbox → Audio, preview a free sound,
+-- copy its ID and set Id = "rbxassetid://<ID>" (and Speed = 1).
 Config.Sounds = {
-	Purchase = "rbxasset://sounds/electronicpingshort.wav",
-	Collect = "rbxasset://sounds/impact_water.mp3",
-	Click = "rbxasset://sounds/button.wav",
-	Error = "rbxasset://sounds/clickfast.wav",
-	Rebirth = "rbxasset://sounds/victory.wav",
-	Reward = "rbxasset://sounds/electronicpingshort.wav",
-	Music = "", -- e.g. "rbxassetid://1234567890" (looped background music)
-}
+	Purchase = { Id = "rbxasset://sounds/impact_water.mp3", Speed = 1.5, Volume = 0.5 },
+	Collect = { Id = "rbxasset://sounds/impact_water.mp3", Speed = 1, Volume = 0.45 },
+	Click = { Id = "rbxasset://sounds/volume_slider.ogg", Speed = 1, Volume = 0.6 },
+	Error = { Id = "rbxasset://sounds/volume_slider.ogg", Speed = 0.55, Volume = 0.7 },
+	Rebirth = { Id = "rbxasset://sounds/impact_explosion_03.mp3", Speed = 1.1, Volume = 0.35 },
+	Reward = { Id = "rbxasset://sounds/action_jump.mp3", Speed = 1.4, Volume = 0.6 },
+} :: { [string]: SoundInfo }
+
+-- Looped background music, e.g. "rbxassetid://1234567890". Empty = no music
+-- (and no music switch in Settings).
+Config.Music = ""
 
 return Config

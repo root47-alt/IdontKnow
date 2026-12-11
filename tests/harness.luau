@@ -61,4 +61,11 @@ function Harness.Shared(name: string): any
 	return requireNode(shared[name])
 end
 
+-- Returns the module at src/server/<name>.luau (for modules that need nothing
+-- from the engine, like the code list).
+function Harness.Server(name: string): any
+	local server = folderNode("src/server", "Server", nil)
+	return requireNode(server[name])
+end
+
 return Harness

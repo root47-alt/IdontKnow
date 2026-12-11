@@ -46,6 +46,7 @@ Runtime.RemoteLog = {} :: { { Remote: string, Direction: string, Args: { any } }
 
 -- Fake platform data.
 Runtime.OwnedPasses = {} :: { [number]: { [number]: boolean } }
+Runtime.PassCheckFailures = 0 -- the next N UserOwnsGamePassAsync calls fail (Roblox web trouble)
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
 Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
@@ -1446,10 +1447,15 @@ function Runtime.RemovePlayer(player: any)
 end
 
 -- Simulates the player's character stepping on a part.
-function Runtime.Touch(part: any, player: any)
+-- The player walks onto the part, which reports a touch. With fromAfar the
+-- character stays where it is (what a cheat's fake touch looks like).
+function Runtime.Touch(part: any, player: any, fromAfar: boolean?)
 	local character = player.Character
 	if not character then
 		error("Touch: " .. player.Name .. " has no character", 2)
+	end
+	if not fromAfar then
+		character:PivotTo(CFrame.new(part.CFrame.Position + Vector3.new(0, 3, 0)))
 	end
 	local foot = character:FindFirstChild("LeftFoot") or character.PrimaryPart
 	getEvent(part, "Touched"):FireFiltered(serverFilter, foot)
@@ -1685,6 +1691,10 @@ roblox.implementMethod("MarketplaceService", "UserOwnsGamePassAsync", function(_
 	if passId <= 0 then
 		error("UserOwnsGamePassAsync: invalid game pass id " .. tostring(passId), 2)
 	end
+	if Runtime.PassCheckFailures > 0 then
+		Runtime.PassCheckFailures -= 1
+		error("HTTP 503 (Service Unavailable)", 2)
+	end
 	local owned = Runtime.OwnedPasses[userId]
 	return owned ~= nil and owned[passId] == true
 end)
@@ -1857,6 +1867,10 @@ roblox.implementMethod("StarterGui", "SetCore", function() end)
 roblox.implementMethod("StarterGui", "GetCore", function()
 	return nil
 end)
+
+-- Device: a computer by default; Runtime.TouchDevice = true (set before Load)
+-- makes it a phone or tablet.
+Runtime.TouchDevice = false
 
 roblox.implementMethod("GuiService", "GetGuiInset", function()
 	return Vector2.new(0, 58), Vector2.zero
@@ -2163,6 +2177,10 @@ function Runtime.Load(placePath: string)
 	if camera then
 		camera.ViewportSize = Runtime.ViewportSize
 	end
+	local input = game:GetService("UserInputService")
+	input.TouchEnabled = Runtime.TouchDevice
+	input.KeyboardEnabled = not Runtime.TouchDevice
+	input.MouseEnabled = not Runtime.TouchDevice
 	syncTree(workspace)
 	for _, d in game:GetDescendants() do
 		prime(d)

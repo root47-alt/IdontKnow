@@ -29,21 +29,85 @@ local productKeyById: { [number]: string } = {}
 local unsavedReceipts: { [string]: number } = {}
 local passChecksDone: { [Player]: boolean } = {}
 
+local PASS_CHECK_DELAYS = { 1, 3, 6, 10 } -- seconds between retries when Roblox can't be reached
+local PASS_RECHECK_SECONDS = 30 -- after that, keep trying in the background this often
+local PASS_RECHECK_LIMIT = 20
+
+-- Asks Roblox whether the player owns a pass, retrying when the request fails.
+-- Returns nil if Roblox could not be reached (or the player left).
+local function ownsPass(player: Player, passId: number): boolean?
+	for attempt = 1, #PASS_CHECK_DELAYS + 1 do
+		local ok, owns = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+		end)
+		if ok then
+			return owns == true
+		end
+		if player.Parent ~= Players then
+			return nil
+		end
+		local delay = PASS_CHECK_DELAYS[attempt]
+		if not delay then
+			warn("[MarketService] Could not check pass " .. tostring(passId) .. ": " .. tostring(owns))
+			return nil
+		end
+		task.wait(delay)
+	end
+	return nil
+end
+
 local function checkPasses(player: Player)
+	local pending = 0
+	local unknown: { [string]: number } = {}
+	-- All passes at once (Roblox batches concurrent ownership checks).
 	for key, info in Config.GamePasses :: { [string]: Config.GamePassInfo } do
 		if info.Id ~= 0 then
-			local ok, owns = pcall(function()
-				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, info.Id)
+			pending += 1
+			task.spawn(function()
+				local owns = ownsPass(player, info.Id)
+				if owns and player.Parent == Players then
+					TycoonService.SetPass(player, key :: TycoonService.PassKey, true)
+				elseif owns == nil then
+					unknown[key] = info.Id
+				end
+				pending -= 1
 			end)
-			if ok and owns and player.Parent == Players then
-				TycoonService.SetPass(player, key :: TycoonService.PassKey, true)
-			elseif not ok then
-				warn("[MarketService] Could not check pass " .. key .. ": " .. tostring(owns))
-			end
 		end
 	end
-	if player.Parent == Players then
-		passChecksDone[player] = true
+	while pending > 0 and player.Parent == Players do
+		task.wait(0.1)
+	end
+	if player.Parent ~= Players then
+		return
+	end
+	passChecksDone[player] = true
+	if next(unknown) == nil then
+		return
+	end
+	-- Roblox is having trouble: tell the player and keep checking in the background,
+	-- so a pass they paid for still turns on this session.
+	TycoonService.Notify(player, "Roblox is slow right now: if you own game passes, they will turn on in a moment.", "info")
+	for _ = 1, PASS_RECHECK_LIMIT do
+		task.wait(PASS_RECHECK_SECONDS)
+		if player.Parent ~= Players then
+			return
+		end
+		for key, passId in unknown do
+			local ok, owns = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
+			end)
+			if ok then
+				unknown[key] = nil
+				if owns and player.Parent == Players then
+					TycoonService.SetPass(player, key :: TycoonService.PassKey, true)
+					local info = (Config.GamePasses :: any)[key] :: Config.GamePassInfo
+					TycoonService.Notify(player, "Your " .. info.Name .. " pass is on!", "success")
+				end
+			end
+		end
+		if next(unknown) == nil then
+			return
+		end
 	end
 end
 
@@ -70,9 +134,9 @@ local function confirmPass(player: Player, passId: number): boolean
 	return unreachable
 end
 
--- Waits (briefly) until we know which passes the player owns.
+-- Waits until we know which passes the player owns (or the timeout passes).
 function MarketService.WaitForPasses(player: Player, timeout: number?)
-	local deadline = os.clock() + (timeout or 8)
+	local deadline = os.clock() + (timeout or 30)
 	while not passChecksDone[player] and player.Parent == Players and os.clock() < deadline do
 		task.wait(0.1)
 	end
@@ -99,7 +163,12 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if not player then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	local data = DataService.WaitFor(player, 20)
+	-- Wait for the save however long it takes (a save still locked by the
+	-- player's previous server can take about a minute). Roblox only calls this
+	-- again on the player's next purchase or rejoin, so giving up early would
+	-- leave them without what they paid for this session. If the save can't be
+	-- loaded the player is kicked, which ends the wait.
+	local data = DataService.WaitFor(player, 15 * 60)
 	if not data or player.Parent ~= Players then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end

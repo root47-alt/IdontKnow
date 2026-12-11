@@ -70,6 +70,7 @@ type StartOptions = {
 	Studio: boolean?,
 	ApiAccess: boolean?,
 	Viewport: any?,
+	Touch: boolean?, -- a phone or tablet (touch screen, no keyboard)
 }
 
 local function start(options: StartOptions?): any
@@ -81,6 +82,7 @@ local function start(options: StartOptions?): any
 	if opts.Viewport then
 		Runtime.ViewportSize = opts.Viewport
 	end
+	Runtime.TouchDevice = opts.Touch == true
 	local game = Runtime.Load(PLACE)
 	local config = game.ReplicatedStorage.Shared.Config
 	local source = config.Source
@@ -315,6 +317,22 @@ scenario("basic", function()
 	touchButton(alice, "A_Upgrader1")
 	expect(not hasItem(alice, "A_Upgrader1"), "cannot buy items that are still locked")
 
+	-- A cheat's fake touches from across the map are ignored.
+	Runtime.Advance(15)
+	alice.Character:PivotTo(roblox.CFrame.new(0, 10, 0)) -- the hub, far from the factory
+	local bankBefore = plotOf(alice):GetAttribute("Bank") or 0
+	Runtime.Touch(plotOf(alice).CollectPad, alice, true)
+	Runtime.Advance(0.6)
+	expect((plotOf(alice):GetAttribute("Bank") or 0) >= bankBefore, "the collector ignores touches from far away")
+	local cheap = button(alice, "A_Dropper2")
+	if cheap then
+		Runtime.Touch(cheap.Pad, alice, true)
+		Runtime.Advance(0.7)
+	end
+	expect(cheap ~= nil and not hasItem(alice, "A_Dropper2"), "buy buttons ignore touches from far away")
+	touchButton(alice, "A_Dropper2")
+	expect(hasItem(alice, "A_Dropper2"), "walking onto the same button buys it")
+
 	-- Play for a few minutes.
 	playUntil(alice, function()
 		return hasItem(alice, "B_Line")
@@ -545,6 +563,59 @@ scenario("monetization", function()
 	decision = receipt(TEST_IDS.CashSmall, "purchase-4")
 	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "the retried purchase is granted")
 
+	-- A purchase made while the buyer's save is still locked by their previous
+	-- server. Roblox calls ProcessReceipt again only on the next purchase or
+	-- rejoin, so this one call has to wait for the save rather than give up.
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_2004"] = {
+		Data = { Cash = 5, Owned = { A_Dropper1 = true } },
+		Lock = { JobId = "another-server", Time = Runtime.Epoch + Runtime.Now() },
+	}
+	local dave = Runtime.AddPlayer({ Name = "Dave", UserId = 2004 })
+	Runtime.Advance(1)
+	local started = Runtime.Now()
+	decision = Runtime.Await(function()
+		return processReceipt({
+			PlayerId = 2004,
+			ProductId = TEST_IDS.CashSmall,
+			PurchaseId = "purchase-while-locked",
+			CurrencySpent = 25,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+		})
+	end, 180)
+	expect(Runtime.Now() - started > 20, "the receipt waited for the locked save (" .. math.floor(Runtime.Now() - started) .. "s)")
+	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "a purchase made while the save is locked is granted once it loads")
+	expect((dave:GetAttribute("Cash") or 0) >= 1000, "and its cash is paid")
+	local daveSave = savedData(2004)
+	expect(
+		daveSave and daveSave.Data.Receipts and table.find(daveSave.Data.Receipts, "purchase-while-locked"),
+		"and its receipt is saved"
+	)
+
+	-- Game pass checks when Roblox's web services are having trouble.
+	Runtime.OwnedPasses[2002] = { [TEST_IDS.TurboDroppers] = true }
+	Runtime.PassCheckFailures = 3 -- a short hiccup: the retries get through
+	local bob = Runtime.AddPlayer({ Name = "Bob", UserId = 2002 })
+	Runtime.Advance(20)
+	expect(bob:GetAttribute("Pass_TurboDroppers") == true, "a pass check that fails a few times is retried")
+	expect(bob:GetAttribute("Pass_DoubleCash") ~= true, "retries don't grant passes the player doesn't own")
+	Runtime.OwnedPasses[2003] = { [TEST_IDS.NightShift] = true }
+	Runtime.PassCheckFailures = 1000 -- a longer outage
+	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 2003 })
+	Runtime.Advance(30)
+	expect(carol:GetAttribute("Pass_NightShift") ~= true, "(the outage is still on)")
+	local told = false
+	for _, entry in remotesTo(carol, "Notify") do
+		if string.find(tostring(entry.Args[1]), "game passes", 1, true) then
+			told = true
+		end
+	end
+	expect(told, "the player is told their passes are still being checked")
+	Runtime.PassCheckFailures = 0
+	Runtime.Advance(40)
+	expect(carol:GetAttribute("Pass_NightShift") == true, "the pass turns on once Roblox answers again")
+
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
 	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.VIP, true)
@@ -564,7 +635,12 @@ scenario("monetization", function()
 		end, 5, Runtime.Clients[alice])
 		expect(props and string.find(props.PrefixText, "VIP", 1, true), "VIP players get a [VIP] chat tag")
 	end
-	noUnexpectedWarnings("monetization", { "Save for Alice failed" })
+	noUnexpectedWarnings("monetization", {
+		"Save for Alice failed",
+		"Could not check pass",
+		"Load attempt",
+		"was taken over by another server",
+	})
 	report("monetization")
 end)
 
@@ -707,9 +783,24 @@ end)
 
 scenario("phone", function()
 	-- A small landscape phone screen: the UI must still build without errors.
-	start({ Viewport = roblox.Vector2.new(780, 360) })
+	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)
+	-- The menu stays clear of the movement thumbstick area (a touch in the lower
+	-- two thirds of the left 40% of the screen) and of the jump button.
+	local W, H, inset = 780, 360, 58
+	local menuFrame = gui(alice).HUD.Menu
+	local menuScale = menuFrame:FindFirstChild("AutoScale")
+	local s = if menuScale then menuScale.Scale else 1
+	local mw, mh = menuFrame.Size.X.Offset * s, menuFrame.Size.Y.Offset * s
+	local mx = menuFrame.Position.X.Scale * W + menuFrame.Position.X.Offset - menuFrame.AnchorPoint.X * mw
+	local my = inset + menuFrame.Position.Y.Scale * (H - inset) + menuFrame.Position.Y.Offset - menuFrame.AnchorPoint.Y * mh
+	local function overlaps(x0: number, y0: number, x1: number, y1: number): boolean
+		return mx < x1 and mx + mw > x0 and my < y1 and my + mh > y0
+	end
+	expect(not overlaps(0, H / 3, 0.4 * W, H), string.format("the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(not overlaps(W - 95, H - 90, W - 25, H - 20), "the menu is clear of the jump button")
+	expect(mx >= 0 and my >= inset and mx + mw <= W and my + mh <= H, "the menu is fully on screen")
 	for _, key in { "Shop", "Rebirth", "Daily", "Codes", "Settings" } do
 		Runtime.Click(menuButton(alice, key))
 		Runtime.Advance(0.5)
@@ -883,7 +974,7 @@ scenario("screens_pc", function()
 end)
 
 scenario("screens_phone", function()
-	start({ Viewport = roblox.Vector2.new(780, 360) })
+	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
 	snapshotTour("phone")
 	report("screens_phone")
 end)

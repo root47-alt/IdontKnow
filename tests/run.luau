@@ -9,6 +9,7 @@ local Harness = require("./harness")
 
 local Catalog = Harness.Shared("Catalog")
 local Config = Harness.Shared("Config")
+local Codes = Harness.Server("Codes")
 local Format = Harness.Shared("Format")
 local Logic = Harness.Shared("Logic")
 
@@ -197,7 +198,7 @@ test("Config passes and products are well formed", function()
 		truthy(type(info.Id) == "number" and info.Name ~= "", key)
 		truthy(info.IncomeMinutes or info.BoostSeconds, key .. " grants nothing")
 	end
-	for code in Config.Codes do
+	for code in Codes do
 		eq(Logic.NormalizeCode(code), code, "code keys must be upper-case alphanumerics")
 	end
 end)
@@ -410,24 +411,26 @@ end)
 
 test("Codes", function()
 	local d = Logic.NewData(0)
-	local reward = Logic.RedeemCode(d, "  slime ", 0, 10)
+	local reward = Logic.RedeemCode(d, "  slime ", 0, 10, Codes)
 	truthy(reward, "case/whitespace insensitive")
 	eq(reward.Cash, 3000, "5 minutes of $10/s")
-	local again, reason = Logic.RedeemCode(d, "SLIME", 0, 10)
+	local again, reason = Logic.RedeemCode(d, "SLIME", 0, 10, Codes)
 	eq(again, nil)
 	eq(reason, "You already used this code.")
-	eq(Logic.RedeemCode(d, "NOPE", 0, 10), nil)
-	eq(Logic.RedeemCode(d, 42, 0, 10), nil)
-	eq(Logic.RedeemCode(d, string.rep("A", 100), 0, 10), nil)
-	eq(Logic.RedeemCode(d, "drop table;", 0, 10), nil)
-	local boost = Logic.RedeemCode(d, "gooey", 0, 10)
+	eq(Logic.RedeemCode(d, "NOPE", 0, 10, Codes), nil)
+	eq(Logic.RedeemCode(d, 42, 0, 10, Codes), nil)
+	eq(Logic.RedeemCode(d, string.rep("A", 100), 0, 10, Codes), nil)
+	eq(Logic.RedeemCode(d, "drop table;", 0, 10, Codes), nil)
+	local boost = Logic.RedeemCode(d, "gooey", 0, 10, Codes)
 	eq(boost.BoostSeconds, 600)
 	eq(boost.Cash, 0)
 	eq(d.BoostSeconds, 600)
-	Config.Codes.OLDCODE = { Minimum = 5, ExpiresAt = 100 }
-	local _, expired = Logic.RedeemCode(d, "oldcode", 200, 10)
+	local withOld = table.clone(Codes)
+	withOld.OLDCODE = { Minimum = 5, ExpiresAt = 100 }
+	local _, expired = Logic.RedeemCode(d, "oldcode", 200, 10, withOld)
 	eq(expired, "That code has expired.")
-	Config.Codes.OLDCODE = nil
+	-- Codes stay on the server: the shared config (sent to every player) has none.
+	eq((Config :: any).Codes, nil)
 end)
 
 test("Offline earnings", function()

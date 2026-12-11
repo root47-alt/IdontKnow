@@ -99,6 +99,10 @@ local function buy(card: Card)
 		Notify.Toast("This item is coming soon!", "info")
 		return
 	end
+	if player:GetAttribute("DataLoaded") ~= true then
+		Notify.Toast("Your save is still loading. Try again in a moment!", "info")
+		return
+	end
 	if card.IsPass then
 		if player:GetAttribute("Pass_" .. card.Key) == true then
 			Notify.Toast("You already own " .. card.Info.Name .. "!", "info")

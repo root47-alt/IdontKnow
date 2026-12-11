@@ -26,7 +26,7 @@ from it. Nothing here costs money unless it says so.
 - [ ] Upload `store/icon.png` and the four `store/thumbnail_*.png` images.
 - [ ] Optional: background music. In Studio's **Toolbox → Audio**, pick a
       track made available by Roblox (free to use in any game), copy its ID
-      and paste it into Config → `Sounds.Music` as `"rbxassetid://<ID>"`.
+      and paste it into Config → `Music` as `"rbxassetid://<ID>"`.
       A Music on/off switch then appears in Settings.
 - [ ] Description, for example:
 
@@ -62,7 +62,7 @@ the first goal is good numbers from a small, steady stream of players.
 - [ ] Post short clips (10–20 seconds) on TikTok / YouTube Shorts: a factory
       going from empty to full, a rebirth celebration, a "how fast can I
       rebirth" challenge. Put a code in the caption (e.g. `GOOEY`).
-- [ ] Post new codes regularly (Config → Codes). They give people a reason to
+- [ ] Post new codes regularly (ServerScriptService → Server → Codes). They give people a reason to
       return and to follow your group or socials.
 - [ ] **Paid, optional:** Roblox **Ads Manager** sponsored ads and search ads.
       Start small (e.g. a few dollars' worth of credit for a few days), then

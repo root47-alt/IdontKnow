@@ -131,12 +131,11 @@ class Renderer:
         if self.w > 1000:
             return
         d = ImageDraw.Draw(self.img)
-        # Dynamic thumbstick zone (bottom-left) and jump button (bottom-right).
-        d.rectangle((0, self.h * 0.55, self.w * 0.4, self.h), outline=(255, 255, 255, 140), width=2)
+        # Where a touch starts the movement thumbstick (left 40%, lower two thirds)
+        # and the jump button (70x70 at 95/90 px from the bottom-right corner).
+        d.rectangle((0, self.h / 3, self.w * 0.4, self.h), outline=(255, 255, 255, 140), width=2)
         d.text((8, self.h - 18), "thumbstick area", font=font(12), fill=(255, 255, 255, 200))
-        r = min(self.w, self.h) * 0.11
-        cx, cy = self.w - r * 1.6, self.h - r * 1.5
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, 200), width=3)
+        d.ellipse((self.w - 95, self.h - 90, self.w - 25, self.h - 20), outline=(255, 255, 255, 200), width=3)
 
     def draw_box(self, layer, node, rect, k, m):
         x, y, w, h = rect

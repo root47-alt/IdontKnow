@@ -12,16 +12,8 @@ local player = Players.LocalPlayer
 local Sound = {}
 
 local sounds: { [string]: Sound } = {}
+local baseSpeed: { [string]: number } = {}
 local music: Sound? = nil
-
-local VOLUMES = {
-	Purchase = 0.6,
-	Collect = 0.5,
-	Click = 0.4,
-	Error = 0.4,
-	Rebirth = 0.7,
-	Reward = 0.6,
-}
 
 local function soundsOn(): boolean
 	return player:GetAttribute("Setting_Sounds") ~= false
@@ -39,7 +31,7 @@ function Sound.Play(name: string, pitch: number?)
 	if not s then
 		return
 	end
-	s.PlaybackSpeed = pitch or 1
+	s.PlaybackSpeed = (baseSpeed[name] or 1) * (pitch or 1)
 	SoundService:PlayLocalSound(s)
 end
 
@@ -59,20 +51,21 @@ function Sound.Start()
 	local folder = Instance.new("Folder")
 	folder.Name = "GameSounds"
 	folder.Parent = SoundService
-	for name, id in Config.Sounds :: { [string]: string } do
-		if name ~= "Music" and id ~= "" then
+	for name, info in Config.Sounds do
+		if info.Id ~= "" then
 			local s = Instance.new("Sound")
 			s.Name = name
-			s.SoundId = id
-			s.Volume = VOLUMES[name] or 0.5
+			s.SoundId = info.Id
+			s.Volume = info.Volume
 			s.Parent = folder
 			sounds[name] = s
+			baseSpeed[name] = info.Speed
 		end
 	end
-	if Config.Sounds.Music ~= "" then
+	if Config.Music ~= "" then
 		local m = Instance.new("Sound")
 		m.Name = "Music"
-		m.SoundId = Config.Sounds.Music
+		m.SoundId = Config.Music
 		m.Looped = true
 		m.Volume = 0.25
 		m.Parent = folder

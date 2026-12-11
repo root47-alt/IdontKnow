@@ -85,7 +85,9 @@ and Premium members get +10% cash in game (a reason for them to stay).
 Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared → Config):
 
 - **Codes**: `SLIME`, `RELEASE` and `GOOEY` work at launch. Add new ones in
-  `Config.Codes` and post them on your group or socials. Players love codes.
+  **ServerScriptService → Server → Codes** (`src/server/Codes.luau`) and post
+  them on your group or socials. Players love codes. The list stays on the
+  server, so nobody can find codes before you announce them.
 - **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
   Members get +10% cash and a "Join our group" button appears in Settings.
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily` and

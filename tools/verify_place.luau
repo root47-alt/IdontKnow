@@ -52,6 +52,7 @@ end
 
 local server = child(ServerScriptService, "Server", "Folder")
 child(server, "Main", "Script")
+child(server, "Codes", "ModuleScript")
 local services = child(server, "Services", "Folder")
 for _, name in {
 	"DataService",
@@ -248,6 +249,39 @@ check(spawns >= 1, "the map needs at least one SpawnLocation")
 
 for _, name in { "Atmosphere", "Bloom", "ColorCorrection", "SunRays" } do
 	child(Lighting, name)
+end
+
+---------------------------------------------------------------------------
+-- Sounds: a built-in "rbxasset://" file must be one the Roblox client still
+-- ships (content/sounds in the client's file manifest), or it plays nothing.
+---------------------------------------------------------------------------
+
+local SHIPPED_SOUNDS = {
+	"action_falling.ogg",
+	"action_footsteps_plastic.mp3",
+	"action_get_up.mp3",
+	"action_jump.mp3",
+	"action_jump_land.mp3",
+	"action_swim.mp3",
+	"impact_explosion_03.mp3",
+	"impact_water.mp3",
+	"oof.ogg",
+	"ouch.ogg",
+	"volume_slider.ogg",
+}
+local Config = Harness.Shared("Config")
+local soundIds: { [string]: string } = { Music = Config.Music }
+for name, info in Config.Sounds do
+	soundIds[name] = info.Id
+	check(info.Speed > 0 and info.Volume > 0, "sound " .. name .. " needs a Speed and Volume above 0")
+end
+for name, id in soundIds do
+	local file = string.match(id, "^rbxasset://sounds/(.+)$")
+	if file then
+		check(table.find(SHIPPED_SOUNDS, file) ~= nil, "sound " .. name .. " uses " .. id .. ", which Roblox no longer ships")
+	else
+		check(id == "" or string.match(id, "^rbxassetid://%d+$") ~= nil, "sound " .. name .. " has an odd id: " .. id)
+	end
 end
 
 ---------------------------------------------------------------------------

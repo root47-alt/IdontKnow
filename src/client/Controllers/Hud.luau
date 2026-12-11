@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Format = require(Shared:WaitForChild("Format"))
@@ -206,13 +207,20 @@ function Hud.Start()
 		ZIndex = 2,
 	})
 
-	-- Left menu: two columns, kept above the bottom-left corner where phones
-	-- have their movement thumbstick.
+	-- Side menu, two columns. On computers it sits on the left. On phones and
+	-- tablets a touch anywhere in the lower two thirds of the left 40% of the
+	-- screen starts the movement thumbstick, so there the menu goes top right,
+	-- above the jump button.
 	menu = Instance.new("Frame")
 	menu.Name = "Menu"
 	menu.BackgroundTransparency = 1
-	menu.AnchorPoint = Vector2.new(0, 0.5)
-	menu.Position = UDim2.new(0, 14, 0.45, 0)
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		menu.AnchorPoint = Vector2.new(1, 0)
+		menu.Position = UDim2.new(1, -14, 0, 8)
+	else
+		menu.AnchorPoint = Vector2.new(0, 0.5)
+		menu.Position = UDim2.new(0, 14, 0.45, 0)
+	end
 	menu.Size = UDim2.fromOffset(180, 276)
 	menu.Parent = screen
 	local layout = Instance.new("UIGridLayout")

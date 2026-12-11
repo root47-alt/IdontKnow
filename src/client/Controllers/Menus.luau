@@ -404,7 +404,7 @@ end
 
 local function buildSettings(screen: ScreenGui)
 	local hasGroup = Config.GroupId > 0
-	local hasMusic = Config.Sounds.Music ~= "" -- no music track set yet: no music switch either
+	local hasMusic = Config.Music ~= "" -- no music track set yet: no music switch either
 	local rows = 3 + (if hasMusic then 1 else 0) + (if hasGroup then 1 else 0)
 	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, Vector2.new(540, 136 + rows * 76))
 	local c = panel.Content
