@@ -72,6 +72,11 @@ local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has been thanked for, so a repeated purchase event is
 -- thanked and announced only once.
 local thanked: { [Player]: { [string]: boolean } } = {}
+-- Passes each player's purchase has been reported for this session. Rewards
+-- paid before the first report are settled then, so a later report (Roblox
+-- repeating it after its confirmation gave up, say) leaves rewards paid since
+-- waiting for the purchase to be confirmed.
+local reported: { [Player]: { [string]: boolean } } = {}
 -- Passes each player has a purchase prompt open for (the shop says so just
 -- before it opens one), and "owned" answers about them that wait for the
 -- purchase event to say whether that prompt bought the pass.
@@ -440,16 +445,19 @@ function MarketService.WaitForPassChecks(player: Player, onSlow: (() -> ())?): b
 end
 
 -- Call after paying a reward worked out from the player's income. If Roblox
--- has not yet said whether they own some of request.Passes, the player is paid
--- the difference once it says they do.
+-- has not yet said whether they own some of request.Passes, or a purchase of
+-- one is being confirmed, the player is paid the difference once it says they
+-- do (or the purchase is confirmed).
 function MarketService.TopUpLater(player: Player, request: TopUpRequest)
 	local unknown = unknownPasses[player]
-	if not unknown then
+	local buying = confirming[player]
+	if not unknown and not buying then
 		return
 	end
 	local waiting: { [string]: boolean } = {}
 	for _, key in request.Passes do
-		if unknown[key] and not TycoonService.HasPass(player, key) then
+		local pending = (unknown ~= nil and unknown[key] ~= nil) or (buying ~= nil and buying[key] ~= nil)
+		if pending and not TycoonService.HasPass(player, key) then
 			waiting[key] = true
 		end
 	end
@@ -667,9 +675,14 @@ function MarketService.Start()
 		end
 		-- Bought now, so rewards paid earlier were right without it. Settled
 		-- before asking Roblox, so a background pass check that sees the new
-		-- pass first can't count it for those rewards either.
+		-- pass first can't count it for those rewards either. Only at the first
+		-- report: rewards paid after it came after the purchase.
+		local seen = reported[player] or {}
+		reported[player] = seen
+		local first = not seen[key]
+		seen[key] = true
 		local unknown = unknownPasses[player]
-		if wasHeld or (unknown and unknown[key]) then
+		if first and (wasHeld or (unknown and unknown[key])) then
 			settleTopUps(player, { [key] = false })
 		end
 		if not TycoonService.HasPass(player, key) then
@@ -687,6 +700,10 @@ function MarketService.Start()
 				confirming[player] = nil
 			end
 			if not confirmed then
+				-- Rewards paid meanwhile keep waiting for this purchase. Roblox
+				-- reporting it again tops them up once it is confirmed (as does
+				-- the background check, if Roblox has yet to answer about the
+				-- pass); otherwise they stay as they were paid.
 				warn("[MarketService] Could not confirm pass " .. key .. " for " .. player.Name)
 				if player.Parent == Players then
 					TycoonService.Notify(player, "We could not confirm that purchase yet. If it is not active, please rejoin!", "error")
@@ -752,6 +769,7 @@ function MarketService.Start()
 		unknownPasses[player] = nil
 		topUps[player] = nil
 		thanked[player] = nil
+		reported[player] = nil
 		toldOnTheWay[player] = nil
 		unannounced[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox

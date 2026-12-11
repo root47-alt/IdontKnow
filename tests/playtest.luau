@@ -1711,32 +1711,174 @@ scenario("pass_prompts", function()
 	)
 	Runtime.RemovePlayer(bo)
 
-	-- Cal buys 2x Cash long after joining (Roblox said then that he owns no
-	-- passes), and Roblox reports the purchase again while it is being
-	-- confirmed. Roblox only shows the purchase after 7 seconds, later than
-	-- one confirmation looks: the report that came again has it checked once
-	-- more, so the pass still turns on, with thanks, and no "could not
-	-- confirm" message.
-	local cal = join("Cal", 2115)
+	-- Purchases Roblox is slow to show. Cal, Dot, Dee and Eve joined when
+	-- Roblox could say which passes they own (none), and their 2x Cash
+	-- purchases are reported at the same moment. Roblox never shows Dot's:
+	-- one confirmation gives up, and she is told. The others' purchases are
+	-- reported again while they are being confirmed, so each is checked once
+	-- more. Roblox shows Cal's only after the first confirmation gave up: his
+	-- pass still turns on, with thanks and no "could not confirm" message.
+	-- Roblox never shows Dee's: after the second look it isn't checked any
+	-- more, and she is told. Eve's is reported a third time during the second
+	-- look and Roblox shows it only after that: it is checked a third time,
+	-- and her pass turns on.
+	local function callsSince(userId: number, since: number): number
+		local count = 0
+		for _, call in Runtime.PassCalls do
+			if call.UserId == userId and call.Time >= since then
+				count += 1
+			end
+		end
+		return count
+	end
+	local NOT_CONFIRMED = "We could not confirm that purchase yet"
+	-- (Without the game running on their devices: the simulated players share
+	-- one Workspace, and their slime visuals would get in each other's way.)
+	local function joinServerOnly(name: string, userId: number): any
+		store["Player_" .. userId] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
+		Runtime.AdvanceUntil(function()
+			return player:GetAttribute("DataLoaded") == true
+		end, 30)
+		return player
+	end
+	local cal = joinServerOnly("Cal", 2115)
+	local dot = joinServerOnly("Dot", 2121)
+	local dee = joinServerOnly("Dee", 2116)
+	local eve = joinServerOnly("Eve", 2117)
 	Runtime.Advance(5)
-	local calBought = Runtime.Now()
-	finished(cal, "DoubleCash", true)
+	local slowBought = Runtime.Now()
+	for _, buyer in { cal, dot, dee, eve } do
+		finished(buyer, "DoubleCash", true)
+	end
 	Runtime.Advance(1.5)
-	finished(cal, "DoubleCash", true)
-	Runtime.Advance(calBought + 7 - Runtime.Now())
-	local calEarly = cal:GetAttribute("Pass_DoubleCash") ~= true
+	for _, buyer in { cal, dee, eve } do
+		finished(buyer, "DoubleCash", true)
+	end
+	Runtime.AdvanceUntil(function()
+		return notified(dot, NOT_CONFIRMED) > 0
+	end, 60)
+	Runtime.Advance(0.5)
+	local calEarly = cal:GetAttribute("Pass_DoubleCash") ~= true and notified(dot, NOT_CONFIRMED) == 1
 	Runtime.OwnedPasses[2115] = { [TEST_IDS.DoubleCash] = true }
-	Runtime.Advance(20)
-	expect(calEarly, "(Roblox shows Cal's purchase only after the first confirmation has looked)")
+	finished(eve, "DoubleCash", true)
+	Runtime.AdvanceUntil(function()
+		return notified(dee, NOT_CONFIRMED) > 0
+	end, 60)
+	Runtime.Advance(0.5)
+	local eveEarly = eve:GetAttribute("Pass_DoubleCash") ~= true and notified(dee, NOT_CONFIRMED) == 1
+	Runtime.OwnedPasses[2117] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(30)
+	local deeCalls = callsSince(2116, slowBought)
+	Runtime.Advance(60)
+	expect(calEarly, "(Roblox shows Cal's purchase only after one confirmation has given up)")
+	expect(eveEarly, "(and Eve's only after two have)")
+	expect(
+		dot:GetAttribute("Pass_DoubleCash") ~= true and notified(dot, NOT_CONFIRMED) == 1 and notified(dot, "Thank you!") == 0,
+		"a purchase Roblox doesn't show isn't turned on, and the player is told"
+	)
 	expect(
 		cal:GetAttribute("Pass_DoubleCash") == true
 			and notified(cal, "Thank you! 2x Cash is now active!") == 1
-			and notified(cal, "We could not confirm that purchase yet") == 0,
+			and notified(cal, NOT_CONFIRMED) == 0,
 		"a purchase Roblox is slow to show still turns on when it was reported again meanwhile"
 	)
-	Runtime.RemovePlayer(cal)
+	expect(
+		dee:GetAttribute("Pass_DoubleCash") ~= true
+			and deeCalls > callsSince(2121, slowBought)
+			and callsSince(2116, slowBought) == deeCalls
+			and notified(dee, NOT_CONFIRMED) == 1
+			and notified(dee, "Thank you!") == 0,
+		string.format("a purchase reported twice that Roblox never shows is checked once more, then no longer (%d checks)", deeCalls)
+	)
+	expect(
+		eve:GetAttribute("Pass_DoubleCash") == true
+			and notified(eve, "Thank you! 2x Cash is now active!") == 1
+			and notified(eve, NOT_CONFIRMED) == 0,
+		"a purchase reported again during its second look is checked once more after it"
+	)
+	for _, buyer in { cal, dot, dee, eve } do
+		Runtime.RemovePlayer(buyer)
+	end
 
-	noUnexpectedWarnings("pass_prompts", { "Could not check pass" })
+	-- Flo buys 2x Cash when Roblox has already said she owns no passes, and
+	-- claims her daily reward while the purchase is being confirmed (Roblox
+	-- is a moment slow to show it). Once it is confirmed, the reward is
+	-- topped up for 2x Cash.
+	store["Player_2118"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local flo = Runtime.AddPlayer({ Name = "Flo", UserId = 2118 })
+	Runtime.AdvanceUntil(function()
+		return flo:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(40)
+	finished(flo, "DoubleCash", true)
+	Runtime.Advance(1)
+	local floBefore = cash(flo)
+	local floClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(flo)
+	end, 5)
+	local floPaid = cash(flo) - floBefore
+	local floWaited = flo:GetAttribute("Pass_DoubleCash") ~= true
+	Runtime.OwnedPasses[2118] = { [TEST_IDS.DoubleCash] = true }
+	Runtime.Advance(15)
+	expect(floClaimed and floPaid > 0 and floWaited, "(Flo claims her daily reward while her purchase is being confirmed)")
+	expect(
+		flo:GetAttribute("Pass_DoubleCash") == true
+			and notified(flo, "for your daily reward") == 1
+			and cash(flo) - floBefore >= 2 * floPaid - 1,
+		string.format(
+			"a reward claimed while a purchase is being confirmed is topped up for it, passes known or not (paid %d, now %d)",
+			floPaid,
+			cash(flo) - floBefore
+		)
+	)
+	Runtime.RemovePlayer(flo)
+
+	-- Gil joins while Roblox can't check passes. Roblox is back when he buys
+	-- 2x Cash and claims his daily reward, but slow to show the purchase: the
+	-- confirmation gives up, then Roblox reports the purchase again. That
+	-- report doesn't cancel the reward's top-up: the reward is topped up once
+	-- the purchase is confirmed.
+	Runtime.PassOutageUntil = math.huge
+	store["Player_2119"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local gil = Runtime.AddPlayer({ Name = "Gil", UserId = 2119 })
+	Runtime.AdvanceUntil(function()
+		return gil:GetAttribute("DataLoaded") == true
+	end, 30)
+	-- Just after a background pass check (the next one is a minute away).
+	Runtime.Advance(nextCheck(2119) + 1 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	finished(gil, "DoubleCash", true)
+	Runtime.Advance(2)
+	local gilBefore = cash(gil)
+	local gilClaimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(gil)
+	end, 5)
+	local gilPaid = cash(gil) - gilBefore
+	Runtime.AdvanceUntil(function()
+		return notified(gil, NOT_CONFIRMED) > 0
+	end, 60)
+	Runtime.Advance(0.5)
+	local gilWaited = gil:GetAttribute("Pass_DoubleCash") ~= true and notified(gil, "for your daily reward") == 0
+	Runtime.OwnedPasses[2119] = { [TEST_IDS.DoubleCash] = true }
+	finished(gil, "DoubleCash", true)
+	Runtime.Advance(15)
+	expect(gilClaimed and gilPaid > 0 and gilWaited, "(Gil's purchase is reported again after its confirmation gave up)")
+	expect(
+		gil:GetAttribute("Pass_DoubleCash") == true
+			and notified(gil, "Thank you! 2x Cash is now active!") == 1
+			and notified(gil, "for your daily reward") == 1
+			and cash(gil) - gilBefore >= 2 * gilPaid - 1,
+		string.format("a purchase reported again after its confirmation gave up still tops up a reward claimed meanwhile (paid %d, now %d)", gilPaid, cash(gil) - gilBefore)
+	)
+	Runtime.RemovePlayer(gil)
+
+	noUnexpectedWarnings("pass_prompts", {
+		"Could not check pass",
+		"Could not confirm pass DoubleCash for Dot",
+		"Could not confirm pass DoubleCash for Dee",
+		"Could not confirm pass DoubleCash for Gil",
+	})
 	report("pass_prompts")
 end)
 
