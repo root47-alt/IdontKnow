@@ -97,17 +97,26 @@ local function markBusy(key: string, delta: number)
 	busyKeys[key] = if count > 0 then count else nil
 end
 
+-- No DataStore at all: Studio plays on without saving; a live server returns
+-- nothing so the player is asked to rejoin (a blank save would look like a wipe).
+local function noStore(): (PlayerData?, boolean, number)
+	if IS_STUDIO then
+		return Logic.Reconcile(nil, os.time()), false, 0
+	end
+	return nil, false, 0
+end
+
 -- Returns: data (or nil), persistent?, the LastSeen time stored in the save.
 local function loadAsync(player: Player, key: string, session: string): (PlayerData?, boolean, number)
 	if not getStore() then
-		return Logic.Reconcile(nil, os.time()), false, 0
+		return noStore()
 	end
 	local attempts = Config.Data.LoadRetries
 	local toldWaiting = false
 	for attempt = 1, attempts do
 		local ds = getStore()
 		if not ds then
-			return Logic.Reconcile(nil, os.time()), false, 0
+			return noStore()
 		end
 		local loaded: PlayerData? = nil
 		local lastSeen = 0

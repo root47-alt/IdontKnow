@@ -1435,6 +1435,7 @@ end
 local DataStores = {
 	Latency = 0.15,
 	FailNext = 0, -- the next N requests fail
+	GetFails = false, -- GetDataStore itself errors (simulates DataStoreService being down)
 	FailMessage = "502: API Services rejected request with error. HTTP 500 (Internal Server Error)",
 	Requests = 0,
 	Stores = {} :: { [string]: { [string]: any } },
@@ -1616,6 +1617,9 @@ roblox.implementMethod("DataStoreService", "GetDataStore", function(_service, na
 	requireKind("server", "GetDataStore")
 	if Runtime.IsStudio and Runtime.StudioApiAccess == false then
 		error("You must publish this place to the web to access DataStore.", 2)
+	end
+	if DataStores.GetFails then
+		error("DataStoreService is not available right now.", 2)
 	end
 	if type(name) ~= "string" or #name == 0 or #name > 50 then
 		error("GetDataStore: invalid name", 2)

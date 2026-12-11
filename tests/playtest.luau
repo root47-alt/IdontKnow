@@ -608,6 +608,23 @@ scenario("datastores", function()
 	report("datastores")
 end)
 
+scenario("nostore", function()
+	-- A live server where DataStoreService itself is down: nobody may play on a
+	-- blank save that won't be kept (it would look like their progress was wiped).
+	start()
+	Runtime.DataStores.GetFails = true
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(10)
+	expect(alice:GetAttribute("DataLoaded") ~= true, "no blank save is handed out")
+	local kicked = Runtime.Kicks[1]
+	expect(
+		kicked ~= nil and kicked.Player == alice and string.find(kicked.Message, "rejoin", 1, true) ~= nil,
+		"the player is asked to rejoin"
+	)
+	noUnexpectedWarnings("nostore", { "DataStores unavailable" })
+	report("nostore")
+end)
+
 scenario("studio", function()
 	-- Studio without "Enable Studio Access to API Services".
 	start({ Studio = true, ApiAccess = false })

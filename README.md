@@ -111,10 +111,10 @@ doesn't run on the machine I work on. Every build:
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 7 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 8 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
-  failing DataStores, purchases, a full 9-player server and a phone-sized
-  screen.
+  failing or unavailable DataStores, purchases, a full 9-player server and a
+  phone-sized screen.
 
 What only Studio or real players can confirm: how it *feels* (movement,
 camera, sounds), how the interface looks on real phones and tablets, real

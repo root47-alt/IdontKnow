@@ -24,6 +24,10 @@ from it. Nothing here costs money unless it says so.
 - [ ] Turn on **Studio Access to API Services** (Game Settings → Security) so
       saving also works when you test in Studio.
 - [ ] Upload `store/icon.png` and the four `store/thumbnail_*.png` images.
+- [ ] Optional: background music. In Studio's **Toolbox → Audio**, pick a
+      track made available by Roblox (free to use in any game), copy its ID
+      and paste it into Config → `Sounds.Music` as `"rbxassetid://<ID>"`.
+      Players can turn music off in Settings.
 - [ ] Description, for example:
 
   > 🧪 Build the slimiest factory on Roblox!
