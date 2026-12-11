@@ -1,5 +1,5 @@
 --!strict
--- Rebirth, Daily Reward, Codes and Settings windows.
+-- Rebirth, Daily Reward, Free Gifts, Codes and Settings windows.
 
 local GroupService = game:GetService("GroupService")
 local Players = game:GetService("Players")
@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
+local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local UI = script.Parent.Parent:WaitForChild("UI")
@@ -186,7 +187,7 @@ local function describeDaily(index: number): string
 end
 
 local function buildDaily(screen: ScreenGui)
-	local panel = Components.Panel(screen, "🎁 Daily Reward", Theme.Colors.Green, Vector2.new(820, 400))
+	local panel = Components.Panel(screen, "📅 Daily Reward", Theme.Colors.Green, Vector2.new(820, 400))
 	local c = panel.Content
 
 	local row = Instance.new("Frame")
@@ -307,7 +308,7 @@ local function buildDaily(screen: ScreenGui)
 		end
 	end)
 
-	Hud.AddMenuButton("Daily", "🎁", "Daily", Theme.Colors.Green, 3, function()
+	Hud.AddMenuButton("Daily", "📅", "Daily", Theme.Colors.Green, 3, function()
 		Components.Toggle(panel)
 	end)
 	refresh()
@@ -315,6 +316,168 @@ local function buildDaily(screen: ScreenGui)
 	task.delay(6, function()
 		if player:GetAttribute("DailyReady") == true then
 			panel.Open()
+		end
+	end)
+end
+
+---------------------------------------------------------------------------
+-- Free gifts
+---------------------------------------------------------------------------
+
+local function incomeText(minutes: number): string
+	if minutes < 1 then
+		return tostring(math.floor(minutes * 60 + 0.5)) .. " sec"
+	end
+	local whole = math.floor(minutes)
+	return (if minutes == whole then tostring(whole) else string.format("%.1f", minutes)) .. " min"
+end
+
+local function describeGift(index: number): string
+	local def = Config.Gifts[index]
+	local parts = {}
+	if def.IncomeMinutes then
+		table.insert(parts, incomeText(def.IncomeMinutes) .. " of cash")
+	end
+	if def.BoostSeconds then
+		table.insert(parts, incomeText(def.BoostSeconds / 60) .. " of 2x cash")
+	end
+	return table.concat(parts, "\n+ ")
+end
+
+-- "4:05"
+local function clock(seconds: number): string
+	seconds = math.max(0, math.ceil(seconds))
+	return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+local function buildGifts(screen: ScreenGui)
+	local panel = Components.Panel(screen, "🎁 Free Gifts", Theme.Colors.Gold, Vector2.new(720, 470))
+	local c = panel.Content
+	Components.Label({
+		Parent = c,
+		Text = "Play to open gifts! New ones every time you join.",
+		Size = UDim2.new(1, 0, 0, 34),
+		TextSize = 22,
+		Color = Theme.Colors.TextDark,
+		Wrapped = true,
+		Fit = true,
+	})
+	local grid = Instance.new("Frame")
+	grid.BackgroundTransparency = 1
+	grid.Size = UDim2.new(1, 0, 1, -44)
+	grid.Position = UDim2.fromOffset(0, 44)
+	grid.Parent = c
+	local layout = Instance.new("UIGridLayout")
+	layout.CellSize = UDim2.fromOffset(150, 168)
+	layout.CellPadding = UDim2.fromOffset(10, 10)
+	layout.FillDirectionMaxCells = 4
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = grid
+
+	local claimed: { [number]: boolean } = {}
+	local syncedAt = os.clock()
+	local function played(): number
+		return num("GiftsPlayed") + (os.clock() - syncedAt)
+	end
+	local busy = false
+	local buttons: { TextButton } = {}
+	local tiles: { Frame } = {}
+	for index, def in Config.Gifts do
+		local tile = Instance.new("Frame")
+		tile.Name = "Gift" .. tostring(index)
+		tile.LayoutOrder = index
+		tile.BackgroundColor3 = Theme.Colors.PanelAlt
+		Components.Corner(tile, 14)
+		Components.Stroke(tile, 3)
+		tile.Parent = grid
+		Components.Label({
+			Parent = tile,
+			Text = if def.BoostSeconds and not def.IncomeMinutes then "⚡" else "🎁",
+			Size = UDim2.new(1, 0, 0, 44),
+			Position = UDim2.fromOffset(0, 4),
+			TextSize = 36,
+		})
+		Components.Label({
+			Parent = tile,
+			Text = describeGift(index),
+			Size = UDim2.new(1, -8, 0, 64),
+			Position = UDim2.fromOffset(4, 48),
+			TextSize = 18,
+			Color = Theme.Colors.GrayDark,
+			Wrapped = true,
+			Fit = true,
+		})
+		buttons[index] = Components.Button({
+			Parent = tile,
+			Name = "Open",
+			Text = "",
+			Size = UDim2.new(1, -16, 0, 44),
+			Position = UDim2.new(0.5, 0, 1, -8),
+			AnchorPoint = Vector2.new(0.5, 1),
+			Color = Theme.Colors.Gray,
+			TextSize = 24,
+			OnClick = function()
+				if busy or claimed[index] or Logic.GiftWait(index, played()) > 0 then
+					return
+				end
+				busy = true
+				local ok, message = ask("ClaimGift", index)
+				busy = false
+				Notify.Toast(message, if ok then "reward" else "error")
+			end,
+		})
+		tiles[index] = tile
+	end
+
+	local function refresh()
+		local now = played()
+		for index, button in buttons do
+			local tile = tiles[index]
+			local wait = Logic.GiftWait(index, now)
+			if claimed[index] then
+				button.Text = "✓"
+				Components.Recolor(button, Theme.Colors.Gray)
+				tile.BackgroundColor3 = Color3.fromRGB(200, 240, 200)
+			elseif wait <= 0 then
+				button.Text = "OPEN!"
+				Components.Recolor(button, Theme.Colors.Green)
+				tile.BackgroundColor3 = Theme.Colors.PanelAlt
+			else
+				button.Text = clock(wait)
+				Components.Recolor(button, Theme.Colors.Gray)
+				tile.BackgroundColor3 = Theme.Colors.PanelAlt
+			end
+		end
+		local ready, nextWait = Logic.GiftStatus(claimed, now)
+		Hud.SetBadge("Gifts", ready > 0)
+		Hud.SetCaption("Gifts", if ready == 0 and nextWait < math.huge then clock(nextWait) else "Gifts")
+	end
+	local function readClaimed()
+		table.clear(claimed)
+		local list = player:GetAttribute("GiftsClaimed")
+		if type(list) == "string" then
+			for index in string.gmatch(list, "%d+") do
+				claimed[tonumber(index) :: number] = true
+			end
+		end
+		refresh()
+	end
+	player:GetAttributeChangedSignal("GiftsPlayed"):Connect(function()
+		syncedAt = os.clock()
+		refresh()
+	end)
+	player:GetAttributeChangedSignal("GiftsClaimed"):Connect(readClaimed)
+	panel.OnOpen(refresh)
+
+	Hud.AddMenuButton("Gifts", "🎁", "Gifts", Theme.Colors.Gold, 4, function()
+		Components.Toggle(panel)
+	end)
+	readClaimed()
+	task.spawn(function()
+		while true do
+			task.wait(1)
+			refresh() -- also keeps the menu button's countdown going while the window is closed
 		end
 	end)
 end
@@ -380,7 +543,7 @@ local function buildCodes(screen: ScreenGui)
 		Wrapped = true,
 		Fit = true,
 	})
-	Hud.AddMenuButton("Codes", "🎟️", "Codes", Theme.Colors.Blue, 4, function()
+	Hud.AddMenuButton("Codes", "🎟️", "Codes", Theme.Colors.Blue, 5, function()
 		Components.Toggle(panel)
 	end)
 end
@@ -481,7 +644,7 @@ local function buildSettings(screen: ScreenGui)
 		join.LayoutOrder = 5
 	end
 
-	Hud.AddMenuButton("Settings", "⚙️", "Settings", Theme.Colors.Gray, 5, function()
+	Hud.AddMenuButton("Settings", "⚙️", "Settings", Theme.Colors.Gray, 6, function()
 		Components.Toggle(panel)
 	end)
 end
@@ -491,7 +654,7 @@ end
 local function buildInvite()
 	local bonus = math.floor(Config.Economy.FriendBonusPerFriend * 100 + 0.5)
 	local busy = false
-	Hud.AddMenuButton("Invite", "👫", "Invite", Theme.Colors.Pink, 6, function()
+	Hud.AddMenuButton("Invite", "👫", "Invite", Theme.Colors.Pink, 7, function()
 		if busy then
 			return
 		end
@@ -522,6 +685,7 @@ function Menus.Start()
 	local screen = Hud.Screen :: ScreenGui
 	buildRebirth(screen)
 	buildDaily(screen)
+	buildGifts(screen)
 	buildCodes(screen)
 	buildSettings(screen)
 	buildInvite()

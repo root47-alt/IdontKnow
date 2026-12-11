@@ -38,6 +38,9 @@
         "ClaimDaily": {
           "$className": "RemoteFunction"
         },
+        "ClaimGift": {
+          "$className": "RemoteFunction"
+        },
         "RedeemCode": {
           "$className": "RemoteFunction"
         }

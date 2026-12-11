@@ -2,13 +2,15 @@
 --[[
 	RewardsService
 	==============
-	Daily login streak, redeemable codes and offline earnings.
+	Daily login streak, free gifts for playing, redeemable codes and offline
+	earnings.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
 local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
@@ -35,6 +37,13 @@ type PendingOffline = {
 -- Offline earnings not paid yet (waiting a moment for Roblox to say which
 -- passes the player owns).
 local pendingOffline: { [Player]: PendingOffline } = {}
+
+type GiftSession = {
+	Started: number, -- os.clock() when the save was loaded
+	Claimed: { [number]: boolean },
+}
+-- This session's free gifts (they start again when the player rejoins).
+local gifts: { [Player]: GiftSession } = {}
 
 local function rateLimit(player: Player, key: string, seconds: number): boolean
 	local map = lastCall[player]
@@ -110,6 +119,44 @@ local function onClaimDaily(player: Player): (boolean, string)
 	return true, "Day " .. tostring(data.DailyStreak) .. " reward: " .. describe(reward) .. "!"
 end
 
+-- The client counts play time on from GiftsPlayed, so it is re-sent now and
+-- then rather than every second.
+local function updateGiftAttributes(player: Player)
+	local session = gifts[player]
+	if not session then
+		return
+	end
+	local claimed = {}
+	for index in Config.Gifts do
+		if session.Claimed[index] then
+			table.insert(claimed, tostring(index))
+		end
+	end
+	player:SetAttribute("GiftsPlayed", math.floor(os.clock() - session.Started))
+	player:SetAttribute("GiftsClaimed", table.concat(claimed, ","))
+end
+
+local function onClaimGift(player: Player, index: unknown): (boolean, string)
+	if not rateLimit(player, "Gift", 0.3) then
+		return false, "Slow down!"
+	end
+	local data = DataService.Get(player)
+	local session = gifts[player]
+	if not data or not session then
+		return false, "Your save is still loading."
+	end
+	local ctx = TycoonService.GetContext(player)
+	local played = os.clock() - session.Started
+	local reward, reason = Logic.ClaimGift(data, session.Claimed, index, played, Logic.RewardIncome(data, ctx))
+	updateGiftAttributes(player)
+	if not reward then
+		return false, reason or "That gift isn't open yet."
+	end
+	topUpReward(player, data, reward, "your free gift")
+	TycoonService.Refresh(player)
+	return true, "Free gift: " .. describe(reward) .. "!"
+end
+
 local function onRedeemCode(player: Player, code: unknown): (boolean, string)
 	if not rateLimit(player, "Code", 2) then
 		return false, "Wait a moment before trying another code."
@@ -167,6 +214,8 @@ end
 
 local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	updateDailyAttributes(player)
+	gifts[player] = { Started = os.clock(), Claimed = {} }
+	updateGiftAttributes(player)
 	pendingOffline[player] = {
 		Basis = Logic.IncomeBasis(data),
 		From = DataService.GetLastSeenAtLoad(player),
@@ -181,6 +230,7 @@ end
 
 function RewardsService.Start()
 	Net.Function("ClaimDaily").OnServerInvoke = onClaimDaily
+	Net.Function("ClaimGift").OnServerInvoke = onClaimGift
 	Net.Function("RedeemCode").OnServerInvoke = onRedeemCode
 	DataService.OnLoaded(onDataLoaded)
 	-- A player who leaves before their offline earnings are paid gets them in
@@ -190,18 +240,22 @@ function RewardsService.Start()
 	end)
 	Players.PlayerRemoving:Connect(function(player)
 		lastCall[player] = nil
+		gifts[player] = nil
 		-- Normally paid by the leave-save above; this only tidies up after a
 		-- save that was already given up (taken over by another server).
 		if not DataService.Get(player) then
 			pendingOffline[player] = nil
 		end
 	end)
-	-- Keep the "daily reward ready" indicators fresh.
+	-- Keep the "daily reward ready" indicators and gift timers fresh.
 	task.spawn(function()
 		while true do
 			task.wait(10)
 			for _, player in Players:GetPlayers() do
-				local ok, err = pcall(updateDailyAttributes, player)
+				local ok, err = pcall(function()
+					updateDailyAttributes(player)
+					updateGiftAttributes(player)
+				end)
 				if not ok then
 					warn("[RewardsService] " .. tostring(err))
 				end

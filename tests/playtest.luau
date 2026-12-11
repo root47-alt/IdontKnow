@@ -383,6 +383,52 @@ scenario("basic", function()
 	expect(alice:GetAttribute("DailyReady") == false, "daily reward can't be claimed twice")
 	expect(findText(daily, "Come back later", "TextButton") ~= nil, "claim button changes after claiming")
 
+	-- Free gifts open as the player plays; each opens once per session.
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local giftsButton = menuButton(alice, "Gifts")
+	expect(giftsButton and giftsButton.Badge.Visible, "the Gifts button shows a gift is waiting")
+	Runtime.Click(giftsButton)
+	Runtime.Advance(0.5)
+	local gifts = panel(alice, "Gifts")
+	expect(gifts and gifts.Visible and not daily.Visible, "the Gifts button opens the gifts window")
+	local function giftButton(index: number): any
+		local tile = gifts and gifts:FindFirstChild("Gift" .. index, true)
+		return tile and tile:FindFirstChild("Open", true)
+	end
+	local firstGift = giftButton(1)
+	expect(firstGift and firstGift.Text == "OPEN!", "the first gift is open after a few minutes of play")
+	local lastGift = giftButton(#Config.Gifts)
+	expect(lastGift and string.find(lastGift.Text, "^%d+:%d%d$"), "a later gift counts down: " .. tostring(lastGift and lastGift.Text))
+	before = cash(alice)
+	Runtime.Click(firstGift)
+	Runtime.Advance(1)
+	expect(cash(alice) >= before + Config.Gifts[1].Minimum, "opening a gift pays out")
+	expect(firstGift.Text == "✓" and toastShown(alice, "Free gift"), "an opened gift is ticked off")
+	local claimGift = Runtime.Game().ReplicatedStorage.Remotes.ClaimGift
+	local okAgain, againMessage = claimGift.OnServerInvoke(alice, 1)
+	Runtime.Advance(0.5)
+	local okEarly, earlyMessage = claimGift.OnServerInvoke(alice, #Config.Gifts)
+	Runtime.Advance(0.5)
+	expect(okAgain == false and string.find(againMessage, "already", 1, true), "a gift can't be opened twice")
+	expect(okEarly == false and string.find(earlyMessage, "Keep playing", 1, true), "a gift can't be opened before its time")
+	for _, bad in { 0, 1.5, "1", 99 } do
+		local okBad = claimGift.OnServerInvoke(alice, bad :: any)
+		Runtime.Advance(0.5)
+		expect(okBad == false, "a made-up gift is refused (" .. tostring(bad) .. ")")
+	end
+	for index = 2, #Config.Gifts do
+		local b = giftButton(index)
+		if b and b.Text == "OPEN!" then
+			Runtime.Click(b)
+			Runtime.Advance(0.5)
+		end
+	end
+	Runtime.Advance(1)
+	expect(
+		not giftsButton.Badge.Visible and string.find(giftsButton.Caption.Text, "^%d+:%d%d$"),
+		"with every open gift taken, the menu button counts down to the next: " .. giftsButton.Caption.Text
+	)
+
 	Runtime.Click(menuButton(alice, "Codes"))
 	Runtime.Advance(0.5)
 	local codes = panel(alice, "Codes")
@@ -473,6 +519,7 @@ scenario("basic", function()
 	local again = Runtime.AddPlayer({ Name = "Alice", UserId = aliceId, Client = true })
 	Runtime.Advance(8)
 	expect(again:GetAttribute("DataLoaded") == true, "save loads again on rejoin")
+	expect(again:GetAttribute("GiftsClaimed") == "" and (again:GetAttribute("GiftsPlayed") or 99) < 10, "free gifts start again on rejoin")
 	expect(again:GetAttribute("Rebirths") == rebirthsBefore, "rebirths are kept")
 	expect(#plotOf(again).Items:GetChildren() == ownedCount, "the whole factory is rebuilt on rejoin")
 	expect(#remotesTo(again, "OfflineEarnings") >= 1, "offline earnings are paid after an hour away")
@@ -1521,6 +1568,18 @@ local function snapshotTour(prefix: string)
 	Runtime.Click(menuButton(alice, "Settings")) -- close it again
 	Runtime.Advance(4)
 	dumpGui(alice, prefix .. "_hud")
+	-- Free gifts a few minutes in: one opened, one waiting, the rest counting down.
+	Runtime.Advance(5.5 * 60, 1)
+	Runtime.Click(menuButton(alice, "Gifts"))
+	Runtime.Advance(0.6)
+	local giftsPanel = panel(alice, "Gifts")
+	local firstTile = giftsPanel and giftsPanel:FindFirstChild("Gift1", true)
+	local first = firstTile and firstTile:FindFirstChild("Open", true)
+	if first then
+		Runtime.Click(first)
+	end
+	Runtime.Advance(1.2)
+	dumpGui(alice, prefix .. "_gifts")
 end
 
 scenario("screens_pc", function()

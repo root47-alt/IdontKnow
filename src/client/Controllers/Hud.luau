@@ -23,7 +23,14 @@ local Hud = {}
 Hud.Screen = nil :: ScreenGui?
 
 local menu: Frame
+local menuLayout: UIGridLayout
+local menuColumns = 2
+local menuButtons = 0
 local badges: { [string]: Frame } = {}
+local captions: { [string]: TextLabel } = {}
+
+local MENU_CELL = 84
+local MENU_GAP = 12
 
 local TOP_Y = 6
 -- How far down the top HUD reaches (unscaled pixels); grows while a boost shows.
@@ -54,6 +61,13 @@ local function isSmallTouchScreen(): boolean
 	return ok and small == true
 end
 
+-- The menu is as big as its buttons, so it can be centred and placed exactly.
+local function sizeMenu()
+	local rows = math.max(1, math.ceil(menuButtons / menuColumns))
+	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
+	menuLayout.FillDirectionMaxCells = menuColumns
+end
+
 -- The side menu sits on the left. On a phone a touch anywhere in the lower two
 -- thirds of the left 40% of the screen starts the movement thumbstick, and the
 -- menu would cover much of that, so there it goes top right (above the jump
@@ -62,12 +76,16 @@ end
 -- Roblox lays its player list out once per session, so this runs once too.
 local function placeMenu()
 	if isSmallTouchScreen() then
+		-- Two short rows, well above the jump button.
+		menuColumns = 4
 		menu.AnchorPoint = Vector2.new(1, 0)
 		menu.Position = UDim2.new(1, -14, 0, 8)
 	else
+		menuColumns = 2
 		menu.AnchorPoint = Vector2.new(0, 0.5)
 		menu.Position = UDim2.new(0, 14, 0.45, 0)
 	end
+	sizeMenu()
 end
 
 -- Adds a big square button to the left-hand menu.
@@ -76,11 +94,13 @@ function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Co
 		Parent = menu,
 		Name = key,
 		Text = "",
-		Size = UDim2.fromOffset(84, 84),
+		Size = UDim2.fromOffset(MENU_CELL, MENU_CELL),
 		Color = color,
 		OnClick = onClick,
 	})
 	button.LayoutOrder = order
+	menuButtons += 1
+	sizeMenu()
 	Components.Label({
 		Parent = button,
 		Name = "Icon",
@@ -88,7 +108,7 @@ function Hud.AddMenuButton(key: string, icon: string, caption: string, color: Co
 		Size = UDim2.new(1, 0, 0.66, 0),
 		TextSize = 40,
 	})
-	Components.Label({
+	captions[key] = Components.Label({
 		Parent = button,
 		Name = "Caption",
 		Text = caption,
@@ -114,6 +134,14 @@ end
 -- Screen Y (pixels below the top bar) where the top HUD ends, so other UI can sit under it.
 function Hud.TopBottom(): number
 	return TOP_Y + topContentHeight * Components.CurrentScale()
+end
+
+-- Changes the small text under a menu button (for example a countdown).
+function Hud.SetCaption(key: string, text: string)
+	local caption = captions[key]
+	if caption and caption.Text ~= text then
+		caption.Text = text
+	end
 end
 
 function Hud.SetBadge(key: string, visible: boolean)
@@ -245,12 +273,16 @@ function Hud.Start()
 		ZIndex = 2,
 	})
 
-	-- Side menu, two columns (see placeMenu).
+	-- Side menu: two columns, or two rows on a phone (see placeMenu).
 	menu = Instance.new("Frame")
 	menu.Name = "Menu"
 	menu.BackgroundTransparency = 1
-	menu.Size = UDim2.fromOffset(180, 276)
 	menu.Parent = screen
+	menuLayout = Instance.new("UIGridLayout")
+	menuLayout.CellSize = UDim2.fromOffset(MENU_CELL, MENU_CELL)
+	menuLayout.CellPadding = UDim2.fromOffset(MENU_GAP, MENU_GAP)
+	menuLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	menuLayout.Parent = menu
 	local function screenKnown(): boolean
 		local camera = Workspace.CurrentCamera
 		return camera ~= nil and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1
@@ -267,12 +299,6 @@ function Hud.Start()
 			end
 		end)
 	end
-	local layout = Instance.new("UIGridLayout")
-	layout.CellSize = UDim2.fromOffset(84, 84)
-	layout.CellPadding = UDim2.fromOffset(12, 12)
-	layout.FillDirectionMaxCells = 2
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = menu
 	Components.AutoScale(menu)
 
 	Hud.RebirthButton = rebirthBox

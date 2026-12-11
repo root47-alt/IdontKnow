@@ -490,6 +490,62 @@ function Logic.ClaimDaily(data: PlayerData, now: number, income: number): (Rewar
 	return reward, nil
 end
 
+---------------------------------------------------------------------------
+-- Free gifts (Config.Gifts): opened by playing; `claimed` is this session's.
+---------------------------------------------------------------------------
+
+-- Seconds of play still needed before gift `index` opens (0 when open).
+function Logic.GiftWait(index: number, played: number): number
+	local def = Config.Gifts[index]
+	if not def then
+		return math.huge
+	end
+	return math.max(0, def.Minutes * 60 - played)
+end
+
+-- Returns: gifts open and not claimed yet, and seconds until the next
+-- unclaimed gift opens (math.huge when every gift is open or claimed).
+function Logic.GiftStatus(claimed: { [number]: boolean }, played: number): (number, number)
+	local ready, nextWait = 0, math.huge
+	for index in Config.Gifts do
+		if not claimed[index] then
+			local wait = Logic.GiftWait(index, played)
+			if wait <= 0 then
+				ready += 1
+			else
+				nextWait = math.min(nextWait, wait)
+			end
+		end
+	end
+	return ready, nextWait
+end
+
+function Logic.ClaimGift(data: PlayerData, claimed: { [number]: boolean }, index: any, played: number, income: number): (Reward?, string?)
+	if type(index) ~= "number" or index % 1 ~= 0 or not Config.Gifts[index] then
+		return nil, "That gift doesn't exist."
+	end
+	if claimed[index] then
+		return nil, "You already opened that gift."
+	end
+	local wait = math.ceil(Logic.GiftWait(index, played))
+	if wait > 0 then
+		local left = if wait >= 60 then tostring(math.ceil(wait / 60)) .. " min" else tostring(wait) .. " s"
+		return nil, "Keep playing! That gift opens in " .. left .. "."
+	end
+	local def = Config.Gifts[index]
+	local minutes = def.IncomeMinutes
+	local reward: Reward = {
+		Cash = if minutes or def.Minimum then Logic.IncomeReward(income, minutes, def.Minimum) else 0,
+		BoostSeconds = def.BoostSeconds or 0,
+		IncomeMinutes = minutes,
+		Minimum = def.Minimum,
+	}
+	claimed[index] = true
+	Logic.AddCash(data, reward.Cash)
+	data.BoostSeconds += reward.BoostSeconds
+	return reward, nil
+end
+
 function Logic.NormalizeCode(code: any): string?
 	if type(code) ~= "string" or #code > 40 then
 		return nil

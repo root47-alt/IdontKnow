@@ -919,7 +919,11 @@ function Tween:Play()
 		local alive = safeGet(self.Instance, "Parent")
 		if alive and not info.Reverses then
 			for prop, value in self.Goals do
-				self.Instance[prop] = value
+				-- Roblox ignores writes to a destroyed instance (here an
+				-- ancestor may have been destroyed while the tween ran).
+				pcall(function()
+					self.Instance[prop] = value
+				end)
 			end
 		end
 		self.PlaybackState = Enum.PlaybackState.Completed

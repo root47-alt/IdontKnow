@@ -90,8 +90,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   server, so nobody can find codes before you announce them.
 - **Group bonus**: create a Roblox group and put its ID in `Config.GroupId`.
   Members get +10% cash and a "Join our group" button appears in Settings.
-- **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily` and
-  `Config.Offline`. Machine prices are in `Shared → Catalog`.
+- **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
+  `Config.Gifts` and `Config.Offline`. Machine prices are in `Shared → Catalog`.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
 
 ## How a session plays
@@ -101,6 +101,9 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
 - Each rebirth adds +0.5x cash and takes about 15–22 minutes. Rebirths 1, 2 and 3 unlock new machines.
 - Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
   per friend, up to +50%) and global leaderboards bring players back.
+- **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
+  start again each visit, so sessions run longer. Roblox ranks games partly
+  on play time, and Premium Payouts follow it too. Tune them in `Config.Gifts`.
 - An **Invite** button opens Roblox's own invite prompt, so players bring
   friends (and both get the friend bonus).
 - Five optional **badges** (free to create) mark milestones: first visit, a
@@ -113,7 +116,7 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 24 unit tests (economy, saving, purchases, codes, daily streaks,
+- runs 25 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where

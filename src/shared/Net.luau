@@ -25,6 +25,7 @@ Net.Events = {
 Net.Functions = {
 	"RequestRebirth", -- client -> server: () -> (ok: boolean, message: string)
 	"ClaimDaily", -- client -> server: () -> (ok: boolean, message: string)
+	"ClaimGift", -- client -> server: (index: number) -> (ok: boolean, message: string)
 	"RedeemCode", -- client -> server: (code: string) -> (ok: boolean, message: string)
 }
 

@@ -506,6 +506,56 @@ test("Badges", function()
 	end
 end)
 
+test("Free gifts", function()
+	local d = Logic.NewData(0)
+	local claimed = {}
+	local first = Config.Gifts[1]
+	-- Not open yet, then open; worth minutes of income, at least the minimum.
+	local early, reason = Logic.ClaimGift(d, claimed, 1, first.Minutes * 60 - 1, 10)
+	eq(early, nil)
+	truthy(reason and string.find(reason, "1 s", 1, true), reason)
+	local ready, nextWait = Logic.GiftStatus(claimed, first.Minutes * 60 - 30)
+	eq(ready, 0)
+	eq(nextWait, 30)
+	local reward = Logic.ClaimGift(d, claimed, 1, first.Minutes * 60, 0)
+	truthy(reward)
+	eq((reward :: any).Cash, first.Minimum)
+	eq(d.Cash, first.Minimum)
+	truthy(claimed[1])
+	local again, againReason = Logic.ClaimGift(d, claimed, 1, 99999, 0)
+	eq(again, nil)
+	truthy(againReason and string.find(againReason, "already", 1, true))
+	-- A rich factory gets minutes of its income.
+	local rich = Logic.ClaimGift(d, {}, 1, 99999, 1000)
+	eq((rich :: any).Cash, math.floor(1000 * (first.IncomeMinutes :: number) * 60))
+	-- Made-up gifts are refused.
+	for _, bad in { 0, -1, 1.5, "1", 99, math.huge, 0 / 0 } do
+		eq((Logic.ClaimGift(d, {}, bad :: any, 99999, 10)), nil)
+	end
+	-- Gifts open in order, each with something in it, and a boost is added.
+	local last = 0
+	for index, def in Config.Gifts do
+		truthy(def.Minutes > last, "gift " .. index .. " opens after the one before")
+		last = def.Minutes
+		truthy((def.IncomeMinutes or 0) > 0 or (def.BoostSeconds or 0) > 0, "gift " .. index .. " gives something")
+		if def.IncomeMinutes then
+			truthy((def.Minimum or 0) > 0, "gift " .. index .. " has a minimum")
+		end
+	end
+	local all = {}
+	local e = Logic.NewData(0)
+	for index in Config.Gifts do
+		truthy(Logic.ClaimGift(e, all, index, last * 60, 5))
+	end
+	local boosts = 0
+	for _, def in Config.Gifts do
+		boosts += def.BoostSeconds or 0
+	end
+	eq(e.BoostSeconds, boosts)
+	eq(select(1, Logic.GiftStatus(all, last * 60)), 0)
+	eq(select(2, Logic.GiftStatus(all, last * 60)), math.huge)
+end)
+
 test("IncomeBasis keeps the income as it was", function()
 	local d = Logic.NewData(0)
 	d.Owned.A_Dropper1 = true

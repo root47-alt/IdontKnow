@@ -60,6 +60,13 @@ export type DailyReward = {
 	BoostSeconds: number?,
 }
 
+export type GiftReward = {
+	Minutes: number, -- minutes of play this session before it opens
+	IncomeMinutes: number?, -- worth this many minutes of income...
+	Minimum: number?, -- ...and at least this much cash
+	BoostSeconds: number?, -- seconds of 2x cash
+}
+
 local Config = {}
 
 Config.GameName = "Slime Factory Tycoon"
@@ -234,6 +241,20 @@ Config.Daily = {
 		{ IncomeMinutes = 30, Minimum = 10_000, BoostSeconds = 15 * 60 },
 	} :: { DailyReward },
 }
+
+-- Free gifts for playing: each session a gift opens after each of these
+-- minutes of play. They start again when the player rejoins, which keeps
+-- sessions going (and Premium Payouts follow play time).
+Config.Gifts = {
+	{ Minutes = 2, IncomeMinutes = 0.5, Minimum = 50 },
+	{ Minutes = 5, IncomeMinutes = 0.5, Minimum = 100 },
+	{ Minutes = 10, IncomeMinutes = 1, Minimum = 200 },
+	{ Minutes = 15, BoostSeconds = 2 * 60 },
+	{ Minutes = 20, IncomeMinutes = 1, Minimum = 400 },
+	{ Minutes = 30, IncomeMinutes = 1.5, Minimum = 800 },
+	{ Minutes = 45, IncomeMinutes = 2, Minimum = 1_500 },
+	{ Minutes = 60, IncomeMinutes = 3, Minimum = 3_000, BoostSeconds = 5 * 60 },
+} :: { GiftReward }
 
 -- Codes live on the server only: ServerScriptService → Server → Codes.
 
