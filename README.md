@@ -115,8 +115,9 @@ doesn't run on the machine I work on. Every build:
   the scripts expect them);
 - runs 8 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
-  failing or unavailable DataStores, purchases, a full 9-player server and a
-  phone-sized screen.
+  failing or unavailable DataStores, purchases (also while Roblox's game-pass
+  check is down, for seconds or for many minutes), a full server with a 9th
+  player waiting for a plot, and phone and tablet screens.
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

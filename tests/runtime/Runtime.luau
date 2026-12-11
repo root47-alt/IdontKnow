@@ -46,7 +46,9 @@ Runtime.RemoteLog = {} :: { { Remote: string, Direction: string, Args: { any } }
 
 -- Fake platform data.
 Runtime.OwnedPasses = {} :: { [number]: { [number]: boolean } }
-Runtime.PassCheckFailures = 0 -- the next N UserOwnsGamePassAsync calls fail (Roblox web trouble)
+-- Roblox web trouble: UserOwnsGamePassAsync fails until this virtual time.
+-- Roblox batches checks made at the same time, so an outage fails all of them.
+Runtime.PassOutageUntil = 0
 Runtime.Friends = {} :: { [number]: { [number]: boolean } }
 Runtime.IsFriendsWithBroken = false -- mimic the reported live bug: always answers false
 Runtime.Groups = {} :: { [number]: { [number]: number } } -- userId -> groupId -> rank
@@ -1691,8 +1693,7 @@ roblox.implementMethod("MarketplaceService", "UserOwnsGamePassAsync", function(_
 	if passId <= 0 then
 		error("UserOwnsGamePassAsync: invalid game pass id " .. tostring(passId), 2)
 	end
-	if Runtime.PassCheckFailures > 0 then
-		Runtime.PassCheckFailures -= 1
+	if now < Runtime.PassOutageUntil then
 		error("HTTP 503 (Service Unavailable)", 2)
 	end
 	local owned = Runtime.OwnedPasses[userId]
@@ -1869,8 +1870,10 @@ roblox.implementMethod("StarterGui", "GetCore", function()
 end)
 
 -- Device: a computer by default; Runtime.TouchDevice = true (set before Load)
--- makes it a phone or tablet.
+-- makes it a phone or tablet. Runtime.DisplaySize (an Enum.DisplaySize, set
+-- before Load) is what GuiService.ViewportDisplaySize reports.
 Runtime.TouchDevice = false
+Runtime.DisplaySize = nil :: any
 
 roblox.implementMethod("GuiService", "GetGuiInset", function()
 	return Vector2.new(0, 58), Vector2.zero
@@ -2140,6 +2143,18 @@ function Runtime.AdvanceUntil(condition: () -> boolean, timeout: number, step: n
 	return condition()
 end
 
+-- Starts fn in the server (or another) context without waiting for it. The
+-- handle's Done turns true when fn finishes; Results then holds pcall's results.
+function Runtime.Spawn(fn: (...any) -> ...any, ctx: Context?): { Done: boolean, Results: any }
+	local handle = { Done = false, Results = nil :: any }
+	local thread = newThread(function()
+		handle.Results = table.pack(pcall(fn))
+		handle.Done = true
+	end, ctx or serverContext)
+	resume(thread)
+	return handle
+end
+
 -- Runs fn in the server (or another) context and returns its results once done.
 function Runtime.Await(fn: (...any) -> ...any, timeout: number?, ctx: Context?): ...any
 	local done, results = false, nil :: any
@@ -2181,6 +2196,9 @@ function Runtime.Load(placePath: string)
 	input.TouchEnabled = Runtime.TouchDevice
 	input.KeyboardEnabled = not Runtime.TouchDevice
 	input.MouseEnabled = not Runtime.TouchDevice
+	if Runtime.DisplaySize then
+		game:GetService("GuiService").ViewportDisplaySize = Runtime.DisplaySize
+	end
 	syncTree(workspace)
 	for _, d in game:GetDescendants() do
 		prime(d)

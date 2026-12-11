@@ -269,7 +269,14 @@ local SHIPPED_SOUNDS = {
 	"ouch.ogg",
 	"volume_slider.ogg",
 }
-local Config = Harness.Shared("Config")
+-- The place's own Config (it requires nothing), not the one in src/: the place
+-- may have been built from older files, or edited and saved in Studio.
+local configModule = shared and shared:FindFirstChild("Config")
+local loaded, placeConfig = pcall(function()
+	return luau.load(configModule.Source, { debugName = "Config" })()
+end)
+check(loaded and type(placeConfig) == "table", "Shared.Config could not be run: " .. tostring(placeConfig))
+local Config = if loaded and type(placeConfig) == "table" then placeConfig else { Music = "", Sounds = {} }
 local soundIds: { [string]: string } = { Music = Config.Music }
 for name, info in Config.Sounds do
 	soundIds[name] = info.Id

@@ -39,6 +39,9 @@ type Profile = {
 	Releasing: boolean,
 	Released: boolean,
 	LastSeenAtLoad: number,
+	LoadedAt: number,
+	-- Offline earnings for the time before this session are not paid yet.
+	OfflinePending: boolean,
 }
 
 local DataService = {}
@@ -196,7 +199,15 @@ local function saveAsync(profile: Profile, release: boolean): boolean
 		return false
 	end
 	profile.Saving = true
-	profile.Data.LastSeen = os.time()
+	if profile.OfflinePending then
+		-- Offline earnings for the time before this session are still waiting
+		-- (for Roblox to say which passes the player owns). Move LastSeen on only
+		-- by the time spent in game, so the next session still pays for all the
+		-- time away.
+		profile.Data.LastSeen = profile.LastSeenAtLoad + math.max(0, os.time() - profile.LoadedAt)
+	else
+		profile.Data.LastSeen = os.time()
+	end
 	local lockLost = false
 	local ok, err = pcall(function()
 		ds:UpdateAsync(profile.Key, function(saved: any)
@@ -301,6 +312,8 @@ local function onPlayerAdded(player: Player)
 		Releasing = false,
 		Released = false,
 		LastSeenAtLoad = lastSeen,
+		LoadedAt = os.time(),
+		OfflinePending = lastSeen > 0,
 	}
 	profiles[player] = profile
 	if player.Parent ~= Players then
@@ -357,6 +370,20 @@ end
 function DataService.GetLastSeenAtLoad(player: Player): number
 	local profile = profiles[player]
 	return if profile then profile.LastSeenAtLoad else 0
+end
+
+-- When this session's save was loaded: the end of the time away.
+function DataService.GetLoadedAt(player: Player): number
+	local profile = profiles[player]
+	return if profile then profile.LoadedAt else 0
+end
+
+-- Call once offline earnings for the time before this session have been paid.
+function DataService.MarkOfflinePaid(player: Player)
+	local profile = profiles[player]
+	if profile then
+		profile.OfflinePending = false
+	end
 end
 
 -- Saves immediately (used after Robux purchases). Returns true on success.

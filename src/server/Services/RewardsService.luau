@@ -21,6 +21,10 @@ local TycoonService = require(Services:WaitForChild("TycoonService"))
 
 local RewardsService = {}
 
+-- Passes that change the offline payout: Night Shift and the income passes.
+local OFFLINE_PASSES: { TycoonService.PassKey } = table.clone(MarketService.IncomePasses)
+table.insert(OFFLINE_PASSES, "NightShift" :: TycoonService.PassKey)
+
 local lastCall: { [Player]: { [string]: number } } = {}
 
 local function rateLimit(player: Player, key: string, seconds: number): boolean
@@ -96,19 +100,25 @@ end
 
 local function onDataLoaded(player: Player, data: Logic.PlayerData)
 	updateDailyAttributes(player)
-	-- Offline earnings need to know about the Night Shift pass first (its check
-	-- retries for about 20 s if Roblox is having trouble).
-	MarketService.WaitForPasses(player, 30)
-	if player.Parent ~= Players then
+	-- Offline earnings depend on the player's passes, so first wait until
+	-- Roblox has said which ones they own: normally a moment, longer while
+	-- Roblox is having trouble. Until then saves keep the time away unpaid
+	-- (see DataService), so a player who leaves first loses nothing.
+	if not MarketService.WaitForPassStatus(player, OFFLINE_PASSES) or DataService.Get(player) ~= data then
 		return
 	end
 	local ctx = TycoonService.GetContext(player)
 	local income = Logic.RewardIncome(data, ctx)
-	-- The save may already have been written since loading (which updates
-	-- LastSeen), so use the time recorded when the save was loaded.
-	local lastSeen = DataService.GetLastSeenAtLoad(player)
-	local amount, seconds = Logic.OfflineEarnings(lastSeen, os.time(), income, TycoonService.HasPass(player, "NightShift"))
+	-- The time away is from when the player was last seen to when this
+	-- session's save was loaded (saves since then have changed Data.LastSeen).
+	local amount, seconds = Logic.OfflineEarnings(
+		DataService.GetLastSeenAtLoad(player),
+		DataService.GetLoadedAt(player),
+		income,
+		TycoonService.HasPass(player, "NightShift")
+	)
 	data.LastSeen = os.time()
+	DataService.MarkOfflinePaid(player)
 	if amount >= 1 then
 		data.Bank += amount
 		data.TotalEarned += amount

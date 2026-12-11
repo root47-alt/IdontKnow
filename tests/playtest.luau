@@ -71,6 +71,7 @@ type StartOptions = {
 	ApiAccess: boolean?,
 	Viewport: any?,
 	Touch: boolean?, -- a phone or tablet (touch screen, no keyboard)
+	DisplaySize: any?, -- what GuiService.ViewportDisplaySize reports
 }
 
 local function start(options: StartOptions?): any
@@ -83,6 +84,7 @@ local function start(options: StartOptions?): any
 		Runtime.ViewportSize = opts.Viewport
 	end
 	Runtime.TouchDevice = opts.Touch == true
+	Runtime.DisplaySize = opts.DisplaySize
 	local game = Runtime.Load(PLACE)
 	local config = game.ReplicatedStorage.Shared.Config
 	local source = config.Source
@@ -188,6 +190,27 @@ end
 local function toastShown(player: any, pattern: string): boolean
 	local screen = gui(player):FindFirstChild("Notifications")
 	return screen ~= nil and findText(screen, pattern) ~= nil
+end
+
+-- How many Notify messages containing `text` the server sent the player.
+local function notified(player: any, text: string): number
+	local count = 0
+	for _, entry in remotesTo(player, "Notify") do
+		if string.find(tostring(entry.Args[1]), text, 1, true) then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function warningsWith(text: string): number
+	local count = 0
+	for _, w in Runtime.Warnings do
+		if string.find(w, text, 1, true) then
+			count += 1
+		end
+	end
+	return count
 end
 
 -- Buys the cheapest button the player can afford. Returns the item id.
@@ -593,28 +616,94 @@ scenario("monetization", function()
 		"and its receipt is saved"
 	)
 
-	-- Game pass checks when Roblox's web services are having trouble.
+	-- Game pass checks when Roblox's web services are having trouble. Roblox
+	-- batches checks made at the same time, so trouble fails all of them.
+	-- A short hiccup: the first tries fail, the retries get through.
 	Runtime.OwnedPasses[2002] = { [TEST_IDS.TurboDroppers] = true }
-	Runtime.PassCheckFailures = 3 -- a short hiccup: the retries get through
+	Runtime.PassOutageUntil = Runtime.Now() + 2
 	local bob = Runtime.AddPlayer({ Name = "Bob", UserId = 2002 })
-	Runtime.Advance(20)
-	expect(bob:GetAttribute("Pass_TurboDroppers") == true, "a pass check that fails a few times is retried")
+	Runtime.Advance(6)
+	expect(bob:GetAttribute("Pass_TurboDroppers") == true, "a pass check that fails at first is retried")
 	expect(bob:GetAttribute("Pass_DoubleCash") ~= true, "retries don't grant passes the player doesn't own")
-	Runtime.OwnedPasses[2003] = { [TEST_IDS.NightShift] = true }
-	Runtime.PassCheckFailures = 1000 -- a longer outage
+	expect(notified(bob, "Roblox is slow") == 0, "a short hiccup doesn't bother the player")
+	expect(warningsWith("Could not check pass") == 0, "and nothing is logged as failed")
+
+	-- A longer outage. Carol owns 2x Cash and Night Shift and was last here 3
+	-- hours ago: her offline earnings and a cash pack she buys must both wait
+	-- for Roblox's answer, then pay what the passes are worth.
+	local AWAY = 3 * 3600
+	Runtime.OwnedPasses[2003] = { [TEST_IDS.NightShift] = true, [TEST_IDS.DoubleCash] = true }
+	store["Player_2003"] = {
+		Data = { Cash = 100, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - AWAY },
+	}
+	Runtime.PassOutageUntil = math.huge
 	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 2003 })
 	Runtime.Advance(30)
+	expect(carol:GetAttribute("DataLoaded") == true, "(Carol's save has loaded)")
 	expect(carol:GetAttribute("Pass_NightShift") ~= true, "(the outage is still on)")
-	local told = false
-	for _, entry in remotesTo(carol, "Notify") do
-		if string.find(tostring(entry.Args[1]), "game passes", 1, true) then
-			told = true
-		end
+	expect(notified(carol, "Roblox is slow") == 1, "the player is told passes and offline cash may take a moment")
+	expect(#remotesTo(carol, "OfflineEarnings") == 0, "offline earnings wait until Roblox says whether she owns Night Shift")
+	local cashBefore = cash(carol)
+	local pack = Runtime.Spawn(function()
+		return processReceipt({
+			PlayerId = 2003,
+			ProductId = TEST_IDS.CashSmall,
+			PurchaseId = "purchase-during-outage",
+			CurrencySpent = 25,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+		})
+	end)
+	Runtime.Advance(10)
+	expect(not pack.Done and cash(carol) == cashBefore, "a cash pack bought during the outage waits too")
+	expect(notified(carol, "purchase is safe") == 1, "and the buyer is told it is on its way")
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return pack.Done
+	end, 120)
+	expect(carol:GetAttribute("Pass_NightShift") == true and carol:GetAttribute("Pass_DoubleCash") == true, "her passes turn on once Roblox answers")
+	expect(notified(carol, "pass is on") == 2, "and she is told about each")
+	expect(pack.Done and pack.Results[1] and pack.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted, "then the waiting purchase is granted")
+	local income = carol:GetAttribute("Income") or 0
+	local paid = cash(carol) - cashBefore
+	local Config = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Config)
+	local packMinutes = Config.Products.CashSmall.IncomeMinutes
+	expect(income > 0 and paid == math.floor(income * packMinutes * 60), string.format("at the 2x Cash rate (paid %d, income %.2f/s)", paid, income))
+	Runtime.Advance(1)
+	local offline = remotesTo(carol, "OfflineEarnings")
+	local amount, seconds = 0, 0
+	if offline[1] then
+		amount, seconds = offline[1].Args[1], offline[1].Args[2]
 	end
-	expect(told, "the player is told their passes are still being checked")
-	Runtime.PassCheckFailures = 0
-	Runtime.Advance(40)
-	expect(carol:GetAttribute("Pass_NightShift") == true, "the pass turns on once Roblox answers again")
+	expect(#offline == 1, "offline earnings are paid once Roblox answers")
+	expect(seconds >= AWAY and seconds <= AWAY + 2, "for the whole time away, as Night Shift allows (" .. seconds .. "s)")
+	expect(amount == math.floor(income * seconds * Config.Offline.NightShiftRate), "at the Night Shift rate (" .. amount .. ")")
+
+	-- Leaving before Roblox answers loses nothing: the save keeps the time away
+	-- unpaid. A pass bought in game meanwhile is announced only once, and the
+	-- background check keeps going for as long as the outage lasts.
+	Runtime.PassOutageUntil = math.huge
+	local erinLastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 10 * 3600
+	store["Player_2005"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = erinLastSeen } }
+	local erin = Runtime.AddPlayer({ Name = "Erin", UserId = 2005 })
+	Runtime.OwnedPasses[2006] = { [TEST_IDS.TurboDroppers] = true }
+	local frank = Runtime.AddPlayer({ Name = "Frank", UserId = 2006 })
+	Runtime.Advance(25)
+	expect(#remotesTo(erin, "OfflineEarnings") == 0, "(Erin's offline earnings are waiting)")
+	Runtime.RemovePlayer(erin)
+	Runtime.OwnedPasses[2006][TEST_IDS.AutoCollect] = true
+	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(frank, TEST_IDS.AutoCollect, true)
+	Runtime.Advance(10)
+	local erinSave = savedData(2005)
+	local moved = if erinSave then erinSave.Data.LastSeen - erinLastSeen else -1
+	expect(erinSave and erinSave.Lock == nil and moved >= 20 and moved <= 30, "leaving early saves LastSeen moved on only by the time played (" .. moved .. "s)")
+	expect(frank:GetAttribute("Pass_AutoCollect") == true, "a pass bought during the outage turns on")
+	Runtime.Advance(11 * 60, 0.5)
+	expect(frank:GetAttribute("Pass_TurboDroppers") ~= true, "(no answer from Roblox for 11 minutes)")
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(70)
+	expect(frank:GetAttribute("Pass_TurboDroppers") == true, "passes still turn on after a long outage")
+	expect(notified(frank, "Auto Collect") == 1, "the pass bought during the outage is announced once, not again by the background check")
 
 	-- VIP chat tag.
 	Runtime.OwnedPasses[2001][TEST_IDS.VIP] = true
@@ -635,11 +724,46 @@ scenario("monetization", function()
 		end, 5, Runtime.Clients[alice])
 		expect(props and string.find(props.PrefixText, "VIP", 1, true), "VIP players get a [VIP] chat tag")
 	end
+	-- The shop sells nothing until the buyer's save has loaded. (Alice leaves
+	-- first: simulated clients share one world, and each client clears the
+	-- slime-drop folder when it starts.)
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(2)
+	store["Player_2007"] = {
+		Data = { Cash = 5, Owned = { A_Dropper1 = true } },
+		Lock = { JobId = "another-server", Time = Runtime.Epoch + Runtime.Now() },
+	}
+	local gina = Runtime.AddPlayer({ Name = "Gina", UserId = 2007, Client = true })
+	Runtime.Advance(3)
+	expect(gina:GetAttribute("DataLoaded") ~= true, "(Gina's save is still locked)")
+	Runtime.Click(menuButton(gina, "Shop"))
+	Runtime.Advance(1)
+	local ginaShop = panel(gina, "Shop")
+	local smallCard = ginaShop and ginaShop:FindFirstChild("CashSmall", true)
+	local smallPrice = smallCard and findText(smallCard, "R%$", "TextButton")
+	local promptsBefore = #Runtime.Prompts
+	if smallPrice then
+		Runtime.Click(smallPrice)
+	end
+	Runtime.Advance(0.5)
+	expect(smallPrice ~= nil and #Runtime.Prompts == promptsBefore, "no purchase prompt while the save is loading")
+	expect(toastShown(gina, "still loading"), "the buyer is told their save is still loading")
+	Runtime.AdvanceUntil(function()
+		return gina:GetAttribute("DataLoaded") == true
+	end, 120)
+	if smallPrice then
+		Runtime.Click(smallPrice)
+	end
+	Runtime.Advance(0.5)
+	local lastPrompt = Runtime.Prompts[#Runtime.Prompts]
+	expect(
+		#Runtime.Prompts == promptsBefore + 1 and lastPrompt.Kind == "Product" and lastPrompt.Id == TEST_IDS.CashSmall,
+		"once it has loaded the same click prompts the purchase"
+	)
+
 	noUnexpectedWarnings("monetization", {
 		"Save for Alice failed",
 		"Could not check pass",
-		"Load attempt",
-		"was taken over by another server",
 	})
 	report("monetization")
 end)
@@ -781,20 +905,35 @@ scenario("crowd", function()
 	report("crowd")
 end)
 
-scenario("phone", function()
-	-- A small landscape phone screen: the UI must still build without errors.
-	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
-	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
-	Runtime.Advance(8)
-	-- The menu stays clear of the movement thumbstick area (a touch in the lower
-	-- two thirds of the left 40% of the screen) and of the jump button.
-	local W, H, inset = 780, 360, 58
-	local menuFrame = gui(alice).HUD.Menu
+-- Where the HUD menu is on screen: x, y, width, height in pixels.
+local function menuRect(player: any, W: number, H: number): (number, number, number, number)
+	local inset = 58
+	local menuFrame = gui(player).HUD.Menu
 	local menuScale = menuFrame:FindFirstChild("AutoScale")
 	local s = if menuScale then menuScale.Scale else 1
 	local mw, mh = menuFrame.Size.X.Offset * s, menuFrame.Size.Y.Offset * s
 	local mx = menuFrame.Position.X.Scale * W + menuFrame.Position.X.Offset - menuFrame.AnchorPoint.X * mw
 	local my = inset + menuFrame.Position.Y.Scale * (H - inset) + menuFrame.Position.Y.Offset - menuFrame.AnchorPoint.Y * mh
+	return mx, my, mw, mh
+end
+
+-- Switches the simulated screen (as when a window is resized).
+local function setScreen(size: any, displaySize: any)
+	local game = Runtime.Game()
+	game.Workspace.CurrentCamera.ViewportSize = size
+	game:GetService("GuiService").ViewportDisplaySize = displaySize
+	Runtime.Advance(1)
+end
+
+scenario("phone", function()
+	-- A small landscape phone screen: the UI must still build without errors.
+	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	-- The menu stays clear of the movement thumbstick area (a touch in the lower
+	-- two thirds of the left 40% of the screen) and of the jump button.
+	local W, H, inset = 780, 360, 58
+	local mx, my, mw, mh = menuRect(alice, W, H)
 	local function overlaps(x0: number, y0: number, x1: number, y1: number): boolean
 		return mx < x1 and mx + mw > x0 and my < y1 and my + mh > y0
 	end
@@ -824,6 +963,23 @@ scenario("phone", function()
 			expect(false, "the " .. key .. " window has an AutoScale")
 		end
 	end
+
+	-- A big tablet (a 12.9-inch iPad Pro reports a Medium display). Roblox opens
+	-- its player list top right there, so the menu goes back to the left.
+	W, H = 1366, 1024
+	setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium)
+	mx, my, mw, mh = menuRect(alice, W, H)
+	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a big tablet the menu is on the left, clear of Roblox's player list (%d,%d %dx%d)", mx, my, mw, mh))
+
+	-- A regular tablet reports a Small display: Roblox starts its player list
+	-- closed there, so the menu is top right, clear of the thumbstick area and of
+	-- the big jump button tablets get.
+	W, H = 1080, 810
+	setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Small)
+	mx, my, mw, mh = menuRect(alice, W, H)
+	expect(not overlaps(0, H / 3, 0.4 * W, H), string.format("on a tablet the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(not overlaps(W - 170, H - 210, W - 50, H - 90), "and of the jump button")
+	expect(mx >= 0 and my >= inset and mx + mw <= W and my + mh <= H, "and fully on screen")
 	noUnexpectedWarnings("phone")
 	report("phone")
 end)

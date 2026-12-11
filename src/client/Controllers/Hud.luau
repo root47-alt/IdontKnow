@@ -1,11 +1,13 @@
 --!strict
 -- Always-visible HUD: cash, income, boost timer, rebirth progress and the side menu.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Format = require(Shared:WaitForChild("Format"))
@@ -30,6 +32,37 @@ local topContentHeight = 170
 local function num(name: string): number
 	local v = player:GetAttribute(name)
 	return if type(v) == "number" then v else 0
+end
+
+-- Roblox's own test for a small touch screen (a phone), where it starts its
+-- player list closed.
+local function isSmallTouchScreen(): boolean
+	if not UserInputService.TouchEnabled then
+		return false
+	end
+	local camera = Workspace.CurrentCamera
+	if camera and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500) then
+		return true
+	end
+	local ok, displaySize = pcall(function()
+		return GuiService.ViewportDisplaySize
+	end)
+	return ok and displaySize == Enum.DisplaySize.Small
+end
+
+-- The side menu sits on the left. On a phone a touch anywhere in the lower two
+-- thirds of the left 40% of the screen starts the movement thumbstick, and the
+-- menu would cover much of that, so there it goes top right (above the jump
+-- button). Bigger screens keep it on the left: Roblox's player list opens top
+-- right there, and the menu covers only a small part of the thumbstick area.
+local function placeMenu()
+	if isSmallTouchScreen() then
+		menu.AnchorPoint = Vector2.new(1, 0)
+		menu.Position = UDim2.new(1, -14, 0, 8)
+	else
+		menu.AnchorPoint = Vector2.new(0, 0.5)
+		menu.Position = UDim2.new(0, 14, 0.45, 0)
+	end
 end
 
 -- Adds a big square button to the left-hand menu.
@@ -207,22 +240,23 @@ function Hud.Start()
 		ZIndex = 2,
 	})
 
-	-- Side menu, two columns. On computers it sits on the left. On phones and
-	-- tablets a touch anywhere in the lower two thirds of the left 40% of the
-	-- screen starts the movement thumbstick, so there the menu goes top right,
-	-- above the jump button.
+	-- Side menu, two columns (placed by placeMenu, again whenever the screen changes).
 	menu = Instance.new("Frame")
 	menu.Name = "Menu"
 	menu.BackgroundTransparency = 1
-	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
-		menu.AnchorPoint = Vector2.new(1, 0)
-		menu.Position = UDim2.new(1, -14, 0, 8)
-	else
-		menu.AnchorPoint = Vector2.new(0, 0.5)
-		menu.Position = UDim2.new(0, 14, 0.45, 0)
-	end
 	menu.Size = UDim2.fromOffset(180, 276)
 	menu.Parent = screen
+	local cameraWatch: RBXScriptConnection? = nil
+	local function watchCamera()
+		if cameraWatch then
+			cameraWatch:Disconnect()
+		end
+		local camera = Workspace.CurrentCamera
+		cameraWatch = if camera then camera:GetPropertyChangedSignal("ViewportSize"):Connect(placeMenu) else nil
+		placeMenu()
+	end
+	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
+	watchCamera()
 	local layout = Instance.new("UIGridLayout")
 	layout.CellSize = UDim2.fromOffset(84, 84)
 	layout.CellPadding = UDim2.fromOffset(12, 12)
