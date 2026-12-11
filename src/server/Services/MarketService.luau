@@ -126,6 +126,31 @@ end
 
 -- Roblox has answered about these passes (key -> owns): pays the difference
 -- on rewards that were waiting for them.
+-- Top-ups paid in the last moment and not announced yet, by reward. Passes
+-- Roblox answers about together are announced as one top-up per reward.
+local unannounced: { [Player]: { [TopUp]: number } } = {}
+local ANNOUNCE_DELAY = 0.5
+
+local function announceTopUp(player: Player, t: TopUp, extra: number)
+	local pending = unannounced[player]
+	if not pending then
+		local fresh: { [TopUp]: number } = {}
+		pending = fresh
+		unannounced[player] = fresh
+		task.delay(ANNOUNCE_DELAY, function()
+			if unannounced[player] ~= fresh then
+				return
+			end
+			unannounced[player] = nil
+			for record, amount in fresh do
+				local text = string.format("+%s for %s, now that your passes are on!", Format.Money(amount), record.Request.Label)
+				TycoonService.Notify(player, text, "reward")
+			end
+		end)
+	end
+	pending[t] = (pending[t] or 0) + extra
+end
+
 local function settleTopUps(player: Player, answers: { [string]: boolean })
 	local list = topUps[player]
 	if not list or next(answers) == nil then
@@ -156,8 +181,7 @@ local function settleTopUps(player: Player, answers: { [string]: boolean })
 					Logic.AddCash(data, extra)
 				end
 				paidAny = true
-				local text = string.format("+%s for %s, now that your passes are on!", Format.Money(extra), t.Request.Label)
-				TycoonService.Notify(player, text, "reward")
+				announceTopUp(player, t, extra)
 			end
 		end
 		if next(t.Waiting) ~= nil then
@@ -199,7 +223,6 @@ local function checkPasses(player: Player)
 	unknownPasses[player] = unknown
 	local inFlight: { [string]: boolean } = {}
 	local answered = 0
-	local answers: { [string]: boolean } = {}
 	local missing: { [string]: number } = {}
 	local roundOver = false
 	-- All passes at once (Roblox batches concurrent ownership checks).
@@ -213,13 +236,10 @@ local function checkPasses(player: Player)
 				end
 				if owns ~= nil then
 					answered += 1
+					-- Rewards waiting on this pass are settled straight away, so a
+					-- player who leaves soon after still has them in their save.
 					if passAnswered(player, key, owns, roundOver) then
-						if roundOver then
-							-- The round stopped waiting for this one: settle it now.
-							settleTopUps(player, { [key] = owns })
-						else
-							answers[key] = owns
-						end
+						settleTopUps(player, { [key] = owns })
 					end
 				elseif doesNotExist then
 					missing[key] = passId
@@ -241,7 +261,6 @@ local function checkPasses(player: Player)
 	end
 	roundOver = true
 	passChecksDone[player] = true
-	settleTopUps(player, answers)
 	if next(unknown) == nil then
 		return
 	end
@@ -552,6 +571,7 @@ function MarketService.Start()
 		topUps[player] = nil
 		thanked[player] = nil
 		toldOnTheWay[player] = nil
+		unannounced[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
 		-- simply offers the receipt again next time.
 		for purchaseId, userId in unsavedReceipts do

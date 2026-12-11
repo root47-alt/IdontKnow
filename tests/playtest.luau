@@ -1028,6 +1028,7 @@ scenario("monetization", function()
 	local hugoDaily = cash(hugo)
 	Runtime.Advance(5)
 	expect(hugo:GetAttribute("Pass_VIP") == true, "(Roblox has answered about VIP)")
+	expect(notified(hugo, "for your daily reward") == 1, "a reward is topped up as soon as Roblox answers about a pass, not when the last check ends")
 	local hugoPack = buyPack(2013, "purchase-hugo")
 	Runtime.AdvanceUntil(function()
 		return hugoPack.Done
@@ -1044,6 +1045,38 @@ scenario("monetization", function()
 	expect(hugo:GetAttribute("Pass_TurboDroppers") ~= true and notified(hugo, "for your daily reward") == 1, "(the slow answer, not owned, changes nothing)")
 	Runtime.RemovePlayer(hugo)
 	Runtime.PassHangUntil = {}
+	Runtime.PassOutageUntil = 0
+
+	-- Iris leaves while Roblox still can't check one of her passes: the
+	-- top-up for the two it confirmed (announced once, as one amount) is in
+	-- the save written as she leaves.
+	Runtime.PassOutageUntil = Runtime.Now() + 2
+	Runtime.PassErrors[TEST_IDS.TurboDroppers] = "HTTP 400 (Bad Request)"
+	Runtime.OwnedPasses[2014] = { [TEST_IDS.VIP] = true, [TEST_IDS.DoubleCash] = true }
+	store["Player_2014"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
+	local iris = Runtime.AddPlayer({ Name = "Iris", UserId = 2014 })
+	Runtime.AdvanceUntil(function()
+		return iris:GetAttribute("DataLoaded") == true
+	end, 10)
+	local irisClaimed = claimDaily(iris)
+	local irisDaily = cash(iris)
+	Runtime.Advance(6)
+	expect(iris:GetAttribute("Pass_VIP") == true and iris:GetAttribute("Pass_DoubleCash") == true, "(Roblox has answered about Iris's passes)")
+	local irisIncome = iris:GetAttribute("Income") or 0
+	local irisTopUp = math.floor(irisIncome * dailyMinutes * 60) - irisDaily
+	expect(
+		notified(iris, "for your daily reward") == 1 and notified(iris, "+" .. Format.Money(irisTopUp) .. " for your daily reward") == 1,
+		"passes Roblox answers about together are announced as one top-up"
+	)
+	Runtime.RemovePlayer(iris)
+	Runtime.Advance(3)
+	local irisSave = savedData(2014)
+	local irisCash = irisSave and irisSave.Data.Cash or 0
+	expect(
+		irisClaimed == true and irisCash == math.floor(irisIncome * dailyMinutes * 60) and irisCash > irisDaily,
+		string.format("a top-up Roblox made possible is saved even if the player leaves before every pass is checked (%d)", irisCash)
+	)
+	Runtime.PassErrors = {}
 	Runtime.PassOutageUntil = 0
 
 	-- VIP chat tag.
