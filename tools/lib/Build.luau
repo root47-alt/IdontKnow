@@ -252,6 +252,9 @@ function B.surfaceText(part: any, face: any, text: string, color: { number }?, p
 	label.TextScaled = true
 	label.TextColor3 = B.rgb(color or B.Palette.White)
 	label.Text = text
+	if options.Translate == false then
+		label.AutoLocalize = false -- (Roblox's automatic translation leaves it out)
+	end
 	label.TextStrokeTransparency = options.Stroke or 1
 	label.TextStrokeColor3 = Color3.fromRGB(30, 30, 45)
 	label.Parent = gui

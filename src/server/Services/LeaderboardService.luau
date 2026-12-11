@@ -107,6 +107,7 @@ local function makeRow(list: Frame, rank: number, name: string, value: string)
 		l.TextXAlignment = align
 		l.TextColor3 = color
 		l.Text = text
+		l.AutoLocalize = false -- (names and amounts)
 		l.Parent = row
 	end
 	label(medal, 0.02, 0.14, Enum.TextXAlignment.Center, Color3.fromRGB(255, 220, 90))

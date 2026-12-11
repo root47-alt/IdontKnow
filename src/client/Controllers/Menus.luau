@@ -137,18 +137,18 @@ local function buildRebirth(screen: ScreenGui)
 		local cash = num("Cash")
 		local nextMult = num("NextRebirthMultiplier")
 		local current = 1 + 0.5 * rebirths
-		title.Text = string.format("Rebirth %d  ➜  %d", rebirths, rebirths + 1)
-		mult.Text = string.format("%s cash  ➜  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult))
-		unlock.Text = UNLOCKS[rebirths + 1] or "Even bigger multipliers!"
+		Components.SetText(title, string.format("Rebirth %d  ➜  %d", rebirths, rebirths + 1))
+		Components.SetText(mult, string.format("%s cash  ➜  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult)))
+		Components.SetText(unlock, UNLOCKS[rebirths + 1] or "Even bigger multipliers!")
 		local progress = if price > 0 then math.clamp(cash / price, 0, 1) else 0
 		fill.Size = UDim2.fromScale(progress, 1)
-		barText.Text = Format.Money(cash) .. " / " .. Format.Money(price)
+		Components.SetText(barText, Format.Money(cash) .. " / " .. Format.Money(price))
 		if progress >= 1 then
 			Components.Recolor(button, Theme.Colors.Green)
-			button.Text = "REBIRTH!"
+			Components.SetText(button, "REBIRTH!")
 		else
 			Components.Recolor(button, Theme.Colors.Gray)
-			button.Text = "Need " .. Format.Money(price - cash)
+			Components.SetText(button, "Need " .. Format.Money(price - cash))
 		end
 		Hud.SetBadge("Rebirth", progress >= 1)
 	end
@@ -285,13 +285,13 @@ local function buildDaily(screen: ScreenGui)
 			tile.BackgroundColor3 = if d < day then Color3.fromRGB(200, 240, 200) else Theme.Colors.PanelAlt
 		end
 		if ready then
-			status.Text = "Your Day " .. tostring(day) .. " reward is ready!"
+			Components.SetText(status, "Your Day " .. tostring(day) .. " reward is ready!")
 			Components.Recolor(claim, Theme.Colors.Green)
-			claim.Text = "CLAIM!"
+			Components.SetText(claim, "CLAIM!")
 		else
-			status.Text = "Next reward in " .. Format.Time(remaining)
+			Components.SetText(status, "Next reward in " .. Format.Time(remaining))
 			Components.Recolor(claim, Theme.Colors.Gray)
-			claim.Text = "Come back later"
+			Components.SetText(claim, "Come back later")
 		end
 		Hud.SetBadge("Daily", ready)
 	end
@@ -437,15 +437,15 @@ local function buildGifts(screen: ScreenGui)
 			local tile = tiles[index]
 			local wait = Logic.GiftWait(index, now)
 			if claimed[index] then
-				button.Text = "✓"
+				Components.SetText(button, "✓")
 				Components.Recolor(button, Theme.Colors.Gray)
 				tile.BackgroundColor3 = Color3.fromRGB(200, 240, 200)
 			elseif wait <= 0 then
-				button.Text = "OPEN!"
+				Components.SetText(button, "OPEN!")
 				Components.Recolor(button, Theme.Colors.Green)
 				tile.BackgroundColor3 = Theme.Colors.PanelAlt
 			else
-				button.Text = clock(wait)
+				Components.SetText(button, clock(wait))
 				Components.Recolor(button, Theme.Colors.Gray)
 				tile.BackgroundColor3 = Theme.Colors.PanelAlt
 			end
@@ -596,16 +596,16 @@ local function buildVideo(screen: ScreenGui)
 		Hud.SetBadge("Video", ready)
 		Hud.SetCaption("Video", if wait > 0 then clock(wait) elseif ready then "Free!" else "Video")
 		if busy then
-			watch.Text = "Playing..."
+			Components.SetText(watch, "Playing...")
 		elseif wait > 0 then
-			watch.Text = "Next in " .. clock(wait)
+			Components.SetText(watch, "Next in " .. clock(wait))
 		elseif ready then
-			watch.Text = "▶ Watch video"
+			Components.SetText(watch, "▶ Watch video")
 		else
-			watch.Text = "No video right now"
+			Components.SetText(watch, "No video right now")
 		end
 		Components.Recolor(watch, if ready then Theme.Colors.Green else Theme.Colors.Gray)
-		amount.Text = rewardText()
+		Components.SetText(amount, rewardText())
 	end
 
 	local function heard(answer: string)
@@ -787,7 +787,7 @@ local function buildSettings(screen: ScreenGui)
 		local button: TextButton
 		local function render()
 			local on = player:GetAttribute("Setting_" .. key) ~= false
-			button.Text = label .. ": " .. (if on then "ON" else "OFF")
+			Components.SetText(button, label .. ": " .. (if on then "ON" else "OFF"))
 			Components.Recolor(button, if on then Theme.Colors.Green else Theme.Colors.Red)
 		end
 		button = Components.Button({

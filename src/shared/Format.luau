@@ -80,4 +80,12 @@ function Format.Multiplier(x: number): string
 	return "x" .. trimZeros(string.format("%.2f", x))
 end
 
+-- Whether Roblox's automatic translation (turned on in the Creator Dashboard)
+-- may translate a text players see. Not if it shows an amount of cash or a
+-- time ("$1.5K", "R$ 99", "4m 30s", "4:30"): each new value would be another
+-- string to translate. (Text with a player's name isn't translated either.)
+function Format.Translatable(text: string): boolean
+	return not (string.find(text, "%$%s*%d") or string.find(text, "%d[hms]%f[%W]") or string.find(text, "%d:%d"))
+end
+
 return Format

@@ -12,7 +12,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Net = {}
 
 Net.Events = {
-	"Notify", -- server -> client: (text: string, kind: string)
+	"Notify", -- server -> client: (text: string, kind: string, translate: boolean)
 	"CashPopup", -- server -> client: (amount: number)
 	"ItemBuilt", -- server -> client: (itemId: string)
 	"Rebirthed", -- server -> all: (player: Player, rebirths: number)

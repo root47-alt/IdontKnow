@@ -96,6 +96,15 @@ test("Format.Money / Commas / Time / Multiplier", function()
 	eq(Format.Multiplier(1.25), "x1.25")
 end)
 
+test("Format.Translatable: words yes, cash amounts and times no", function()
+	for _, text in { "CLAIM!", "Earn 2x cash forever!", "+10% cash forever!", "Your Day 3 reward is ready!", "♻️ Rebirth 3", "15 min\nof cash" } do
+		eq(Format.Translatable(text), true, text)
+	end
+	for _, text in { Format.Money(1500), "+$5/s", " R$ 99", "37%  ($50K)", "🚀 2x CASH " .. Format.Time(299), Format.Time(45), Format.Time(7200), "Next in 4:59" } do
+		eq(Format.Translatable(text), false, text)
+	end
+end)
+
 ---------------------------------------------------------------------------
 -- Catalog integrity
 ---------------------------------------------------------------------------

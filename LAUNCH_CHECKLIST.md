@@ -36,6 +36,33 @@ from it. Nothing here costs money unless it says so.
   > 👫 Play with friends for +10% cash each!
   > 🎟️ Codes: SLIME, RELEASE, GOOEY
 
+## 2b. Translate the game automatically (10 minutes, free)
+
+Most Roblox players don't play in English. Roblox can translate the game's
+text for them by itself. The game is ready for it: it leaves player names,
+cash amounts and times as they are (so they don't use up the translation
+allowance) and lets Roblox translate everything else.
+
+- [ ] Creator Dashboard → your game → **Audience → Localization** →
+      **Settings**: turn on *Capture text from experience UI while users
+      play* and *Use Translated Content*.
+- [ ] **Languages** tab: enable automatic translation for each language you
+      want, both *Experience Strings & Products* (the game's text) and
+      *Experience Information* (its name and description, so people find it
+      in their language). Spanish and Portuguese first: many Roblox players
+      speak them. Roblox translates automatically into Arabic, Chinese
+      (Simplified and Traditional), French, German, Hindi, Indonesian,
+      Italian, Japanese, Korean, Polish, Portuguese, Russian, Spanish, Thai,
+      Turkish and Vietnamese.
+- [ ] Text is collected as people play: it can take a few days before new
+      text is translated. Roblox gives each game a translation allowance (a
+      first one, then one every month, counted in characters per language);
+      the localization page shows how much is used. See Creator Hub docs →
+      *Automatic translations*.
+- [ ] After a week, play once with your Roblox language set to German
+      (Roblox Settings → Language). Translations can be longer than the
+      English: check that the menus' text still fits.
+
 ## 3. Turn on earning (20 minutes)
 
 - [ ] Create the 5 **game passes** and 4 **developer products** listed in

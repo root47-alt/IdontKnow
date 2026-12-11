@@ -180,7 +180,7 @@ end
 function Hud.SetCaption(key: string, text: string)
 	local caption = captions[key]
 	if caption and caption.Text ~= text then
-		caption.Text = text
+		Components.SetText(caption, text)
 	end
 end
 
@@ -374,10 +374,10 @@ function Hud.Start()
 		else
 			shownCash += diff * math.min(1, dt * 10)
 		end
-		cashLabel.Text = Format.Money(shownCash)
+		Components.SetText(cashLabel, Format.Money(shownCash))
 
 		local income = num("Income")
-		incomeLabel.Text = "+" .. Format.Money(income) .. "/s"
+		Components.SetText(incomeLabel, "+" .. Format.Money(income) .. "/s")
 
 		local boost = num("BoostSeconds")
 		local boosted = boost > 0
@@ -389,7 +389,7 @@ function Hud.Start()
 			layoutChanged:Fire()
 		end
 		if boosted then
-			boostLabel.Text = "🚀 2x CASH " .. Format.Time(boost)
+			Components.SetText(boostLabel, "🚀 2x CASH " .. Format.Time(boost))
 		end
 
 		local price = num("RebirthPrice")
@@ -399,12 +399,12 @@ function Hud.Start()
 			pulse += dt * 4
 			local glow = (math.sin(pulse) + 1) / 2
 			barFill.BackgroundColor3 = Theme.Colors.Gold:Lerp(Theme.Colors.Green, glow)
-			barText.Text = "REBIRTH READY! (click)"
-			rebirthTitle.Text = "♻️ Rebirth " .. tostring(num("Rebirths") + 1)
+			Components.SetText(barText, "REBIRTH READY! (click)")
+			Components.SetText(rebirthTitle, "♻️ Rebirth " .. tostring(num("Rebirths") + 1))
 		else
 			barFill.BackgroundColor3 = Theme.Colors.Purple
-			barText.Text = string.format("%d%%  (%s)", math.floor(progress * 100), Format.Money(price))
-			rebirthTitle.Text = "♻️ Next rebirth"
+			Components.SetText(barText, string.format("%d%%  (%s)", math.floor(progress * 100), Format.Money(price)))
+			Components.SetText(rebirthTitle, "♻️ Next rebirth")
 		end
 	end)
 

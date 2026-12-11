@@ -137,6 +137,7 @@ local function buildPlot(parent: any, i: number): any
 	amount.TextColor3 = B.rgb({ 140, 255, 150 })
 	amount.TextStrokeTransparency = 0.2
 	amount.Text = "$0"
+	amount.AutoLocalize = false -- (an amount: nothing to translate)
 	amount.Parent = gui
 
 	local bb = Catalog.Layout.BankBoard
@@ -149,6 +150,7 @@ local function buildPlot(parent: any, i: number): any
 	local screen = B.box(register, at(bb[1], 5.6, bb[2] - 0.6), Vector3.new(5, 2.6, 0.4), P.Darker, { Name = "Screen" })
 	B.surfaceText(screen, Enum.NormalId.Back, "$0", { 140, 255, 150 }, {
 		LabelName = "BankAmount",
+		Translate = false,
 		GuiName = "BankGui",
 		PixelsPerStud = 40,
 		Padding = 0.15,

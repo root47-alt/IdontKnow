@@ -35,6 +35,7 @@ function Effects.FloatText(position: Vector3, text: string, color: Color3?, size
 	label.Font = FONT
 	label.TextScaled = true
 	label.Text = text
+	label.AutoLocalize = false -- (always an amount: nothing to translate)
 	label.TextColor3 = color or Color3.fromRGB(130, 255, 140)
 	label.TextStrokeTransparency = 0.2
 	label.Parent = gui

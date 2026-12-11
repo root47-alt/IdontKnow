@@ -71,10 +71,10 @@ function Shop.Refresh()
 	end
 	for _, card in cards do
 		if card.IsPass and player:GetAttribute("Pass_" .. card.Key) == true then
-			card.PriceButton.Text = "OWNED ✔"
+			Components.SetText(card.PriceButton, "OWNED ✔")
 			Components.Recolor(card.PriceButton, Theme.Colors.Gray)
 		else
-			card.PriceButton.Text = priceText(card)
+			Components.SetText(card.PriceButton, priceText(card))
 			if card.Info.Id == 0 then
 				Components.Recolor(card.PriceButton, Theme.Colors.Gray)
 			else
@@ -86,9 +86,9 @@ function Shop.Refresh()
 			local info = card.Info :: Config.ProductInfo
 			if info.IncomeMinutes then
 				local amount = math.max(info.Minimum or 0, incomeNumber * info.IncomeMinutes * 60)
-				reward.Text = "Get " .. Format.Money(amount) .. " now!"
+				Components.SetText(reward, "Get " .. Format.Money(amount) .. " now!")
 			elseif info.BoostSeconds then
-				reward.Text = "Lasts " .. Format.Time(info.BoostSeconds)
+				Components.SetText(reward, "Lasts " .. Format.Time(info.BoostSeconds))
 			end
 		end
 	end

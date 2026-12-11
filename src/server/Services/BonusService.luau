@@ -107,8 +107,8 @@ local function link(a: Player, b: Player)
 		end
 		updateFriendBonus(a)
 		updateFriendBonus(b)
-		TycoonService.Notify(a, "👋 Your friend " .. b.DisplayName .. " is here! Friend bonus up!", "success")
-		TycoonService.Notify(b, "👋 Your friend " .. a.DisplayName .. " is here! Friend bonus up!", "success")
+		TycoonService.Notify(a, "👋 Your friend " .. b.DisplayName .. " is here! Friend bonus up!", "success", false)
+		TycoonService.Notify(b, "👋 Your friend " .. a.DisplayName .. " is here! Friend bonus up!", "success", false)
 	end
 end
 

@@ -430,6 +430,32 @@ scenario("basic", function()
 	expect(button(alice, "A_Dropper2") ~= nil and button(alice, "Floor") ~= nil, "next buttons appear")
 	expect(#remotesTo(alice, "ItemBuilt") == 1, "client is told an item was built")
 
+	-- Roblox's automatic translation (once turned on) translates words, but
+	-- not player names, cash amounts or times.
+	local wrong = {}
+	local function translates(what: string, label: any, expected: boolean)
+		if not (label and label.AutoLocalize == expected) then
+			table.insert(wrong, what .. " (" .. (if label then tostring(label.AutoLocalize) else "missing") .. ")")
+		end
+	end
+	local emptySign
+	for _, plot in plotOf(alice).Parent:GetChildren() do
+		if plot:GetAttribute("OwnerUserId") == 0 then
+			emptySign = plot:FindFirstChild("OwnerLabel", true)
+		end
+	end
+	local pad = button(alice, "A_Dropper2")
+	local nameTag = alice.Character and alice.Character:FindFirstChild("NameTag", true)
+	translates("the owner's sign", sign, false)
+	translates("an empty plot's sign", emptySign, true)
+	translates("the cash counter", gui(alice).HUD.Top.Cash.Amount, false)
+	translates("a window's title", daily and daily:FindFirstChild("Title", true), true)
+	translates("an item's name", pad and pad:FindFirstChild("ItemName", true), true)
+	translates("an item's price", pad and pad:FindFirstChild("Price", true), false)
+	translates("a name tag's name", nameTag and nameTag:FindFirstChild("PlayerName"), false)
+	translates("a name tag's title", nameTag and nameTag:FindFirstChild("Info"), true)
+	expect(#wrong == 0, "automatic translation skips names, cash amounts and times only (wrong: " .. table.concat(wrong, ", ") .. ")")
+
 	-- Income piles up on the plot until collected.
 	Runtime.Advance(20)
 	local bank = plotOf(alice):GetAttribute("Bank")

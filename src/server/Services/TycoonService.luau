@@ -54,8 +54,10 @@ local function rateLimit(player: Player, key: string, seconds: number): boolean
 	return true
 end
 
-function TycoonService.Notify(player: Player, text: string, kind: string?)
-	notifyRemote:FireClient(player, text, kind or "info")
+-- `translate`: false if the text names a player (Roblox's automatic
+-- translation would collect every name as a new string).
+function TycoonService.Notify(player: Player, text: string, kind: string?, translate: boolean?)
+	notifyRemote:FireClient(player, text, kind or "info", translate ~= false)
 end
 
 function TycoonService.Announce(text: string)
@@ -121,6 +123,7 @@ local function updateNameTag(player: Player)
 		nameLabel.Font = Enum.Font.FredokaOne
 		nameLabel.TextScaled = true
 		nameLabel.TextStrokeTransparency = 0.3
+		nameLabel.AutoLocalize = false -- (a player's name)
 		nameLabel.Parent = gui
 
 		local info = Instance.new("TextLabel")
@@ -144,6 +147,7 @@ local function updateNameTag(player: Player)
 	nameLabel.TextColor3 = if vip then Color3.fromRGB(255, 215, 70) else Color3.new(1, 1, 1)
 	local rebirths = if data then data.Rebirths else 0
 	info.Text = if rebirths > 0 then "♻️ Rebirth " .. tostring(rebirths) else "🟢 Slime Rookie"
+	info.AutoLocalize = Format.Translatable(info.Text)
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	if humanoid then

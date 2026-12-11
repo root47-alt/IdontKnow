@@ -118,6 +118,7 @@ local function setSign(plot: Plot)
 	plot.Model:SetAttribute("OwnerName", if plot.Owner then plot.Owner.DisplayName else "")
 	for _, d in plot.Model:GetDescendants() do
 		if d:IsA("TextLabel") and d.Name == "OwnerLabel" then
+			d.AutoLocalize = plot.Owner == nil -- (not a player's name)
 			d.Text = text
 		end
 	end
@@ -209,6 +210,7 @@ local function makeButton(plot: Plot, item: Catalog.Item)
 	priceLabel.TextColor3 = Color3.fromRGB(120, 255, 140)
 	priceLabel.TextStrokeTransparency = 0.2
 	priceLabel.Text = if item.Price <= 0 then FREE_TEXT else Format.Money(item.Price)
+	priceLabel.AutoLocalize = Format.Translatable(priceLabel.Text)
 	priceLabel.Parent = gui
 
 	pad.Touched:Connect(function(hit)

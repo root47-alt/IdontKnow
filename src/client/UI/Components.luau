@@ -2,10 +2,12 @@
 -- Small UI toolkit: cartoon-style labels, buttons and panels.
 
 local GuiService = game:GetService("GuiService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
+local Format = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Format"))
 local Theme = require(script.Parent:WaitForChild("Theme"))
 
 local Components = {}
@@ -163,6 +165,13 @@ function Components.Padding(parent: GuiObject, px: number)
 	p.Parent = parent
 end
 
+-- Sets a label's or button's text, and whether Roblox's automatic
+-- translation may translate it (not cash amounts or times).
+function Components.SetText(object: TextLabel | TextButton, text: string)
+	object.AutoLocalize = Format.Translatable(text)
+	object.Text = text
+end
+
 local MIN_FIT_TEXT = 10
 
 -- Shrinks a label's TextSize (never past the size it was made with) until its
@@ -228,7 +237,7 @@ function Components.Label(props: LabelProps): TextLabel
 	l.Position = props.Position or UDim2.new()
 	l.AnchorPoint = props.AnchorPoint or Vector2.zero
 	l.Font = Theme.Font
-	l.Text = props.Text
+	Components.SetText(l, props.Text)
 	l.TextSize = props.TextSize or 24
 	l.TextColor3 = props.Color or Theme.Colors.Text
 	l.TextXAlignment = props.XAlign or Enum.TextXAlignment.Center
@@ -269,7 +278,7 @@ function Components.Button(props: ButtonProps): TextButton
 	b.AnchorPoint = props.AnchorPoint or Vector2.zero
 	b.BackgroundColor3 = props.Color or Theme.Colors.Green
 	b.Font = Theme.Font
-	b.Text = props.Text
+	Components.SetText(b, props.Text)
 	b.TextSize = props.TextSize or 26
 	b.TextColor3 = Theme.Colors.Text
 	b.TextWrapped = true

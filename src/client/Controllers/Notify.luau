@@ -150,7 +150,8 @@ local function fitToasts()
 	end
 end
 
-function Notify.Toast(text: string, kind: string?)
+-- `translate`: false if the text names a player.
+function Notify.Toast(text: string, kind: string?, translate: boolean?)
 	local k = kind or "info"
 	local color = KIND_COLORS[k] or Theme.Colors.Blue
 	toastCount += 1
@@ -181,6 +182,9 @@ function Notify.Toast(text: string, kind: string?)
 		Wrapped = true,
 	})
 	label.AutomaticSize = Enum.AutomaticSize.Y
+	if translate == false then
+		label.AutoLocalize = false
+	end
 	placeNotices()
 	frame.Parent = toastList
 	fitToasts()
@@ -202,13 +206,14 @@ function Notify.Announce(text: string)
 	frame.BackgroundTransparency = 0.1
 	Components.Corner(frame, 12)
 	Components.Stroke(frame, 3)
-	Components.Label({
+	local label = Components.Label({
 		Parent = frame,
 		Text = text,
 		Size = UDim2.new(1, -20, 1, 0),
 		Position = UDim2.fromOffset(10, 0),
 		TextSize = 22,
 	})
+	label.AutoLocalize = false -- (announcements name a player)
 	placeNotices()
 	frame.Parent = announceList
 	local count = 0
@@ -397,12 +402,12 @@ function Notify.Start()
 		fitToasts()
 	end)
 
-	Net.Event("Notify").OnClientEvent:Connect(function(text: string, kind: string?)
+	Net.Event("Notify").OnClientEvent:Connect(function(text: string, kind: string?, translate: boolean?)
 		if kind == "alert" then
 			-- Important: stays on screen until the player closes it.
 			Notify.Popup("Heads up!", text, "OK")
 		else
-			Notify.Toast(text, kind)
+			Notify.Toast(text, kind, translate)
 		end
 	end)
 	Net.Event("Announce").OnClientEvent:Connect(function(text: string)

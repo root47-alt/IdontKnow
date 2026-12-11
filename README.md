@@ -43,6 +43,9 @@ players → **Start**.
 3. On the Creator Dashboard, upload `store/icon.png` as the game icon and the
    `store/thumbnail_*.png` images as thumbnails.
 4. Set the game to **Public** when you're happy with it.
+5. Optional, free: turn on Roblox's automatic translation so players see the
+   game in their own language (LAUNCH_CHECKLIST.md, step 2b). The game
+   already keeps player names, cash amounts and times out of it.
 
 ## Make money from it
 

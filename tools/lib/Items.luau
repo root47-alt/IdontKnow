@@ -202,6 +202,7 @@ local function incomeSign(m: any, part: any, item: any)
 		text = string.format("+$%d/s", income)
 	end
 	label.Text = text
+	label.AutoLocalize = false -- (an amount: nothing to translate)
 	label.Parent = gui
 end
 
