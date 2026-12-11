@@ -10,8 +10,9 @@
 	  first rebirth. Roblox counts each step once for each player.
 	* Economy: every way cash comes in (income, rewards, codes, cash packs) and
 	  goes out (items, rebirths), as the currency "Cash".
-	* Custom events: rebirths (with the play time each took), daily rewards,
-	  free gifts, codes and referral rewards.
+	* Custom events: rebirths (with the play time each took), Slime Lab
+	  upgrades, daily rewards, free gifts, codes and referral rewards. (Goo,
+	  the Lab's currency, is not cash and is not reported as one.)
 
 	Only a published game reports anything (Roblox takes no events from Studio).
 	Roblox allows 120 + 20 x CCU (players) analytics requests a minute, so cash
@@ -269,14 +270,21 @@ function Analytics.Updated(player: Player, data: PlayerData)
 	end
 end
 
--- The player rebirthed, which took all their cash (`wallet`).
-function Analytics.Rebirthed(player: Player, data: PlayerData, wallet: number)
+-- The player rebirthed, which took all their cash (`wallet`); `startCash`
+-- is what the Head Start upgrade then gave them.
+function Analytics.Rebirthed(player: Player, data: PlayerData, wallet: number, startCash: number)
 	flow(player, data, false, "Rebirth", "Rebirth", wallet)
+	flow(player, data, true, "Gameplay", "HeadStart", startCash)
 	if data.Rebirths == 1 then
 		step(player, data, REBIRTHED)
 	end
 	-- The play time it took, in minutes: the dashboard averages it by level.
 	event(player, "Rebirth", math.floor(data.Stats.PlayTime / 60 + 0.5), label("Rebirth", data.Rebirths, 20))
+end
+
+-- The player bought a level of a Slime Lab upgrade (with Goo, not cash).
+function Analytics.UpgradeBought(player: Player, data: PlayerData, key: string)
+	event(player, "LabUpgrade", Logic.UpgradeLevel(data, key), key)
 end
 
 function Analytics.DailyReward(player: Player, data: PlayerData, cash: number)

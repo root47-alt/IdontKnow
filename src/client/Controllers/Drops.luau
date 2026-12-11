@@ -330,9 +330,12 @@ local function onHeartbeat(dt: number)
 		if distanceToPlot(state, camPos) < VIEW_DISTANCE then
 			local owner = ownerOf(state)
 			local turbo = owner ~= nil and owner:GetAttribute("Pass_TurboDroppers") == true
+			-- The Slime Lab's Fast Drip upgrade (1 = not upgraded).
+			local speed = if owner then owner:GetAttribute("DropperSpeed") else nil
+			local faster = (if turbo then 1.5 else 1) * (if type(speed) == "number" and speed > 1 then speed else 1)
 			for _, dropper in state.Droppers do
 				if now >= dropper.NextAt then
-					local interval = if turbo then dropper.Interval / 1.5 else dropper.Interval
+					local interval = dropper.Interval / faster
 					if now - dropper.NextAt > interval * 2 then
 						dropper.NextAt = now + interval
 					else

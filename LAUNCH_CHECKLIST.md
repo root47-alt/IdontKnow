@@ -210,12 +210,17 @@ game is published and people play; the charts can take a day to fill in.
   gifts, codes, cash packs and the Starter Pack, video ads) and where it goes (each machine,
   rebirths).
 - **Explore** (custom events): rebirths (with the minutes played to reach each
-  level), daily reward streak days, free gifts opened, codes redeemed and
-  referral rewards paid (to the invited player and to the inviter).
+  level), Slime Lab upgrades bought (`LabUpgrade`, with the level reached),
+  daily reward streak days, free gifts opened, codes redeemed and referral
+  rewards paid (to the invited player and to the inviter).
 
 If people leave in the first few minutes, make early machines cheaper
 (`Shared → Catalog`). If they stop before the first rebirth, lower
-`Config.Economy.RebirthBasePrice`. Change one thing at a time.
+`Config.Economy.RebirthBasePrice`. If later rebirths take much longer than
+15 minutes (the `Rebirth` event shows the minutes played), lower
+`Config.Economy.RebirthPriceGrowth` a little or make Richer Slime cheaper in
+`Config.Lab`, and check with `lune run tests/pacing.luau`. Change one thing
+at a time.
 
 ## 6. Keep it growing (an update every 1–2 weeks)
 

@@ -1,5 +1,5 @@
 --!strict
--- Rebirth, Daily Reward, Free Gifts, Free Cash (video ads), Codes and Settings windows.
+-- Rebirth, Slime Lab, Daily Reward, Free Gifts, Free Cash (video ads), Codes and Settings windows.
 
 local AdService = game:GetService("AdService")
 local GroupService = game:GetService("GroupService")
@@ -41,6 +41,14 @@ local function ask(remote: string, ...: any): (boolean, string)
 	return ok == true, tostring(message)
 end
 
+-- Sets a text that shows an amount of Goo or a level: like cash amounts, it
+-- is kept out of Roblox's automatic translation (every new value would be
+-- another string to translate).
+local function setAmountText(object: TextLabel | TextButton, text: string)
+	Components.SetText(object, text)
+	object.AutoLocalize = false
+end
+
 local UNLOCKS = {
 	[1] = "Unlocks the Third Conveyor (Lava & Golden droppers)!",
 	[2] = "Unlocks the Golden Slime Statue!",
@@ -55,11 +63,12 @@ local function buildRebirth(screen: ScreenGui)
 	-- On a compact screen the same rows sit closer together, in a wider window,
 	-- above a finger-sized button.
 	local small = Components.IsCompact()
-	local size = Components.WindowSize(Vector2.new(620, 440), Vector2.new(760, 402))
+	local size = Components.WindowSize(Vector2.new(620, 476), Vector2.new(760, 420))
 	local panel = Components.Panel(screen, "♻️ Rebirth", Theme.Colors.Purple, size)
 	local c = panel.Content
-	local rowY = if small then { 0, 40, 74, 122, 162 } else { 0, 44, 82, 142, 190 }
-	local rowHeight = if small then { 40, 32, 44, 36, 52 } else { 44, 36, 54, 40, 64 }
+	-- Rows: title, multiplier, unlock, progress bar, Goo, what is kept.
+	local rowY = if small then { 0, 38, 70, 114, 152, 184 } else { 0, 44, 82, 142, 188, 226 }
+	local rowHeight = if small then { 38, 30, 42, 34, 30, 50 } else { 44, 36, 54, 40, 34, 66 }
 
 	local title = Components.Label({
 		Parent = c,
@@ -101,11 +110,22 @@ local function buildRebirth(screen: ScreenGui)
 	Components.Corner(fill, 20)
 	fill.Parent = barBack
 	local barText = Components.Label({ Parent = barBack, Text = "", Size = UDim2.fromScale(1, 1), TextSize = 24, ZIndex = 2 })
-	Components.Label({
+	-- What the rebirth gives for the Slime Lab (more with cash to spare).
+	local gooLine = Components.Label({
 		Parent = c,
-		Text = "Rebirthing resets your cash and machines.\nYou keep your rebirths, game passes, codes and daily streak.",
+		Name = "Goo",
+		Text = "",
 		Size = UDim2.new(1, -20, 0, rowHeight[5]),
 		Position = UDim2.fromOffset(10, rowY[5]),
+		TextSize = 25,
+		Color = Theme.Colors.TealDark,
+		Fit = true,
+	})
+	Components.Label({
+		Parent = c,
+		Text = "Rebirthing resets your cash and machines. Spare cash turns into extra Goo.\nYou keep your Goo, Lab upgrades, rebirths, passes, codes and daily streak.",
+		Size = UDim2.new(1, -20, 0, rowHeight[6]),
+		Position = UDim2.fromOffset(10, rowY[6]),
 		TextSize = 19,
 		Color = Theme.Colors.GrayDark,
 		Wrapped = true,
@@ -149,6 +169,7 @@ local function buildRebirth(screen: ScreenGui)
 		local progress = if price > 0 then math.clamp(cash / price, 0, 1) else 0
 		fill.Size = UDim2.fromScale(progress, 1)
 		Components.SetText(barText, Format.Money(cash) .. " / " .. Format.Money(price))
+		setAmountText(gooLine, "You will get 🧪 " .. Format.Number(num("RebirthGoo")) .. " Goo for the Slime Lab!")
 		if progress >= 1 then
 			Components.Recolor(button, Theme.Colors.Green)
 			Components.SetText(button, "REBIRTH!")
@@ -173,6 +194,11 @@ local function buildRebirth(screen: ScreenGui)
 	player:GetAttributeChangedSignal("Cash"):Connect(update)
 	player:GetAttributeChangedSignal("RebirthPrice"):Connect(update)
 	player:GetAttributeChangedSignal("Rebirths"):Connect(refresh)
+	player:GetAttributeChangedSignal("RebirthGoo"):Connect(function()
+		if panel.IsOpen() then
+			refresh()
+		end
+	end)
 
 	Hud.AddMenuButton("Rebirth", "♻️", "Rebirth", Theme.Colors.Purple, 2, function()
 		Components.Toggle(panel)
@@ -184,6 +210,186 @@ local function buildRebirth(screen: ScreenGui)
 			Components.Toggle(panel)
 		end)
 	end
+end
+
+---------------------------------------------------------------------------
+-- Slime Lab: permanent upgrades bought with Goo (Config.Lab)
+---------------------------------------------------------------------------
+
+local function percent(x: number): string
+	return "+" .. tostring(math.floor(x * 100 + 0.5)) .. "%"
+end
+
+-- What an upgrade does at `level`, in a few words.
+local function describeUpgrade(key: string, level: number): string
+	local effect = Logic.UpgradeEffect(key, level)
+	if key == "CashBoost" then
+		return Format.Multiplier(effect) .. " cash"
+	elseif key == "DropperSpeed" then
+		return percent(effect - 1) .. " dropper speed"
+	elseif key == "GooBoost" then
+		return percent(effect - 1) .. " Goo"
+	elseif key == "HeadStart" then
+		-- (A share of the price of the rebirth the player is working on.)
+		return "Rebirths start with " .. Format.Money(math.floor(num("RebirthPrice") * effect))
+	end
+	return "Rebirths keep " .. tostring(effect) .. " decorations"
+end
+
+local function buildLab(screen: ScreenGui)
+	local upgrades = Config.Lab.Upgrades
+	local keys = {}
+	for key in upgrades do
+		table.insert(keys, key)
+	end
+	table.sort(keys, function(a: string, b: string)
+		return upgrades[a].Order < upgrades[b].Order
+	end)
+
+	local ROW, GAP, TOP = 68, 6, 44
+	local height = TOP + #keys * (ROW + GAP) - GAP
+	local panel = Components.Panel(screen, "🧪 Slime Lab", Theme.Colors.Teal, Vector2.new(720, height + 100))
+	local c = panel.Content
+
+	local gooLabel = Components.Label({
+		Parent = c,
+		Name = "Goo",
+		Text = "",
+		Size = UDim2.new(0.4, 0, 0, 38),
+		TextSize = 28,
+		Color = Theme.Colors.TealDark,
+		XAlign = Enum.TextXAlignment.Left,
+		Fit = true,
+	})
+	Components.Label({
+		Parent = c,
+		Text = "Rebirth to get Goo. Upgrades last forever!",
+		Size = UDim2.new(0.6, 0, 0, 38),
+		Position = UDim2.fromScale(0.4, 0),
+		TextSize = 20,
+		Color = Theme.Colors.GrayDark,
+		XAlign = Enum.TextXAlignment.Right,
+		Fit = true,
+	})
+
+	local busy = false
+	local levels: { [string]: TextLabel } = {}
+	local effects: { [string]: TextLabel } = {}
+	local buttons: { [string]: TextButton } = {}
+	for index, key in keys do
+		local info = upgrades[key]
+		local row = Instance.new("Frame")
+		row.Name = key
+		row.Position = UDim2.fromOffset(0, TOP + (index - 1) * (ROW + GAP))
+		row.Size = UDim2.new(1, 0, 0, ROW)
+		row.BackgroundColor3 = Theme.Colors.PanelAlt
+		Components.Corner(row, 14)
+		Components.Stroke(row, 3)
+		row.Parent = c
+		Components.Label({
+			Parent = row,
+			Text = info.Icon,
+			Size = UDim2.fromOffset(60, ROW),
+			Position = UDim2.fromOffset(4, 0),
+			TextSize = 38,
+		})
+		Components.Label({
+			Parent = row,
+			Text = info.Name,
+			Size = UDim2.new(1, -370, 0, 32),
+			Position = UDim2.fromOffset(68, 5),
+			TextSize = 24,
+			Color = Theme.Colors.TextDark,
+			XAlign = Enum.TextXAlignment.Left,
+			Fit = true,
+		})
+		levels[key] = Components.Label({
+			Parent = row,
+			Name = "Level",
+			Text = "",
+			Size = UDim2.fromOffset(110, 32),
+			Position = UDim2.new(1, -298, 0, 5),
+			TextSize = 20,
+			Color = Theme.Colors.PurpleDark,
+			XAlign = Enum.TextXAlignment.Right,
+			Fit = true,
+		})
+		effects[key] = Components.Label({
+			Parent = row,
+			Name = "Effect",
+			Text = "",
+			Size = UDim2.new(1, -260, 0, 28),
+			Position = UDim2.fromOffset(68, 37),
+			TextSize = 19,
+			Color = Theme.Colors.GrayDark,
+			XAlign = Enum.TextXAlignment.Left,
+			Fit = true,
+		})
+		buttons[key] = Components.Button({
+			Parent = row,
+			Name = "Buy",
+			Text = "",
+			Size = UDim2.fromOffset(170, ROW - 12),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			AnchorPoint = Vector2.new(1, 0.5),
+			Color = Theme.Colors.Gray,
+			TextSize = 26,
+			OnClick = function()
+				if busy then
+					return
+				end
+				busy = true
+				local ok, message = ask("BuyUpgrade", key)
+				busy = false
+				Notify.Toast(message, if ok then "reward" else "error")
+			end,
+		})
+	end
+
+	local function refresh()
+		local goo = num("Goo")
+		local affordable = false
+		setAmountText(gooLabel, "🧪 " .. Format.Number(goo) .. " Goo")
+		for _, key in keys do
+			local info = upgrades[key]
+			local level = num("Upgrade_" .. key)
+			local button = buttons[key]
+			local top = info.MaxLevel > 0 and level >= info.MaxLevel
+			local levelText = "Level " .. tostring(level)
+			if info.MaxLevel > 0 then
+				levelText ..= " / " .. tostring(info.MaxLevel)
+			end
+			setAmountText(levels[key], levelText)
+			if top then
+				setAmountText(effects[key], describeUpgrade(key, level))
+				Components.SetText(button, "MAX")
+				Components.Recolor(button, Theme.Colors.Gray)
+			else
+				local nextText = describeUpgrade(key, level + 1)
+				local now = if level > 0 then describeUpgrade(key, level) .. "  ➜  " else "Next: "
+				setAmountText(effects[key], now .. nextText)
+				local cost = Logic.UpgradeCost(key, level)
+				setAmountText(button, "🧪 " .. Format.Number(cost))
+				Components.Recolor(button, if goo >= cost then Theme.Colors.Green else Theme.Colors.Gray)
+				affordable = affordable or goo >= cost
+			end
+		end
+		-- The Lab opens with the first rebirth, which gives the first Goo.
+		Hud.ShowMenuButton("Lab", num("Rebirths") >= 1 or goo > 0)
+		Hud.SetBadge("Lab", affordable)
+	end
+
+	Hud.AddMenuButton("Lab", "🧪", "Lab", Theme.Colors.Teal, 9, function()
+		Components.Toggle(panel)
+	end)
+	panel.OnOpen(refresh)
+	for _, name in { "Goo", "Rebirths", "RebirthPrice" } do
+		player:GetAttributeChangedSignal(name):Connect(refresh)
+	end
+	for _, key in keys do
+		player:GetAttributeChangedSignal("Upgrade_" .. key):Connect(refresh)
+	end
+	refresh()
 end
 
 ---------------------------------------------------------------------------
@@ -1001,6 +1207,7 @@ end
 function Menus.Start()
 	local screen = Hud.Screen :: ScreenGui
 	buildRebirth(screen)
+	buildLab(screen)
 	buildDaily(screen)
 	buildGifts(screen)
 	buildCodes(screen)

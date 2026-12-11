@@ -38,6 +38,9 @@
         "RequestRebirth": {
           "$className": "RemoteFunction"
         },
+        "BuyUpgrade": {
+          "$className": "RemoteFunction"
+        },
         "ClaimDaily": {
           "$className": "RemoteFunction"
         },

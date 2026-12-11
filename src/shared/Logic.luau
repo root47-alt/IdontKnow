@@ -61,6 +61,10 @@ export type PlayerData = {
 	StarterPack: boolean,
 	Settings: Settings,
 	Stats: Stats,
+	-- The Slime Lab: Goo to spend, and the level of each permanent upgrade
+	-- (Config.Lab.Upgrades). Rebirthing never resets them.
+	Goo: number,
+	Upgrades: { [string]: number },
 	-- The onboarding funnel steps reported to Roblox's analytics, one bit
 	-- each (see Analytics), so each is reported once, whatever the visit.
 	Funnel: number,
@@ -117,6 +121,13 @@ export type RewardSize = {
 	Minimum: number?, -- and never less than this much cash
 }
 
+-- What a rebirth gave (see Logic.Rebirth).
+export type RebirthResult = {
+	Goo: number, -- Goo for the Slime Lab
+	StartCash: number, -- cash from the Head Start upgrade
+	Kept: number, -- decorations kept by the Slime-proof Decor upgrade
+}
+
 export type Reward = {
 	Cash: number,
 	BoostSeconds: number,
@@ -171,6 +182,8 @@ function Logic.NewData(now: number): PlayerData
 		StarterPack = false,
 		Settings = { Music = true, Sounds = true, Guide = true },
 		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
+		Goo = 0,
+		Upgrades = {},
 		Funnel = 0,
 		PendingTopUps = {},
 		OfflineFrom = 0,
@@ -263,6 +276,8 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("AdReadyAt", 0)
 	num("Funnel", 0)
 	num("OfflineFrom", 0)
+	num("Goo", 0)
+	data.Goo = math.floor(data.Goo)
 	data.Rebirths = math.floor(data.Rebirths)
 	data.DailyStreak = math.floor(data.DailyStreak)
 	data.Funnel = math.floor(data.Funnel)
@@ -308,6 +323,15 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 			local v = raw.Settings[key]
 			if type(v) == "boolean" then
 				(data.Settings :: any)[key] = v
+			end
+		end
+	end
+	if type(raw.Upgrades) == "table" then
+		for key, info in Config.Lab.Upgrades do
+			local level = raw.Upgrades[key]
+			if isFiniteNumber(level) and level >= 1 then
+				level = math.floor(level)
+				data.Upgrades[key] = if info.MaxLevel > 0 then math.min(level, info.MaxLevel) else level
 			end
 		end
 	end
@@ -428,6 +452,71 @@ function Logic.BadgeEarned(key: string, data: PlayerData): boolean
 end
 
 ---------------------------------------------------------------------------
+-- The Slime Lab: permanent upgrades bought with Goo (Config.Lab)
+---------------------------------------------------------------------------
+
+local function upgradeInfo(key: any): Config.UpgradeInfo?
+	if type(key) ~= "string" then
+		return nil
+	end
+	return Config.Lab.Upgrades[key]
+end
+
+function Logic.UpgradeLevel(data: PlayerData, key: string): number
+	return data.Upgrades[key] or 0
+end
+
+-- The Goo the next level costs for an upgrade at `level`.
+function Logic.UpgradeCost(key: string, level: number): number
+	local info = upgradeInfo(key)
+	if not info then
+		return math.huge
+	end
+	return math.floor(info.BaseCost * info.CostGrowth ^ level + 0.5)
+end
+
+-- What an upgrade does at `level`: CashBoost, a multiplier on all cash;
+-- DropperSpeed, a multiplier on dropper speed; GooBoost, a multiplier on Goo
+-- from rebirths; HeadStart, the share of a rebirth's price given back as
+-- cash; KeepDecor, how many decorations a rebirth keeps.
+function Logic.UpgradeEffect(key: string, level: number): number
+	local info = upgradeInfo(key)
+	if not info then
+		return 0
+	end
+	if key == "CashBoost" then
+		return (1 + info.Step) ^ level
+	elseif key == "DropperSpeed" or key == "GooBoost" then
+		return 1 + info.Step * level
+	end
+	return info.Step * level
+end
+
+function Logic.DropperSpeed(data: PlayerData): number
+	return Logic.UpgradeEffect("DropperSpeed", Logic.UpgradeLevel(data, "DropperSpeed"))
+end
+
+-- Returns true, or false plus a reason the player can be shown. `key` may be
+-- anything (it comes from the client).
+function Logic.TryBuyUpgrade(data: PlayerData, key: any): (boolean, string?)
+	local info = upgradeInfo(key)
+	if not info then
+		return false, "That upgrade does not exist."
+	end
+	local level = Logic.UpgradeLevel(data, key)
+	if info.MaxLevel > 0 and level >= info.MaxLevel then
+		return false, "That upgrade is at its top level!"
+	end
+	local cost = Logic.UpgradeCost(key, level)
+	if not (data.Goo >= cost) then
+		return false, "Not enough Goo! Rebirth to get more."
+	end
+	data.Goo -= cost
+	data.Upgrades[key] = level + 1
+	return true, nil
+end
+
+---------------------------------------------------------------------------
 -- Income
 ---------------------------------------------------------------------------
 
@@ -469,8 +558,19 @@ function Logic.RebirthMultiplier(rebirths: number): number
 	return 1 + Config.Economy.RebirthMultiplierStep * rebirths
 end
 
+-- The cash the next rebirth costs for a player with `rebirths` rebirths.
 function Logic.RebirthPrice(rebirths: number): number
-	return math.floor(Config.Economy.RebirthBasePrice * Config.Economy.RebirthPriceGrowth ^ rebirths)
+	local econ = Config.Economy
+	if rebirths <= 0 then
+		return econ.RebirthBasePrice
+	end
+	local early = #econ.RebirthEarlyPrices
+	if rebirths <= early then
+		return econ.RebirthEarlyPrices[rebirths]
+	end
+	local last = if early > 0 then econ.RebirthEarlyPrices[early] else econ.RebirthBasePrice
+	local growth = econ.RebirthPriceGrowth ^ (rebirths - early)
+	return math.floor(last * growth * Logic.RebirthMultiplier(rebirths) / Logic.RebirthMultiplier(early))
 end
 
 function Logic.BonusPercent(ctx: Context): number
@@ -496,6 +596,7 @@ function Logic.Multiplier(data: PlayerData, ctx: Context, includeBoost: boolean)
 		mult *= econ.VipMultiplier
 	end
 	mult *= 1 + Logic.BonusPercent(ctx)
+	mult *= Logic.UpgradeEffect("CashBoost", Logic.UpgradeLevel(data, "CashBoost"))
 	if includeBoost and data.BoostSeconds > 0 then
 		mult *= econ.BoostMultiplier
 	end
@@ -507,10 +608,14 @@ end
 
 function Logic.IncomePerSecond(data: PlayerData, ctx: Context, includeBoost: boolean): number
 	local conveyors, generators = Logic.BaseIncome(data.Owned)
+	conveyors *= Logic.DropperSpeed(data)
+	local machines = conveyors + generators
+	-- The Turbo Droppers pass: droppers drop faster and generators pump
+	-- faster, so every machine makes more.
 	if ctx.TurboDroppers then
-		conveyors *= Config.Economy.TurboDropperMultiplier
+		machines *= Config.Economy.TurboDropperMultiplier
 	end
-	return (conveyors + generators) * Logic.Multiplier(data, ctx, includeBoost)
+	return machines * Logic.Multiplier(data, ctx, includeBoost)
 end
 
 -- Income used to size rewards (cash packs, codes, daily rewards). The temporary
@@ -583,6 +688,48 @@ end
 -- Rebirth
 ---------------------------------------------------------------------------
 
+-- The Goo a rebirth gives right now. Before the player can afford the
+-- rebirth, it is what the rebirth will give at its price. Cash past the
+-- price, in the wallet or still on the collector pad, adds to it.
+function Logic.RebirthGoo(data: PlayerData): number
+	local lab = Config.Lab
+	local price = Logic.RebirthPrice(data.Rebirths)
+	local wealth = math.max(0, data.Cash) + math.max(0, data.Bank)
+	local surplus = if price > 0 then math.max(1, wealth / price) else 1
+	local goo = lab.GooBase * lab.GooGrowth ^ data.Rebirths * surplus ^ lab.SurplusPower
+	goo *= Logic.UpgradeEffect("GooBoost", Logic.UpgradeLevel(data, "GooBoost"))
+	if not isFiniteNumber(goo) then
+		return 0
+	end
+	return math.floor(goo + 1e-6)
+end
+
+-- The cash the Head Start upgrade gives after the player's next rebirth.
+function Logic.HeadStartCash(data: PlayerData): number
+	local share = Logic.UpgradeEffect("HeadStart", Logic.UpgradeLevel(data, "HeadStart"))
+	return math.floor(Logic.RebirthPrice(data.Rebirths) * share)
+end
+
+-- The decorations a rebirth keeps (the Slime-proof Decor upgrade), out of
+-- those the player owns: the cheapest first.
+function Logic.KeptDecor(data: PlayerData): { string }
+	local keep = Logic.UpgradeEffect("KeepDecor", Logic.UpgradeLevel(data, "KeepDecor"))
+	local kept = {}
+	local seen = 0
+	for _, item in Catalog.Items do
+		if item.Kind == "Decor" then
+			seen += 1
+			if seen > keep then
+				break
+			end
+			if data.Owned[item.Id] then
+				table.insert(kept, item.Id)
+			end
+		end
+	end
+	return kept
+end
+
 function Logic.CanRebirth(data: PlayerData): (boolean, string?)
 	local price = Logic.RebirthPrice(data.Rebirths)
 	if data.Cash < price then
@@ -591,18 +738,33 @@ function Logic.CanRebirth(data: PlayerData): (boolean, string?)
 	return true, nil
 end
 
-function Logic.Rebirth(data: PlayerData): (boolean, string?)
+-- Resets the factory for a bigger multiplier. Nothing is thrown away: the
+-- cash (wallet and collector pad) turns into Goo, and the Slime Lab's
+-- upgrades can give some cash and decorations back.
+function Logic.Rebirth(data: PlayerData): (boolean, string?, RebirthResult?)
 	local ok, reason = Logic.CanRebirth(data)
 	if not ok then
-		return false, reason
+		return false, reason, nil
+	end
+	local result: RebirthResult = {
+		Goo = Logic.RebirthGoo(data),
+		StartCash = Logic.HeadStartCash(data),
+		Kept = 0,
+	}
+	local owned = Catalog.DefaultOwned()
+	for _, id in Logic.KeptDecor(data) do
+		owned[id] = true
+		result.Kept += 1
 	end
 	data.Rebirths += 1
 	data.Cash = 0
 	data.Bank = 0
 	-- (a new table each time: copies made by Logic.ReturnBasis may share it)
 	data.LastFactory = data.Owned
-	data.Owned = Catalog.DefaultOwned()
-	return true, nil
+	data.Owned = owned
+	data.Goo += result.Goo
+	Logic.AddCash(data, result.StartCash)
+	return true, nil, result
 end
 
 ---------------------------------------------------------------------------
@@ -672,6 +834,7 @@ end
 function Logic.IncomeBasis(data: PlayerData): PlayerData
 	local basis = table.clone(data)
 	basis.Owned = table.clone(data.Owned)
+	basis.Upgrades = table.clone(data.Upgrades)
 	return basis
 end
 

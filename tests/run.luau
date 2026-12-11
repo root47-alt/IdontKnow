@@ -388,12 +388,19 @@ test("Multipliers stack correctly", function()
 	near(Logic.Multiplier(d, ctx(), false), 2, nil, "boost excluded")
 end)
 
-test("Turbo droppers boost conveyors but not generators", function()
+test("Turbo droppers boost conveyors and generators", function()
 	local d = Logic.NewData(0)
 	d.Owned.A_Dropper1 = true
 	d.Owned.SlimePump = true
 	near(Logic.IncomePerSecond(d, ctx(), true), 1501)
-	near(Logic.IncomePerSecond(d, ctx({ TurboDroppers = true }), true), 1501.5)
+	near(Logic.IncomePerSecond(d, ctx({ TurboDroppers = true }), true), 1501 * 1.5)
+	-- With a complete factory too, where generators make most of the cash.
+	for _, item in Catalog.Items do
+		d.Owned[item.Id] = true
+	end
+	local plain = Logic.IncomePerSecond(d, ctx(), true)
+	near(Logic.IncomePerSecond(d, ctx({ TurboDroppers = true }), true), plain * 1.5, 1e-6)
+	eq(Config.GamePasses.TurboDroppers.Description, "+50% cash from all your machines. Faster droppers too!")
 end)
 
 test("Tick, bank and collecting", function()
@@ -423,13 +430,14 @@ end)
 test("Rebirth", function()
 	local d = Logic.NewData(0)
 	eq(Logic.RebirthPrice(0), 300000)
-	eq(Logic.RebirthPrice(1), 750000)
 	d.Owned.A_Dropper1 = true
 	d.Cash = 299999
 	eq(Logic.Rebirth(d), false)
 	d.Cash = 300000
 	d.Bank = 50
-	truthy(Logic.Rebirth(d))
+	local ok, reason, result = Logic.Rebirth(d)
+	truthy(ok)
+	eq(reason, nil)
 	eq(d.Rebirths, 1)
 	eq(d.Cash, 0)
 	eq(d.Bank, 0)
@@ -437,6 +445,226 @@ test("Rebirth", function()
 	truthy(d.Owned.A_Line)
 	near(Logic.RebirthMultiplier(1), 1.5)
 	truthy(Logic.IsUnlocked(d, Catalog.Get("A_Dropper1")))
+	eq(result.Goo, Config.Lab.GooBase, "the first rebirth gives the base Goo")
+	eq(result.StartCash, 0)
+	eq(result.Kept, 0)
+	eq(d.Goo, Config.Lab.GooBase)
+end)
+
+test("Rebirth prices: set for the first rebirths, then growing steadily", function()
+	local econ = Config.Economy
+	eq(Logic.RebirthPrice(0), econ.RebirthBasePrice)
+	for r, price in econ.RebirthEarlyPrices do
+		eq(Logic.RebirthPrice(r), price)
+	end
+	local early = #econ.RebirthEarlyPrices
+	for r = 0, 60 do
+		local price, nextPrice = Logic.RebirthPrice(r), Logic.RebirthPrice(r + 1)
+		truthy(price == math.floor(price) and price > 0 and price < math.huge, "whole and finite at " .. r)
+		truthy(nextPrice > price, "prices rise at rebirth " .. r)
+		if r >= early then
+			-- Past the set prices: the growth, times the rebirth multiplier's.
+			local expected = econ.RebirthPriceGrowth * Logic.RebirthMultiplier(r + 1) / Logic.RebirthMultiplier(r)
+			near(nextPrice / price, expected, 1e-6, "growth at rebirth " .. r)
+		end
+	end
+	truthy(Logic.RebirthPrice(early + 1) / Logic.RebirthPrice(early) < 2, "no more price walls after the set prices")
+end)
+
+test("The third conveyor is cheap enough to pay off at Rebirth 1", function()
+	local total = 0
+	for _, item in Catalog.Items do
+		if item.Line == "C" then
+			total += item.Price
+		end
+	end
+	truthy(total < Logic.RebirthPrice(1) / 3, "the whole line costs under a third of the next rebirth")
+end)
+
+---------------------------------------------------------------------------
+-- The Slime Lab
+---------------------------------------------------------------------------
+
+test("Lab: upgrade costs and effects", function()
+	for key, info in Config.Lab.Upgrades do
+		truthy(info.Name ~= "" and info.Icon ~= "", key .. " has a name and an icon")
+		truthy(info.BaseCost >= 1 and info.CostGrowth > 1 and info.Step > 0, key .. " has a cost that grows")
+		eq(Logic.UpgradeCost(key, 0), info.BaseCost)
+		for level = 0, 30 do
+			local cost = Logic.UpgradeCost(key, level)
+			truthy(cost == math.floor(cost) and cost >= 1, key .. " costs whole Goo")
+			truthy(Logic.UpgradeCost(key, level + 1) > cost, key .. " costs more each level")
+			truthy(Logic.UpgradeEffect(key, level + 1) > Logic.UpgradeEffect(key, level), key .. " does more each level")
+		end
+	end
+	near(Logic.UpgradeEffect("CashBoost", 0), 1)
+	near(Logic.UpgradeEffect("CashBoost", 2), 1.25 * 1.25)
+	near(Logic.UpgradeEffect("DropperSpeed", 3), 1.3)
+	near(Logic.UpgradeEffect("GooBoost", 2), 1.2)
+	eq(Logic.UpgradeEffect("KeepDecor", 2), 8)
+	eq(Logic.UpgradeEffect("Nope", 2), 0)
+	eq(Logic.UpgradeCost("Nope", 0), math.huge)
+end)
+
+test("Lab: buying upgrades", function()
+	local d = Logic.NewData(0)
+	local ok, reason = Logic.TryBuyUpgrade(d, "CashBoost")
+	eq(ok, false)
+	eq(reason, "Not enough Goo! Rebirth to get more.")
+	d.Goo = 11
+	truthy(Logic.TryBuyUpgrade(d, "CashBoost"))
+	eq(d.Goo, 6)
+	eq(Logic.UpgradeLevel(d, "CashBoost"), 1)
+	truthy(Logic.TryBuyUpgrade(d, "CashBoost"))
+	eq(d.Goo, 0, "the second level costs 6")
+	eq(Logic.TryBuyUpgrade(d, "CashBoost"), false)
+	eq(Logic.UpgradeLevel(d, "CashBoost"), 2)
+	-- Anything a client could send.
+	for _, key in { "Nope", "", 5, true, {}, 0 / 0, "Upgrades", "__index" } do
+		local bought, why = Logic.TryBuyUpgrade(d, key)
+		eq(bought, false)
+		eq(why, "That upgrade does not exist.")
+	end
+	eq(Logic.TryBuyUpgrade(d, nil), false)
+	-- Top level.
+	d.Goo = 1e9
+	local top = Config.Lab.Upgrades.KeepDecor.MaxLevel
+	for _ = 1, top do
+		truthy(Logic.TryBuyUpgrade(d, "KeepDecor"))
+	end
+	local more, full = Logic.TryBuyUpgrade(d, "KeepDecor")
+	eq(more, false)
+	eq(full, "That upgrade is at its top level!")
+	eq(Logic.UpgradeLevel(d, "KeepDecor"), top)
+	-- Broken Goo never buys anything.
+	d.Goo = 0 / 0
+	eq(Logic.TryBuyUpgrade(d, "GooBoost"), false)
+end)
+
+test("Lab: upgrades change the income", function()
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	d.Owned.SlimePump = true
+	near(Logic.IncomePerSecond(d, ctx(), true), 1501)
+	d.Upgrades.DropperSpeed = 5
+	near(Logic.IncomePerSecond(d, ctx(), true), 1501.5, nil, "Fast Drip speeds up droppers only")
+	near(Logic.DropperSpeed(d), 1.5)
+	d.Upgrades.CashBoost = 2
+	near(Logic.Multiplier(d, ctx(), true), 1.5625)
+	near(Logic.IncomePerSecond(d, ctx(), true), 1501.5 * 1.5625)
+	near(Logic.IncomePerSecond(d, ctx({ DoubleCash = true }), true), 1501.5 * 1.5625 * 2, nil, "2x Cash still doubles it")
+	near(Logic.RewardIncome(d, ctx()), 1501.5 * 1.5625, nil, "rewards follow the upgraded income")
+end)
+
+test("Lab: Goo from a rebirth grows with rebirths, spare cash and Goo Culture", function()
+	local lab = Config.Lab
+	local d = Logic.NewData(0)
+	eq(Logic.RebirthGoo(d), lab.GooBase, "before the price is reached: what the rebirth will give")
+	d.Cash = Logic.RebirthPrice(0)
+	eq(Logic.RebirthGoo(d), lab.GooBase)
+	d.Cash = Logic.RebirthPrice(0) * 4
+	eq(Logic.RebirthGoo(d), lab.GooBase * 2, "4x the price doubles the Goo")
+	d.Cash = Logic.RebirthPrice(0)
+	d.Bank = Logic.RebirthPrice(0) * 8
+	eq(Logic.RebirthGoo(d), lab.GooBase * 3, "cash on the collector pad counts too")
+	d.Upgrades.GooBoost = 5
+	eq(Logic.RebirthGoo(d), math.floor(lab.GooBase * 3 * 1.5 + 1e-6))
+	local ok, _, result = Logic.Rebirth(d)
+	truthy(ok)
+	eq(result.Goo, math.floor(lab.GooBase * 3 * 1.5 + 1e-6), "the rebirth gives what was promised")
+	eq(d.Goo, result.Goo)
+	eq(d.Cash, 0)
+	eq(d.Bank, 0)
+	eq(Logic.UpgradeLevel(d, "GooBoost"), 5, "upgrades survive the rebirth")
+	-- Later rebirths give more.
+	d.Upgrades = {}
+	local last = 0
+	for r = 0, 40 do
+		d.Rebirths = r
+		d.Cash = Logic.RebirthPrice(r)
+		d.Bank = 0
+		local goo = Logic.RebirthGoo(d)
+		truthy(goo > last, "more Goo at rebirth " .. r)
+		last = goo
+	end
+	-- Broken numbers never give Goo (or errors).
+	d.Cash = math.huge
+	eq(Logic.RebirthGoo(d), 0)
+	d.Cash = 0 / 0
+	truthy(Logic.RebirthGoo(d) >= 0)
+end)
+
+test("Lab: Head Start and Slime-proof Decor", function()
+	local d = Logic.NewData(0)
+	d.Rebirths = 4
+	local price = Logic.RebirthPrice(4)
+	d.Cash = price
+	for _, id in { "Floor", "Fence", "Lamps", "LeftWall", "RightWall", "A_Dropper1", "A_Upgrader1" } do
+		d.Owned[id] = true
+	end
+	d.Upgrades.HeadStart = 3
+	d.Upgrades.KeepDecor = 1
+	local share = Config.Lab.Upgrades.HeadStart.Step * 3
+	eq(Logic.HeadStartCash(d), math.floor(price * share))
+	local earnedBefore = d.TotalEarned
+	local ok, _, result = Logic.Rebirth(d)
+	truthy(ok)
+	eq(result.StartCash, math.floor(price * share))
+	eq(d.Cash, result.StartCash, "the new factory starts with the Head Start cash")
+	eq(d.TotalEarned, earnedBefore + result.StartCash)
+	eq(result.Kept, 4)
+	truthy(d.Owned.Floor and d.Owned.Fence and d.Owned.Lamps and d.Owned.LeftWall, "the four cheapest decorations stay")
+	eq(d.Owned.RightWall, nil, "the fifth goes")
+	eq(d.Owned.A_Dropper1, nil, "machines always go")
+	eq(d.Owned.A_Upgrader1, nil)
+	truthy(d.Owned.A_Line)
+	truthy(Logic.IsUnlocked(d, Catalog.Get("A_Dropper1")), "and can be bought again")
+	truthy(Logic.IsUnlocked(d, Catalog.Get("RightWall")), "the next decoration can be bought straight away")
+	eq(Logic.IsUnlocked(d, Catalog.Get("Floor")), false, "kept decorations have no button")
+	-- Every level of Slime-proof Decor together covers every decoration.
+	local decor = 0
+	for _, item in Catalog.Items do
+		if item.Kind == "Decor" then
+			decor += 1
+		end
+	end
+	local info = Config.Lab.Upgrades.KeepDecor
+	truthy(info.Step * info.MaxLevel >= decor, "the top level keeps every decoration")
+	truthy(info.Step * (info.MaxLevel - 1) < decor, "and no level is wasted")
+end)
+
+test("Lab: saved, and repaired when corrupt", function()
+	local fresh = Logic.NewData(0)
+	eq(fresh.Goo, 0)
+	eq(next(fresh.Upgrades), nil)
+	local d = Logic.Reconcile({ Goo = 41.9, Upgrades = { CashBoost = 3, GooBoost = 2.9, KeepDecor = 99, HeadStart = -4, Bogus = 5 } }, 1)
+	eq(d.Goo, 41)
+	eq(d.Upgrades.CashBoost, 3)
+	eq(d.Upgrades.GooBoost, 2)
+	eq(d.Upgrades.KeepDecor, Config.Lab.Upgrades.KeepDecor.MaxLevel, "capped at the top level")
+	eq(d.Upgrades.HeadStart, nil)
+	eq(d.Upgrades.Bogus, nil)
+	d = Logic.Reconcile({ Goo = "lots", Upgrades = { CashBoost = "max", DropperSpeed = 0 / 0, GooBoost = math.huge } }, 1)
+	eq(d.Goo, 0)
+	eq(next(d.Upgrades), nil)
+	eq(Logic.Reconcile({ Goo = -5, Upgrades = "all" }, 1).Goo, 0)
+	eq(next(Logic.Reconcile({ Upgrades = 7 }, 1).Upgrades), nil)
+	-- An old save without the Lab loads with an empty one.
+	d = Logic.Reconcile({ Cash = 5, Rebirths = 2 }, 1)
+	eq(d.Goo, 0)
+	eq(Logic.IncomePerSecond(d, ctx(), true), 0)
+	near(Logic.Multiplier(d, ctx(), true), 2)
+end)
+
+test("Lab: IncomeBasis keeps the upgrades as they were", function()
+	local d = Logic.NewData(0)
+	d.Owned.A_Dropper1 = true
+	d.Goo = 100
+	local basis = Logic.IncomeBasis(d)
+	local before = Logic.RewardIncome(d, ctx())
+	truthy(Logic.TryBuyUpgrade(d, "CashBoost"))
+	truthy(Logic.RewardIncome(d, ctx()) > before)
+	eq(Logic.RewardIncome(basis, ctx()), before)
 end)
 
 ---------------------------------------------------------------------------
@@ -560,7 +788,7 @@ test("Offline earnings stay between two shares of the next rebirth", function()
 		near(floor, cfg.FloorSharePerHour * cfg.FreeMaxHours * price, 1e-6)
 		-- Both limits grow with the time away.
 		local short = Logic.OfflineEarnings(seen, seen + 600, 1e9, false, rebirths)
-		near(short, cfg.CapSharePerHour * price / 6, 1e-6)
+		near(short, math.floor(cfg.CapSharePerHour * price / 6), 1e-6) -- (paid in whole dollars)
 		-- Night Shift never pays less than going without it.
 		for _, income in { 0, 1, 50, 2000, 1e9 } do
 			for _, away in { 120, 3600, 7200, 5 * 3600, 20 * 3600 } do
@@ -1130,11 +1358,17 @@ local function playUntilRebirth(d: any, c: any, collectEvery: number): (number, 
 	error("could not rebirth within 6 hours (rebirth " .. tostring(d.Rebirths) .. ")")
 end
 
-test("Simulated playthrough to rebirth 4", function()
+-- Spends Goo as a careful player would: on more cash first.
+local function spendGoo(d: any)
+	while Logic.TryBuyUpgrade(d, "CashBoost") do
+	end
+end
+
+test("Simulated playthrough to rebirth 6", function()
 	local d = Logic.NewData(0)
 	local c = ctx()
 	local summary = {}
-	for r = 0, 3 do
+	for r = 0, 5 do
 		local allAt, rebirthAt = playUntilRebirth(d, c, 10)
 		table.insert(
 			summary,
@@ -1146,14 +1380,18 @@ test("Simulated playthrough to rebirth 4", function()
 			truthy(second and second < 15 * 60, "the second conveyor should open within 15 minutes")
 			table.insert(summary, string.format("R0: second conveyor at %.1f min", (second or 0) / 60))
 		end
-		truthy(rebirthAt < 90 * 60, "each rebirth should take under 90 minutes of play")
+		-- (tests/pacing.luau holds the pacing to 10-25 minutes, through rebirth 30.)
+		truthy(rebirthAt > 8 * 60 and rebirthAt < 30 * 60, "each rebirth should take 8-30 minutes of play")
 		-- OwnsEverything covers rebirth-gated items, so by rebirth 3 the bot has bought the rocket.
 		if r == 3 then
 			truthy(d.Owned.SlimeRocket, "rocket bought at rebirth 3")
 		end
-		truthy(Logic.Rebirth(d), "rebirth " .. tostring(r))
+		local ok, _, result = Logic.Rebirth(d)
+		truthy(ok, "rebirth " .. tostring(r))
+		truthy(result.Goo >= Logic.UpgradeCost("CashBoost", Logic.UpgradeLevel(d, "CashBoost")), "every rebirth buys an upgrade")
+		spendGoo(d)
 	end
-	eq(d.Rebirths, 4)
+	eq(d.Rebirths, 6)
 	eq(d.Owned.SlimeRocket, nil, "rebirth resets the factory")
 	for _, line in summary do
 		print("      " .. line)

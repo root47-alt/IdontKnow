@@ -3,7 +3,7 @@
 	TycoonService
 	=============
 	The heart of the game on the server: income ticks, buying items, collecting
-	cash, rebirths, the stats the client UI reads (player attributes), the
+	cash, rebirths, the Slime Lab's upgrades, the stats the client UI reads (player attributes), the
 	leaderboard on the player list and the name tags above heads.
 ]]
 
@@ -181,6 +181,15 @@ function TycoonService.Refresh(player: Player)
 	player:SetAttribute("Rebirths", data.Rebirths)
 	player:SetAttribute("RebirthPrice", Logic.RebirthPrice(data.Rebirths))
 	player:SetAttribute("NextRebirthMultiplier", Logic.RebirthMultiplier(data.Rebirths + 1))
+	-- The Slime Lab: Goo to spend, what a rebirth would give now, and the
+	-- upgrade levels (the client works the costs and effects out from them).
+	player:SetAttribute("Goo", data.Goo)
+	player:SetAttribute("RebirthGoo", Logic.RebirthGoo(data))
+	player:SetAttribute("HeadStartCash", Logic.HeadStartCash(data))
+	player:SetAttribute("DropperSpeed", Logic.DropperSpeed(data))
+	for key in Config.Lab.Upgrades do
+		player:SetAttribute("Upgrade_" .. key, Logic.UpgradeLevel(data, key))
+	end
 	player:SetAttribute("BoostSeconds", data.BoostSeconds)
 	player:SetAttribute("TotalEarned", data.TotalEarned)
 	player:SetAttribute("BonusPercent", Logic.BonusPercent(ctx))
@@ -276,11 +285,11 @@ local function onRebirth(player: Player): (boolean, string)
 		callback(player, data)
 	end
 	local wallet = data.Cash
-	local ok, reason = Logic.Rebirth(data)
-	if not ok then
+	local ok, reason, result = Logic.Rebirth(data)
+	if not ok or not result then
 		return false, reason or "You can't rebirth yet."
 	end
-	Analytics.Rebirthed(player, data, wallet)
+	Analytics.Rebirthed(player, data, wallet, result.StartCash)
 	PlotService.Rebuild(player, data)
 	TycoonService.Refresh(player)
 	updateNameTag(player)
@@ -296,7 +305,34 @@ local function onRebirth(player: Player): (boolean, string)
 	elseif data.Rebirths == 3 then
 		unlock = " You unlocked the Slime Rocket!"
 	end
+	-- (Sent on its own and not translated: the amount is different every time.)
+	if result.Goo > 0 then
+		TycoonService.Notify(player, "🧪 You got " .. Format.Number(result.Goo) .. " Goo for the Slime Lab!", "reward", false)
+	end
 	return true, "Rebirth complete! Your factory now earns " .. mult .. " cash." .. unlock
+end
+
+-- A Slime Lab upgrade, bought with Goo. `key` comes from the client: it is
+-- checked here and again in Logic.TryBuyUpgrade, which also checks the cost.
+local function onBuyUpgrade(player: Player, key: unknown): (boolean, string)
+	if type(key) ~= "string" or #key > 32 or Config.Lab.Upgrades[key] == nil then
+		return false, "That upgrade does not exist."
+	end
+	if not rateLimit(player, "Upgrade", 0.15) then
+		return false, "Slow down!"
+	end
+	local data = DataService.Get(player)
+	if not data then
+		return false, "Your save is still loading."
+	end
+	local ok, reason = Logic.TryBuyUpgrade(data, key)
+	if not ok then
+		return false, reason or "You can't buy that yet."
+	end
+	Analytics.UpgradeBought(player, data, key)
+	TycoonService.Refresh(player)
+	local info = Config.Lab.Upgrades[key]
+	return true, info.Name .. " is now level " .. tostring(Logic.UpgradeLevel(data, key)) .. "!"
 end
 
 local function onChangeSetting(player: Player, key: unknown, value: unknown)
@@ -350,6 +386,7 @@ function TycoonService.Start()
 	end
 
 	Net.Function("RequestRebirth").OnServerInvoke = onRebirth
+	Net.Function("BuyUpgrade").OnServerInvoke = onBuyUpgrade
 	Net.Event("ChangeSetting").OnServerEvent:Connect(onChangeSetting)
 
 	DataService.OnLoaded(onDataLoaded)

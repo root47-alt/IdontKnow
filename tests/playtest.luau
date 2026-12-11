@@ -38,6 +38,8 @@ end
 local EXTRA = {
 	screens_pc = true,
 	screens_phone = true,
+	screens_lab_pc = true,
+	screens_lab_phone = true,
 	screens_narrow = true,
 	screens_ads_pc = true,
 	screens_ads_phone = true,
@@ -828,6 +830,26 @@ scenario("progression", function()
 		expect(#plotOf(alice).Items:GetChildren() == 1, "rebirth resets the factory to the starter conveyor")
 		expect(button(alice, "A_Dropper1") ~= nil, "after rebirth the first button is back")
 		expect(#remotesTo(alice, "Rebirthed") >= r, "everyone is told about the rebirth")
+		-- The rebirth gave Goo: she spends it in the Slime Lab on more cash.
+		local multiplier = alice:GetAttribute("Multiplier")
+		Runtime.Click(menuButton(alice, "Lab"))
+		Runtime.Advance(0.5)
+		local row = panel(alice, "Slime Lab"):FindFirstChild("CashBoost", true)
+		local levels = 0
+		for _ = 1, 10 do
+			local before = alice:GetAttribute("Upgrade_CashBoost")
+			Runtime.Click(row.Buy)
+			Runtime.Advance(0.5)
+			if alice:GetAttribute("Upgrade_CashBoost") == before then
+				break
+			end
+			levels += 1
+		end
+		expect(
+			levels >= 1 and math.abs(alice:GetAttribute("Multiplier") / multiplier - 1.25 ^ levels) < 1e-6,
+			string.format("the Goo from rebirth %d buys Richer Slime in the Lab: +25%% cash a level (%d)", r, levels)
+		)
+		Runtime.Click(menuButton(alice, "Lab"))
 		touchButton(alice, "A_Dropper1")
 		started = Runtime.Now()
 	end
@@ -860,7 +882,7 @@ scenario("progression", function()
 	expect(
 		flows["-Shop/A_Dropper2"] == 4 * 15
 			and flows["-Shop/B_Line"] == 4 * 1_200
-			and flows["-Shop/C_Line"] == 3 * 250_000
+			and flows["-Shop/C_Line"] == 3 * 40_000
 			and flows["-Shop/SlimeRocket"] == 4_000_000
 			and flows["-Shop/A_Dropper1"] == nil,
 		"items are reported at their prices, each time bought (and free ones not at all)"
@@ -898,6 +920,284 @@ scenario("progression", function()
 	expect(minutesOk, "each rebirth is reported with its level and the minutes played: " .. table.concat(rebirths, ", "))
 	noUnexpectedWarnings("progression")
 	report("progression")
+end)
+
+scenario("lab", function()
+	-- The Slime Lab: Goo from rebirths, permanent upgrades bought through the
+	-- window, and what a rebirth keeps. Zoe's cash is put in her save directly
+	-- (`injected`) so the playtest doesn't have to play for an hour.
+	local game = start({ FrameTime = 0.1 })
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local buyUpgrade = game.ReplicatedStorage.Remotes.BuyUpgrade
+	local zoe = Runtime.AddPlayer({ Name = "Zoe", UserId = 7001, Client = true })
+	Runtime.Advance(8)
+	touchButton(zoe, "A_Dropper1")
+	local data = DataService.Get(zoe)
+	local injected = 0
+	local function setCash(amount: number)
+		injected += amount - data.Cash
+		data.Cash = amount
+		Runtime.Await(function()
+			TycoonService.Refresh(zoe)
+		end, 5)
+		Runtime.Advance(0.3)
+	end
+	-- Asks the server straight from her client, as an exploit could.
+	local function invoke(...: any): (any, any)
+		local args = table.pack(...)
+		local ok, message = Runtime.Await(function()
+			return buyUpgrade:InvokeServer(table.unpack(args, 1, args.n))
+		end, 5, Runtime.Clients[zoe])
+		Runtime.Advance(0.3)
+		return ok, message
+	end
+	local function level(key: string): number
+		return zoe:GetAttribute("Upgrade_" .. key)
+	end
+	local function row(key: string): any
+		return panel(zoe, "Slime Lab"):FindFirstChild(key, true)
+	end
+	local function rebirthThroughTheWindow()
+		Runtime.Click(menuButton(zoe, "Rebirth"))
+		Runtime.Advance(0.5)
+		local ready = findText(panel(zoe, "Rebirth"), "REBIRTH!", "TextButton")
+		expect(ready ~= nil, "the rebirth button is ready")
+		if ready then
+			Runtime.Click(ready)
+		end
+		Runtime.Advance(2)
+	end
+
+	-- A new player has no Goo and no Lab button yet.
+	local labButton = menuButton(zoe, "Lab")
+	expect(labButton ~= nil and not labButton.Visible, "a new player's menu has no Lab button yet")
+	expect(zoe:GetAttribute("Goo") == 0 and level("CashBoost") == 0, "a new player has no Goo and no upgrades")
+	local ok, message = invoke("CashBoost")
+	expect(ok == false and string.find(message, "Not enough Goo", 1, true), "an upgrade can't be bought without Goo: " .. tostring(message))
+	local refused = 0
+	local garbage = { "Nope", "", 5, true, { "CashBoost" }, 0 / 0, string.rep("CashBoost", 500), "Upgrades" }
+	for _, key in garbage do
+		local bought, why = invoke(key)
+		if bought == false and why == "That upgrade does not exist." then
+			refused += 1
+		end
+	end
+	local none = invoke()
+	expect(refused == #garbage and none == false, "the server refuses upgrade names that don't exist, and other garbage")
+	expect(zoe:GetAttribute("Goo") == 0 and next(data.Upgrades) == nil, "and nothing was bought")
+
+	-- The first rebirth, with four times its price: the cash to spare makes
+	-- twice the Goo. The window says so before she rebirths.
+	setCash(4_000)
+	for _, id in { "Floor", "Fence", "Lamps", "LeftWall", "RightWall" } do
+		touchButton(zoe, id)
+	end
+	expect(hasItem(zoe, "RightWall"), "(she owns five decorations)")
+	setCash(Logic.RebirthPrice(0))
+	Runtime.Click(menuButton(zoe, "Rebirth"))
+	Runtime.Advance(0.5)
+	local gooLine = panel(zoe, "Rebirth"):FindFirstChild("Goo", true)
+	expect(
+		gooLine and string.find(gooLine.Text, " " .. Config.Lab.GooBase .. " Goo", 1, true) and gooLine.AutoLocalize == false,
+		"the rebirth window says how much Goo the rebirth gives: " .. tostring(gooLine and gooLine.Text)
+	)
+	expect(
+		findText(panel(zoe, "Rebirth"), "Spare cash turns into extra Goo", "TextLabel") ~= nil
+			and findText(panel(zoe, "Rebirth"), "You keep your Goo, Lab upgrades", "TextLabel") ~= nil,
+		"and what a rebirth keeps"
+	)
+	setCash(Logic.RebirthPrice(0) * 4)
+	local promised = zoe:GetAttribute("RebirthGoo")
+	expect(
+		promised == Config.Lab.GooBase * 2 and string.find(gooLine.Text, " " .. promised .. " Goo", 1, true),
+		"with 4x the price it promises twice the Goo: " .. gooLine.Text
+	)
+	local wallets = data.Cash
+	rebirthThroughTheWindow()
+	expect(zoe:GetAttribute("Rebirths") == 1 and cash(zoe) == 0, "she rebirths, and her cash is gone")
+	expect(zoe:GetAttribute("Goo") == promised, "the rebirth gave the Goo it promised (" .. tostring(zoe:GetAttribute("Goo")) .. ")")
+	expect(notified(zoe, "You got " .. promised .. " Goo for the Slime Lab") == 1, "she is told about her Goo")
+	expect(#plotOf(zoe).Items:GetChildren() == 1, "without Slime-proof Decor the rebirth resets every decoration")
+	expect(labButton.Visible and labButton.Badge.Visible, "the Lab button appears, with a badge: she can buy an upgrade")
+
+	-- She buys upgrades through the Lab window.
+	Runtime.Click(labButton)
+	Runtime.Advance(0.5)
+	local lab = panel(zoe, "Slime Lab")
+	expect(lab and lab.Visible, "the Lab button opens the Slime Lab")
+	local gooLabel = lab.Content.Goo
+	expect(gooLabel.Text == "🧪 " .. promised .. " Goo" and gooLabel.AutoLocalize == false, "the window shows her Goo: " .. gooLabel.Text)
+	local rows = 0
+	for key, info in Config.Lab.Upgrades do
+		local r = row(key)
+		local priced = r and r.Buy.Text == "🧪 " .. Logic.UpgradeCost(key, 0) and r.Buy.AutoLocalize == false
+		local named = false
+		for _, d in (if r then r:GetChildren() else {}) do
+			named = named or (d:IsA("TextLabel") and d.Text == info.Name and d.AutoLocalize == true)
+		end
+		if priced and named and r.Level.Text == "Level 0" .. (if info.MaxLevel > 0 then " / " .. info.MaxLevel else "") then
+			rows += 1
+		end
+	end
+	expect(rows == 5, "every upgrade has a row with its name (translated), level and cost in Goo (not translated): " .. rows .. " of 5")
+	local cashRow = row("CashBoost")
+	expect(string.find(cashRow.Effect.Text, "x1.25 cash", 1, true), "a row says what the next level does: " .. cashRow.Effect.Text)
+	local multiplier, income = zoe:GetAttribute("Multiplier"), zoe:GetAttribute("Income")
+	Runtime.Click(cashRow.Buy)
+	Runtime.Advance(0.5)
+	expect(level("CashBoost") == 1 and zoe:GetAttribute("Goo") == promised - 5, "clicking buys a level of Richer Slime for 5 Goo")
+	expect(toastShown(zoe, "Richer Slime is now level 1"), "and says so")
+	expect(
+		math.abs(zoe:GetAttribute("Multiplier") - multiplier * 1.25) < 1e-6 and cashRow.Level.Text == "Level 1",
+		"all cash is multiplied by 1.25, and the row shows the new level"
+	)
+	expect(
+		cashRow.Buy.Text == "🧪 " .. Logic.UpgradeCost("CashBoost", 1) and string.find(cashRow.Effect.Text, "x1.25 cash  ➜  x1.56 cash", 1, true),
+		"the next level costs more and does more: " .. cashRow.Buy.Text .. ", " .. cashRow.Effect.Text
+	)
+	touchButton(zoe, "A_Dropper1")
+	Runtime.Advance(1.5)
+	expect(math.abs(zoe:GetAttribute("Income") - 1.5 * 1.25) < 1e-6 and income == 0, "her new factory earns 1.25x more")
+
+	-- Two requests at once (a cheat, or a double tap): one level.
+	local first = Runtime.Spawn(function()
+		return buyUpgrade:InvokeServer("CashBoost")
+	end, Runtime.Clients[zoe])
+	local second = Runtime.Spawn(function()
+		return buyUpgrade:InvokeServer("CashBoost")
+	end, Runtime.Clients[zoe])
+	Runtime.Advance(1)
+	expect(
+		first.Done and second.Done and first.Results[2] == true and second.Results[2] == false and second.Results[3] == "Slow down!",
+		"two requests at once: the second is refused"
+	)
+	expect(level("CashBoost") == 2 and zoe:GetAttribute("Goo") == promised - 5 - 6, "and one level is bought, for its price")
+
+	-- More Goo than a rebirth gives yet, to try the other upgrades.
+	data.Goo = 200
+	setCash(data.Cash)
+	Runtime.Click(row("DropperSpeed").Buy)
+	Runtime.Advance(0.5)
+	expect(
+		level("DropperSpeed") == 1 and math.abs(zoe:GetAttribute("DropperSpeed") - 1.1) < 1e-6,
+		"Fast Drip makes her droppers 10% faster"
+	)
+	expect(
+		math.abs(zoe:GetAttribute("Income") - 1.5 * 1.25 * 1.25 * 1.1) < 1e-6,
+		"and her income follows (" .. tostring(zoe:GetAttribute("Income")) .. ")"
+	)
+	for _ = 1, 2 do
+		Runtime.Click(row("HeadStart").Buy)
+		Runtime.Advance(0.5)
+	end
+	Runtime.Click(row("GooBoost").Buy)
+	Runtime.Advance(0.5)
+	for _ = 1, 5 do
+		Runtime.Click(row("KeepDecor").Buy)
+		Runtime.Advance(0.5)
+	end
+	local keepTop = Config.Lab.Upgrades.KeepDecor.MaxLevel
+	expect(level("HeadStart") == 2 and level("GooBoost") == 1, "Head Start and Goo Culture are bought")
+	expect(level("KeepDecor") == keepTop and row("KeepDecor").Buy.Text == "MAX", "an upgrade stops at its top level, and its button says MAX")
+	local spent = 5 + 6 + 8 + 6 + 9 + 10 + 15 + 38 + 94
+	expect(zoe:GetAttribute("Goo") == 200 + 11 - spent, "each level took its price in Goo (" .. tostring(zoe:GetAttribute("Goo")) .. " left)")
+	data.Upgrades.KeepDecor = 1 -- (one level, to see what it keeps and what it doesn't)
+	data.Goo = 3
+	setCash(data.Cash)
+	expect(not labButton.Badge.Visible, "the Lab button's badge goes when she can afford nothing more")
+	Runtime.Click(row("CashBoost").Buy)
+	Runtime.Advance(0.5)
+	expect(level("CashBoost") == 2 and toastShown(zoe, "Not enough Goo"), "a level she can't afford is refused, with the reason")
+
+	-- The second rebirth keeps her upgrades and four decorations, and starts
+	-- her off with cash.
+	setCash(4_000)
+	for _, id in { "A_Dropper2", "Floor", "Fence", "Lamps", "LeftWall", "RightWall" } do
+		touchButton(zoe, id)
+	end
+	local price = Logic.RebirthPrice(1)
+	setCash(price)
+	local headStart = math.floor(price * Config.Lab.Upgrades.HeadStart.Step * 2)
+	expect(zoe:GetAttribute("HeadStartCash") == headStart and headStart > 0, "(Head Start will give $" .. headStart .. ")")
+	Runtime.Click(menuButton(zoe, "Lab"))
+	Runtime.Advance(0.5)
+	expect(
+		string.find(row("HeadStart").Effect.Text, "Rebirths start with $" .. headStart, 1, true) and row("HeadStart").Effect.AutoLocalize == false,
+		"the Lab shows it: " .. row("HeadStart").Effect.Text
+	)
+	promised = zoe:GetAttribute("RebirthGoo")
+	expect(promised == math.floor(Config.Lab.GooBase * Config.Lab.GooGrowth * 1.1 + 1e-6), "Goo Culture adds 10% to the next rebirth's Goo (" .. promised .. ")")
+	wallets += data.Cash
+	rebirthThroughTheWindow()
+	expect(zoe:GetAttribute("Rebirths") == 2, "she rebirths again")
+	expect(cash(zoe) == headStart, "and starts with her Head Start cash ($" .. tostring(cash(zoe)) .. ")")
+	expect(zoe:GetAttribute("Goo") == 3 + promised, "her Goo is kept and the new Goo added")
+	expect(
+		level("CashBoost") == 2 and level("DropperSpeed") == 1 and level("HeadStart") == 2 and level("GooBoost") == 1 and level("KeepDecor") == 1,
+		"her upgrades are kept"
+	)
+	expect(
+		hasItem(zoe, "Floor") and hasItem(zoe, "Fence") and hasItem(zoe, "Lamps") and hasItem(zoe, "LeftWall"),
+		"Slime-proof Decor keeps her four cheapest decorations"
+	)
+	expect(
+		not hasItem(zoe, "RightWall") and not hasItem(zoe, "A_Dropper1") and #plotOf(zoe).Items:GetChildren() == 5,
+		"and nothing else: no fifth decoration, no machines"
+	)
+	expect(
+		button(zoe, "Floor") == nil and button(zoe, "RightWall") ~= nil and button(zoe, "A_Dropper1") ~= nil,
+		"kept decorations have no button; the next one and the first dropper do"
+	)
+	touchButton(zoe, "A_Dropper1")
+	touchButton(zoe, "A_Dropper2")
+	expect(hasItem(zoe, "A_Dropper2") and cash(zoe) == headStart - 15, "the Head Start cash buys her next machine straight away")
+
+	-- Everything is saved, and reported: the cash flows add up, with the Head
+	-- Start as cash coming in. Goo is not cash and is not reported as cash.
+	local left = cash(zoe)
+	Runtime.RemovePlayer(zoe)
+	Runtime.Advance(2)
+	local saved = savedData(7001)
+	expect(saved and saved.Data.Goo == 3 + promised, "her Goo is saved")
+	expect(
+		saved and saved.Data.Upgrades.CashBoost == 2 and saved.Data.Upgrades.HeadStart == 2 and saved.Data.Upgrades.KeepDecor == 1,
+		"her upgrades are saved"
+	)
+	local flows, earned, paid = cashFlowsOf(zoe)
+	expect(
+		math.abs(earned + injected - paid - left) < 1,
+		string.format("every dollar in and out is reported: %d in + %d given by the test - %d out = %d left (%d)", earned, injected, paid, earned + injected - paid, left)
+	)
+	expect(flows["+Gameplay/HeadStart"] == headStart, "the Head Start cash is reported as cash coming in")
+	expect(
+		math.abs((flows["-Rebirth/Rebirth"] or 0) - wallets) < 1,
+		string.format("rebirths are reported taking all the cash, the cash to spare too (%d of %d)", flows["-Rebirth/Rebirth"] or 0, wallets)
+	)
+	local upgrades = table.concat(customEventsOf(zoe, "LabUpgrade"), ", ")
+	expect(
+		upgrades
+			== "CashBoost = 1, CashBoost = 2, DropperSpeed = 1, HeadStart = 1, HeadStart = 2, GooBoost = 1, KeepDecor = 1, KeepDecor = 2, KeepDecor = 3",
+		"each upgrade bought is reported with its new level: " .. upgrades
+	)
+
+	-- She comes back: her Lab is as she left it.
+	local again = Runtime.AddPlayer({ Name = "Zoe", UserId = 7001, Client = true })
+	Runtime.Advance(8)
+	expect(again:GetAttribute("Goo") == 3 + promised, "her Goo loads again on rejoin")
+	expect(
+		again:GetAttribute("Upgrade_CashBoost") == 2 and again:GetAttribute("Upgrade_KeepDecor") == 1 and again:GetAttribute("DropperSpeed") == 1.1,
+		"and so do her upgrades"
+	)
+	expect(math.abs(again:GetAttribute("Multiplier") - 2 * 1.25 * 1.25) < 1e-6, "her cash multiplier counts her rebirths and Richer Slime")
+	local againButton = menuButton(again, "Lab")
+	expect(againButton and againButton.Visible, "the Lab button is there from the start")
+	expect(hasItem(again, "Floor") and hasItem(again, "A_Dropper2"), "her factory is rebuilt")
+	noUnexpectedWarnings("lab")
+	report("lab")
 end)
 
 scenario("monetization", function()
@@ -6394,6 +6694,14 @@ scenario("phone", function()
 			return video ~= nil and video.Visible
 		end, 90)
 		checkLayout(8)
+		-- The Slime Lab's button joins the menu at the first rebirth.
+		local phoneData: any = DataService.Get(phone)
+		phoneData.Rebirths = 1
+		Runtime.Await(function()
+			TycoonService.Refresh(phone)
+		end, 5)
+		Runtime.Advance(0.5)
+		checkLayout(9)
 		-- With one announcement up, a stack of toasts stays clear of it, and of
 		-- the top HUD, also when the toasts are long and wrap.
 		local LONG = "We could not confirm that purchase yet. If it is not active, please rejoin! "
@@ -6498,7 +6806,7 @@ scenario("phone", function()
 			noticesClearOfMenu(" when a boost starts under " .. kind)
 		end
 		toastsClearOfAnnouncement(" with a boost")
-		checkLayout(8)
+		checkLayout(9)
 		-- With no announcement or boost timer up, the toasts can stack higher: a
 		-- full stack keeps clear of the menu and the top HUD too.
 		setBoost(0)
@@ -7101,6 +7409,50 @@ scenario("screens_phone", function()
 	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
 	snapshotTour("phone")
 	report("screens_phone")
+end)
+
+-- The Slime Lab and the rebirth window, for a player a few rebirths in.
+local function labTour(prefix: string)
+	local game = Runtime.Game()
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	local data = DataService.Get(alice)
+	-- (Not further: the stand-in keeps whole-number attributes in 32 bits,
+	-- which Roblox doesn't, and later rebirths cost more than $2.1B.)
+	data.Rebirths = 4
+	data.Goo = 187
+	data.Upgrades = { CashBoost = 11, DropperSpeed = 1, GooBoost = 2, HeadStart = 10, KeepDecor = 3 }
+	data.Cash = Logic.RebirthPrice(4) * 1.7
+	Runtime.Await(function()
+		TycoonService.Refresh(alice)
+	end, 5)
+	Runtime.Advance(1)
+	Runtime.Click(menuButton(alice, "Lab"))
+	Runtime.Advance(0.6)
+	dumpGui(alice, prefix .. "_lab")
+	Runtime.Click(menuButton(alice, "Rebirth"))
+	Runtime.Advance(0.6)
+	dumpGui(alice, prefix .. "_lab_rebirth")
+	Runtime.Click(menuButton(alice, "Rebirth"))
+	Runtime.Advance(4)
+	dumpGui(alice, prefix .. "_lab_hud")
+end
+
+scenario("screens_lab_pc", function()
+	start({ Viewport = roblox.Vector2.new(1280, 720) })
+	labTour("pc")
+	report("screens_lab_pc")
+end)
+
+scenario("screens_lab_phone", function()
+	start({ Viewport = roblox.Vector2.new(780, 360), Touch = true })
+	labTour("phone")
+	report("screens_lab_phone")
 end)
 
 -- A narrow phone (640x360), where the menu has rows of three.

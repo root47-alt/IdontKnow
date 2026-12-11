@@ -55,6 +55,9 @@ fi
 step "Unit tests"
 lune run tests/run.luau
 
+step "Pacing (a bot plays 30 rebirths, free and with 2x Cash)"
+lune run tests/pacing.luau
+
 step "Verifying the place file"
 lune run tools/verify_place.luau "$PLACE"
 

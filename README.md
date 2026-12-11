@@ -4,8 +4,9 @@ An original Roblox tycoon. Every player gets a slime factory: droppers spit out
 glowing slime, conveyors carry it through upgraders that multiply its value,
 and the seller turns it into cash. Buy more machines, open new conveyor lines,
 then **rebirth** for a permanent cash multiplier and bigger unlocks (a third
-line, a golden statue, the Slime Rocket). Up to 8 players share a server, and
-friends playing together earn more.
+line, a golden statue, the Slime Rocket). Every rebirth also gives **Goo**,
+which buys permanent upgrades in the **Slime Lab**. Up to 8 players share a
+server, and friends playing together earn more.
 
 ![Thumbnail](store/thumbnail_1_factory.png)
 
@@ -65,7 +66,7 @@ until you create it on Roblox and paste its ID into the game's settings file.
 | --- | --- | --- |
 | 2x Cash | Doubles all income forever | 199 R$ |
 | Auto Collect | Cash goes straight to the wallet | 149 R$ |
-| Turbo Droppers | Droppers work 50% faster | 129 R$ |
+| Turbo Droppers | +50% cash from every machine (droppers drop faster too) | 129 R$ |
 | VIP | +20% cash, gold [VIP] chat tag, VIP name tag | 149 R$ |
 | Night Shift | Earn 60% offline for up to 12 h (instead of 25% for 2 h) | 99 R$ |
 
@@ -134,13 +135,33 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   for the invite notification friends receive (LAUNCH_CHECKLIST.md, step 4).
 - **Prices, rewards and rebirths**: in `Config.Economy`, `Config.Daily`,
   `Config.Gifts`, `Config.Offline`, `Config.Ads` and `Config.Offers`. Machine prices are in `Shared → Catalog`.
+- **The Slime Lab**: its upgrades, their costs and the Goo a rebirth gives are
+  in `Config.Lab`. Rebirth prices and the Lab are tuned together: after
+  changing either, run `lune run tests/pacing.luau` to see how long each
+  rebirth now takes.
 - **Never change `Config.DataStoreName` after launch**: that wipes everyone's progress.
 
 ## How a session plays
 
 - The first machines cost almost nothing, so new players see progress in seconds.
 - The second conveyor opens within the first 5–10 minutes, and the **first rebirth** comes after about 20 minutes.
-- Each rebirth adds +0.5x cash and takes about 15–22 minutes. Rebirths 1, 2 and 3 unlock new machines.
+- Each rebirth adds +0.5x cash. Rebirths 1, 2 and 3 unlock new machines, and
+  each is priced so the new machines are worth buying. The third conveyor's
+  machines pay for themselves in 1–3 minutes.
+- Every rebirth gives **Goo** for the **Slime Lab** (🧪 button, from the first
+  rebirth on). Its five upgrades are permanent: more cash (+25% a level, no top
+  level), faster droppers, more Goo, cash to start each rebirth with, and
+  decorations that stay through a rebirth. Nothing is thrown away by a
+  rebirth: cash past the price, in the wallet or on the collector pad, turns
+  into extra Goo (4x the price doubles it), and the rebirth window says how
+  much Goo is coming.
+- With the Lab, every rebirth after the first takes **13–17 minutes** of
+  active play for a free player who spends Goo sensibly, and 6–9 minutes
+  with 2x Cash, up to rebirth 35 or so (the first 30 rebirths: about 7.4
+  hours free, 3.9 hours with 2x Cash). After that they slowly get longer
+  (about 25 minutes at rebirth 50). From rebirth 6 on a rebirth is mostly
+  waiting for the price: the factory itself is rebuilt in a minute or two.
+  A player who never spends Goo slows down fast (an hour at rebirth 5).
 - Daily rewards (a 7-day streak), offline earnings, codes, friend bonus (+10%
   per friend, up to +50%) and global leaderboards bring players back.
 - **Free gifts** open as people play (after 2, 5, 10… up to 60 minutes) and
@@ -182,6 +203,10 @@ doesn't run on the machine I work on. Every build:
 - checks formatting, lint and strict types on all game code;
 - runs 26 unit tests (economy, saving, purchases, codes, daily streaks,
   offline earnings, plus a simulated player who plays to rebirth 4);
+- runs a pacing simulation (`tests/pacing.luau`): a bot plays 30 rebirths,
+  free and with 2x Cash, and the build fails if a rebirth takes under 10 or
+  over 25 minutes, if 2x Cash stops being worth it, or if a rebirth's new
+  machines aren't worth buying;
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
@@ -225,11 +250,13 @@ StyLua, selene and luau-lsp (optional).
 tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every check
 SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
+lune run tests/pacing.luau         # minutes for each rebirth, free and with 2x Cash
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 
 # Interface layout previews without Studio (also screens_narrow, ui_small,
-# screens_ads_pc and screens_ads_phone). The preview names anything that sticks
-# out of its window and, with --min-tap 44, every button too small for a finger.
+# screens_ads_pc, screens_ads_phone, screens_lab_pc and screens_lab_phone). The
+# preview names anything that sticks out of its window and, with --min-tap 44,
+# every button too small for a finger.
 lune run tests/playtest.luau screens_pc && lune run tests/playtest.luau screens_phone
 python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.ttf --min-tap 44
 ```

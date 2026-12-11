@@ -42,6 +42,19 @@ export type BadgeInfo = {
 	Description: string,
 }
 
+-- A permanent upgrade in the Slime Lab (Config.Lab).
+export type UpgradeInfo = {
+	Name: string,
+	Icon: string,
+	Order: number,
+	-- Goo for the first level; each level after costs CostGrowth times more.
+	BaseCost: number,
+	CostGrowth: number,
+	MaxLevel: number, -- 0 = no limit
+	-- What one level adds (see each upgrade's comment).
+	Step: number,
+}
+
 export type CodeReward = {
 	IncomeMinutes: number?,
 	FloorShare: number?,
@@ -152,7 +165,7 @@ Config.GamePasses = {
 	TurboDroppers = {
 		Id = 0,
 		Name = "Turbo Droppers",
-		Description = "All droppers work 50% faster. More slime, more cash!",
+		Description = "+50% cash from all your machines. Faster droppers too!",
 		Icon = "⚡",
 		SuggestedPrice = 129,
 		Order = 3,
@@ -286,9 +299,16 @@ Config.Badges = {
 }
 
 Config.Economy = {
-	-- Rebirth price = RebirthBasePrice * RebirthPriceGrowth ^ rebirths
+	-- The first rebirth's price.
 	RebirthBasePrice = 300_000,
-	RebirthPriceGrowth = 2.5,
+	-- The prices of rebirths 2, 3 and 4. Each of those rebirths opens new
+	-- machines, so each is priced to give the new machines time to pay off.
+	RebirthEarlyPrices = { 5_000_000, 40_000_000, 400_000_000 },
+	-- Every later rebirth costs this many times the one before, and grows
+	-- with the rebirth multiplier too (so the +0.5x from each rebirth doesn't
+	-- make rebirths quicker and quicker). The Slime Lab's upgrades are tuned
+	-- to keep up with it: see tests/pacing.luau before changing either.
+	RebirthPriceGrowth = 1.5,
 	-- Income multiplier = 1 + RebirthMultiplierStep * rebirths
 	RebirthMultiplierStep = 0.5,
 
@@ -304,6 +324,71 @@ Config.Economy = {
 
 	StartingCash = 0,
 	IncomeTickSeconds = 1,
+}
+
+-- The Slime Lab: permanent upgrades that survive every rebirth. They are
+-- bought with Goo, which only rebirthing gives: GooBase for the first
+-- rebirth, GooGrowth times more for each one after. A player who rebirths
+-- with more cash than the price (in the wallet or still on the collector
+-- pad) gets more: 4 times the price doubles the Goo with SurplusPower 0.5.
+Config.Lab = {
+	GooBase = 10,
+	GooGrowth = 1.5,
+	SurplusPower = 0.5,
+	Upgrades = {
+		-- Step: each level multiplies all cash by 1 + Step.
+		CashBoost = {
+			Name = "Richer Slime",
+			Icon = "💎",
+			Order = 1,
+			BaseCost = 5,
+			CostGrowth = 1.28,
+			MaxLevel = 0,
+			Step = 0.25,
+		},
+		-- Step: each level adds this much dropper speed (0.1 = +10%).
+		DropperSpeed = {
+			Name = "Fast Drip",
+			Icon = "💧",
+			Order = 2,
+			BaseCost = 8,
+			CostGrowth = 1.6,
+			MaxLevel = 10,
+			Step = 0.1,
+		},
+		-- Step: each level adds this much Goo to every rebirth (0.1 = +10%).
+		GooBoost = {
+			Name = "Goo Culture",
+			Icon = "🧫",
+			Order = 3,
+			BaseCost = 10,
+			CostGrowth = 2.8,
+			MaxLevel = 0,
+			Step = 0.1,
+		},
+		-- Step: each level starts every rebirth with this share of the price
+		-- of the rebirth just done, as cash.
+		HeadStart = {
+			Name = "Head Start",
+			Icon = "🏁",
+			Order = 4,
+			BaseCost = 6,
+			CostGrowth = 1.5,
+			MaxLevel = 10,
+			Step = 0.00005,
+		},
+		-- Step: each level keeps this many more decorations through a rebirth
+		-- (the cheapest first).
+		KeepDecor = {
+			Name = "Slime-proof Decor",
+			Icon = "🛡️",
+			Order = 5,
+			BaseCost = 15,
+			CostGrowth = 2.5,
+			MaxLevel = 3,
+			Step = 4,
+		},
+	} :: { [string]: UpgradeInfo },
 }
 
 Config.Offline = {
