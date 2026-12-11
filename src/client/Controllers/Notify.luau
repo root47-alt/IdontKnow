@@ -3,6 +3,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -63,6 +64,8 @@ local ANNOUNCE_HEIGHT = 44
 local ANNOUNCE_GAP = 6
 local TOAST_WIDTH = 560
 local TOAST_HEIGHT = 54 -- a one-line toast
+local TOAST_TEXT_SIZE = 22
+local TOAST_TEXT_INSET = 44 -- the colour bar and margins beside the text
 local TOAST_GAP = 8
 local MAX_TOASTS = 4
 
@@ -91,10 +94,10 @@ local function placeNotices()
 	placeList(toastList, TOAST_WIDTH, 300, UDim.new(1, -24), box ~= nil)
 end
 
--- How many toasts fit between the bottom of the screen and the top HUD, or
--- the announcements on screen under it (2 to 4): on short phone screens a
--- stack of toasts stays off the HUD, and off an announcement if there's room.
-local function maxToasts(): number
+-- How tall the toast stack can be (before scaling): from its bottom margin up
+-- to the top HUD, or to the announcements on screen under it. On short phone
+-- screens older toasts make way so the stack stays off those.
+local function toastRoom(): number
 	local room = (Components.UsableSize().Y - 24 - (Hud.TopBottom() + 8)) / Components.CurrentScale()
 	local announcements = 0
 	for _, child in announceList:GetChildren() do
@@ -105,7 +108,14 @@ local function maxToasts(): number
 	if announcements > 0 then
 		room -= announcements * ANNOUNCE_HEIGHT + (announcements - 1) * ANNOUNCE_GAP + TOAST_GAP
 	end
-	return math.clamp(math.floor((room + TOAST_GAP) / (TOAST_HEIGHT + TOAST_GAP)), 2, MAX_TOASTS)
+	return room
+end
+
+-- How tall a toast with this text is (before scaling): taller when it wraps.
+local function toastHeight(text: string): number
+	local width = math.max(1, toastList.Size.X.Offset - TOAST_TEXT_INSET)
+	local bounds = TextService:GetTextSize(text, TOAST_TEXT_SIZE, Theme.Font, Vector2.new(width, 10000))
+	return math.max(TOAST_HEIGHT, math.ceil(bounds.Y) + 16)
 end
 
 function Notify.Toast(text: string, kind: string?)
@@ -115,7 +125,7 @@ function Notify.Toast(text: string, kind: string?)
 	local frame = Instance.new("Frame")
 	frame.Name = "Toast"
 	frame.LayoutOrder = toastCount
-	frame.Size = UDim2.new(1, 0, 0, TOAST_HEIGHT)
+	-- AutomaticSize too, in case the text needs more room than measured.
 	frame.AutomaticSize = Enum.AutomaticSize.Y
 	frame.BackgroundColor3 = Theme.Colors.Outline
 	frame.BackgroundTransparency = 0.15
@@ -128,19 +138,21 @@ function Notify.Toast(text: string, kind: string?)
 	bar.BackgroundColor3 = color
 	Components.Corner(bar, 5)
 	bar.Parent = frame
+	placeNotices()
+	local height = toastHeight(text)
+	frame.Size = UDim2.new(1, 0, 0, height)
 	local label = Components.Label({
 		Parent = frame,
 		Text = text,
-		Size = UDim2.new(1, -44, 0, TOAST_HEIGHT),
+		Size = UDim2.new(1, -TOAST_TEXT_INSET, 0, height),
 		Position = UDim2.fromOffset(30, 0),
-		TextSize = 22,
+		TextSize = TOAST_TEXT_SIZE,
 		XAlign = Enum.TextXAlignment.Left,
 		Wrapped = true,
 	})
 	label.AutomaticSize = Enum.AutomaticSize.Y
-	placeNotices()
 	frame.Parent = toastList
-	-- Keep only as many toasts on screen as fit (the newest).
+	-- Keep the newest toasts that fit (always the newest one, at most 4).
 	local toasts: { Frame } = {}
 	for _, child in toastList:GetChildren() do
 		if child:IsA("Frame") then
@@ -148,12 +160,18 @@ function Notify.Toast(text: string, kind: string?)
 		end
 	end
 	table.sort(toasts, function(a: Frame, b: Frame): boolean
-		return a.LayoutOrder < b.LayoutOrder
+		return a.LayoutOrder > b.LayoutOrder
 	end)
-	local keep = maxToasts()
-	while #toasts > keep do
-		local oldest = table.remove(toasts, 1) :: Frame
-		oldest:Destroy()
+	local room = toastRoom()
+	local used = 0
+	for i, toast in toasts do
+		used += toast.Size.Y.Offset + (if i > 1 then TOAST_GAP else 0)
+		if i > 1 and (i > MAX_TOASTS or used > room) then
+			for j = i, #toasts do
+				toasts[j]:Destroy()
+			end
+			break
+		end
 	end
 	if k == "error" then
 		Sound.Play("Error")

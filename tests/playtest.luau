@@ -2613,22 +2613,37 @@ scenario("phone", function()
 	local function apart(a: { number }, b: { number }): boolean
 		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
 	end
-	-- Where the announcements and (one-line) toasts on screen are: each list's
-	-- frames stacked down from its top (announcements) or up from its bottom.
+	-- Where the announcements and toasts on screen are: each list's frames
+	-- stacked down from its top (announcements) or up from its bottom (toasts).
+	-- A frame that grows with its text (AutomaticSize) is as tall as its text
+	-- needs, if that is more than its size says.
+	local textService = Runtime.Game():GetService("TextService")
+	local function frameHeight(frame: any, listWidth: number): number
+		local height = frame.Size.Y.Offset
+		if frame.AutomaticSize == Enum.AutomaticSize.Y then
+			local label = frame:FindFirstChildOfClass("TextLabel")
+			if label then
+				local width = listWidth + label.Size.X.Offset
+				local text = textService:GetTextSize(label.Text, label.TextSize, label.Font, roblox.Vector2.new(width, 10000))
+				height = math.max(height, label.Size.Y.Offset, text.Y)
+			end
+		end
+		return height
+	end
 	local function noticeRects(player: any): { [string]: { number } }
 		local notices = gui(player).Notifications
 		local rects = {}
-		for name, info in { Announcements = { notices.Announcements, 44, 6 }, Toasts = { notices.Toasts, 54, 8 } } do
-			local list, frameHeight, gap = info[1], info[2], info[3]
-			local count = 0
+		for name, info in { Announcements = { notices.Announcements, 6 }, Toasts = { notices.Toasts, 8 } } do
+			local list, gap = info[1], info[2]
+			local height = 0
 			for _, child in list:GetChildren() do
 				if child:IsA("Frame") then
-					count += 1
+					height += frameHeight(child, list.Size.X.Offset) + (if height > 0 then gap else 0)
 				end
 			end
 			local listScale = list:FindFirstChild("AutoScale")
 			local s = if listScale then listScale.Scale else 1
-			local w, h = list.Size.X.Offset * s, math.max(0, count * frameHeight + (count - 1) * gap) * s
+			local w, h = list.Size.X.Offset * s, height * s
 			local x = list.Position.X.Scale * W + list.Position.X.Offset - list.AnchorPoint.X * w
 			local y = inset + list.Position.Y.Scale * (H - inset) + list.Position.Y.Offset - list.AnchorPoint.Y * h
 			rects[name] = { x, y, x + w, y + h }
@@ -2689,22 +2704,38 @@ scenario("phone", function()
 			return video ~= nil and video.Visible
 		end, 90)
 		checkLayout(8)
-		-- With one announcement up, a stack of toasts stays clear of it.
+		-- With one announcement up, a stack of toasts stays clear of it, and of
+		-- the top HUD, also when the toasts are long and wrap.
+		local LONG = "We could not confirm that purchase yet. If it is not active, please rejoin! "
+			.. "Roblox is slow right now: game passes you own will turn on as soon as it answers."
 		local function toastsClearOfAnnouncement(when: string)
-			Runtime.Await(function()
-				for i = 1, 4 do
-					TycoonService.Notify(phone, "Toast " .. i, "info")
+			for _, text in { "Toast", LONG } do
+				Runtime.Advance(6)
+				Runtime.Await(function()
+					TycoonService.Announce("Someone bought VIP!")
+				end, 5)
+				Runtime.Advance(0.5)
+				Runtime.Await(function()
+					for i = 1, 4 do
+						TycoonService.Notify(phone, text .. " " .. i, "info")
+					end
+				end, 5)
+				Runtime.Advance(0.5)
+				local rects = noticeRects(phone)
+				local kind = if text == LONG then "long toasts" else "toasts"
+				expect(
+					rects.Toasts[4] > rects.Toasts[2] and apart(rects.Announcements, rects.Toasts),
+					string.format("at %dx%d%s %s keep clear of an announcement", W, H, when, kind)
+				)
+				local covered = {}
+				for hudName, hudRect in topHudRects(phone, W) do
+					if not apart(rects.Toasts, hudRect) then
+						table.insert(covered, hudName)
+					end
 				end
-			end, 5)
-			Runtime.Advance(0.5)
-			local rects = noticeRects(phone)
-			expect(apart(rects.Announcements, rects.Toasts), string.format("at %dx%d%s toasts keep clear of an announcement", W, H, when))
+				expect(#covered == 0, string.format("at %dx%d%s %s keep off the top HUD (%s)", W, H, when, kind, table.concat(covered, ", ")))
+			end
 		end
-		Runtime.Advance(6)
-		Runtime.Await(function()
-			TycoonService.Announce("Someone bought VIP!")
-		end, 5)
-		Runtime.Advance(0.5)
 		toastsClearOfAnnouncement("")
 		-- A 2x boost adds its timer to the top HUD, which pushes the rebirth bar
 		-- down: announcements already on screen move down with it.
