@@ -2,6 +2,7 @@
 -- Small UI toolkit: cartoon-style labels, buttons and panels.
 
 local GuiService = game:GetService("GuiService")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -14,6 +15,7 @@ Components.OnClick = nil :: (() -> ())?
 
 local MIN_HUD_SCALE = 0.6 -- HUD pieces never shrink below this (still readable on phones)
 local MIN_FIT_SCALE = 0.4 -- windows may shrink further so they always fit the screen
+local MIN_WINDOW_SCALE = 0.75 -- on phones, windows that fit may be bigger than the HUD
 local MAX_SCALE = 1.4
 
 -- Every live auto-scaled object, with the size it must fit on screen (if any).
@@ -44,7 +46,8 @@ local function scaleFor(fit: Vector2?): number
 	local s = Components.CurrentScale()
 	if fit then
 		local size = usableSize()
-		s = math.max(MIN_FIT_SCALE, math.min(s, size.X * 0.96 / fit.X, size.Y * 0.94 / fit.Y))
+		local room = math.min(size.X * 0.96 / fit.X, size.Y * 0.94 / fit.Y)
+		s = math.max(MIN_FIT_SCALE, math.min(math.max(s, MIN_WINDOW_SCALE), room))
 	end
 	return s
 end
@@ -156,6 +159,44 @@ function Components.Padding(parent: GuiObject, px: number)
 	p.Parent = parent
 end
 
+local MIN_FIT_TEXT = 10
+
+-- Shrinks a label's TextSize (never past the size it was made with) until its
+-- text fits the box. Measured in unscaled units, so UIScale then scales it like
+-- every other label (TextScaled with a UITextSizeConstraint would not: its
+-- limits are in screen pixels). The label's height must be a fixed offset.
+function Components.FitText(label: TextLabel)
+	local maxSize = label.TextSize
+	label:SetAttribute("FitMaxTextSize", maxSize)
+	local lastKey = ""
+	local function update()
+		local height = label.Size.Y.Offset
+		local absolute = label.AbsoluteSize
+		if label.Size.Y.Scale ~= 0 or height <= 0 or absolute.X <= 0 or absolute.Y <= 0 then
+			return
+		end
+		local width = math.floor(absolute.X * height / absolute.Y + 0.5)
+		local key = label.Text .. "\0" .. tostring(width)
+		if key == lastKey then
+			return -- e.g. a window opening animation: same box, only the scale changed
+		end
+		lastKey = key
+		local frame = Vector2.new(if label.TextWrapped then width else 100000, 100000)
+		local size = maxSize
+		while size > MIN_FIT_TEXT do
+			local bounds = TextService:GetTextSize(label.Text, size, label.Font, frame)
+			if bounds.X <= width + 1 and bounds.Y <= height + 1 then
+				break
+			end
+			size -= 1
+		end
+		label.TextSize = size
+	end
+	label:GetPropertyChangedSignal("Text"):Connect(update)
+	label:GetPropertyChangedSignal("AbsoluteSize"):Connect(update)
+	update()
+end
+
 export type LabelProps = {
 	Parent: Instance?,
 	Name: string?,
@@ -171,7 +212,7 @@ export type LabelProps = {
 	Outline: boolean?,
 	ZIndex: number?,
 	RichText: boolean?,
-	-- Shrink the text (never grow it past TextSize) when it would not fit its box.
+	-- Shrink the text (never past TextSize) when it would not fit its box.
 	Fit: boolean?,
 }
 
@@ -192,11 +233,7 @@ function Components.Label(props: LabelProps): TextLabel
 	l.RichText = props.RichText == true
 	l.ZIndex = props.ZIndex or 1
 	if props.Fit then
-		l.TextScaled = true
-		local limit = Instance.new("UITextSizeConstraint")
-		limit.MaxTextSize = l.TextSize
-		limit.MinTextSize = 8
-		limit.Parent = l
+		Components.FitText(l)
 	end
 	if props.Outline ~= false and (props.Color == nil or props.Color == Theme.Colors.Text) then
 		Components.TextStroke(l)

@@ -1835,6 +1835,18 @@ roblox.implementMethod("GuiService", "IsTenFootInterface", function()
 	return false
 end)
 
+-- Rough text metrics (a glyph is about half as wide as the text is tall).
+roblox.implementMethod("TextService", "GetTextSize", function(_service, text: string, size: number, _font, frame)
+	local width, lines = 0, 0
+	for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
+		local w = (utf8.len(line) or #line) * size * 0.5
+		local wraps = if frame.X > 0 then math.max(1, math.ceil(w / frame.X)) else 1
+		lines += wraps
+		width = math.max(width, math.min(w, frame.X))
+	end
+	return Vector2.new(width, lines * size)
+end)
+
 for _, name in { "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up", "MouseButton2Click" } do
 	defineEvent("GuiButton", name)
 end

@@ -169,8 +169,9 @@ class Renderer:
             text = clean(text)
             size = node["textSize"] * k
             wrapped = node.get("wrapped")
-            if node.get("textScaled"):
-                low, high = m.get("textLimit", (1, 100))
+            if node.get("textScaled") or node.get("fitMax"):
+                # Components.FitText: shrink from the size the label was made with.
+                low, high = m.get("textLimit") or ((10, node["fitMax"]) if node.get("fitMax") else (1, 100))
                 size = high * k
 
                 def fits(sz):

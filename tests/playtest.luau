@@ -42,6 +42,8 @@ local function expect(condition: any, message: string)
 	if not condition then
 		table.insert(failures, message)
 		print("  FAIL: " .. message .. string.format("  (t=%.1fs)", Runtime.Now()))
+	elseif Runtime.Echo then
+		print("  ok: " .. message)
 	end
 end
 
@@ -711,6 +713,22 @@ scenario("phone", function()
 	local hud = gui(alice).HUD
 	local scale = hud.Top:FindFirstChildOfClass("UIScale")
 	expect(scale and scale.Scale < 1 and scale.Scale >= 0.6, "HUD scales down on a phone (scale " .. tostring(scale and scale.Scale) .. ")")
+	-- Every window fits the screen (below the top bar) and is not shrunk past readable.
+	local usable = roblox.Vector2.new(780, 360 - 58)
+	for _, key in { "Shop", "Rebirth", "Daily", "Codes", "Settings" } do
+		local window = panel(alice, key)
+		local autoScale = window and window:FindFirstChild("AutoScale")
+		if window and autoScale then
+			local w = window.Size.X.Offset * autoScale.Scale
+			local h = window.Size.Y.Offset * autoScale.Scale
+			expect(
+				w <= usable.X + 0.5 and h <= usable.Y + 0.5 and autoScale.Scale >= 0.55,
+				string.format("the %s window fits a phone (%.0f x %.0f at scale %.2f)", key, w, h, autoScale.Scale)
+			)
+		else
+			expect(false, "the " .. key .. " window has an AutoScale")
+		end
+	end
 	noUnexpectedWarnings("phone")
 	report("phone")
 end)
@@ -753,6 +771,7 @@ local function dumpGui(player: any, name: string)
 				n.xalign = inst.TextXAlignment.Name
 				n.yalign = inst.TextYAlignment.Name
 				n.textTransparency = get(inst, "TextTransparency") or 0
+				n.fitMax = inst:GetAttribute("FitMaxTextSize")
 				if inst:IsA("TextBox") and inst.Text == "" then
 					n.text = inst.PlaceholderText
 				end

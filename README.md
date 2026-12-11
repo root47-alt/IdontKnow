@@ -116,6 +116,10 @@ doesn't run on the machine I work on. Every build:
   failing or unavailable DataStores, purchases, a full 9-player server and a
   phone-sized screen.
 
+I also drew the real interface (dumped from a simulated session) at PC and
+phone screen sizes and fixed what didn't fit: overflowing text and windows
+that were too small on phones.
+
 What only Studio or real players can confirm: how it *feels* (movement,
 camera, sounds), how the interface looks on real phones and tablets, real
 purchase prompts once your IDs are in, and performance on low-end devices.
@@ -131,6 +135,10 @@ tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every
 SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
 tools/render/make_store_art.sh     # re-render store/ (needs Blender 4.2+ and Pillow)
+
+# Interface layout previews (PC and phone) without Studio:
+lune run tests/playtest.luau screens_pc && lune run tests/playtest.luau screens_phone
+python3 tools/render/gui_preview.py build/screens/*.json --font path/to/Fredoka.ttf
 ```
 
 - `src/server`: the services that run the game (saving, plots, economy, shop, rewards, leaderboards).
