@@ -1693,6 +1693,9 @@ end
 local DataStores = {
 	Latency = 0.15,
 	FailNext = 0, -- the next N requests fail
+	-- The next N UpdateAsync writes land, but their answer is lost: the call
+	-- raises an error although the value was stored (Roblox documents this).
+	CommitThenFailNext = 0,
 	GetFails = false, -- GetDataStore itself errors (simulates DataStoreService being down)
 	FailMessage = "502: API Services rejected request with error. HTTP 500 (Internal Server Error)",
 	Requests = 0,
@@ -1807,6 +1810,10 @@ local function store(name: string, scope: string?): any
 			error("105: Serialized value exceeds 4MB limit.", 0)
 		end
 		data[key] = deepCopy(result)
+		if DataStores.CommitThenFailNext > 0 then
+			DataStores.CommitThenFailNext -= 1
+			error("502: API Services rejected request with error. HTTP 504 (Gateway Timeout)", 0)
+		end
 		return deepCopy(result)
 	end
 	return ds
@@ -2826,10 +2833,14 @@ end
 
 -- Shuts the server down like Roblox does: everyone leaves, then BindToClose
 -- runs. With closeFirst, BindToClose starts while everyone is still in the
--- game (Roblox doesn't say which comes first).
-function Runtime.Shutdown(maxSeconds: number?, closeFirst: boolean?): boolean
+-- game (Roblox doesn't say which comes first). With playersStay, nobody is
+-- removed at all: BindToClose runs to its end with everyone still present.
+function Runtime.Shutdown(maxSeconds: number?, closeFirst: boolean?, playersStay: boolean?): boolean
 	local players = game:GetService("Players")
 	local function everyoneLeaves()
+		if playersStay then
+			return
+		end
 		for _, player in players:GetPlayers() do
 			Runtime.RemovePlayer(player)
 		end

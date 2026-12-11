@@ -5689,7 +5689,7 @@ scenario("save_fuzz", function()
 	-- and sometimes failing. Nobody may ever load less than they left with.
 	start()
 	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
-	math.randomseed(7)
+	math.randomseed(tonumber(process.args[2]) or 7)
 	local function between(lo: number, hi: number): number
 		return lo + math.random() * (hi - lo)
 	end
@@ -5702,6 +5702,10 @@ scenario("save_fuzz", function()
 		Runtime.DataStores.Latency = between(0.05, 6)
 		if math.random() < 0.15 then
 			Runtime.DataStores.FailNext = math.random(1, 4)
+		end
+		-- Now and then a write lands although its request fails.
+		if math.random() < 0.1 then
+			Runtime.DataStores.CommitThenFailNext = math.random(1, 2)
 		end
 		local id = ids[math.random(1, #ids)]
 		local p = live[id]
@@ -5758,6 +5762,298 @@ scenario("save_fuzz", function()
 	end
 	noUnexpectedWarnings("save_fuzz", { "Save for", "Load attempt", "Could not save", "Leaderboard" })
 	report("save_fuzz")
+end)
+
+scenario("save_lost_answer", function()
+	-- Roblox can report a failed write that did land. A leave-save like that
+	-- has already given the lock up, and the player comes straight back to
+	-- the same server: the new session must still be able to save.
+	start()
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local function rejoin(userId: number): any
+		local player = Runtime.AddPlayer({ Name = "Alice", UserId = userId })
+		Runtime.AdvanceUntil(function()
+			return player:GetAttribute("DataLoaded") == true or #Runtime.Kicks > 0
+		end, 30)
+		return player
+	end
+	local function play(player: any, rounds: number)
+		for _ = 1, rounds do
+			Runtime.Advance(10, 0.5)
+			collect(player)
+			buyCheapest(player)
+		end
+	end
+	Runtime.AddPlayer({ Name = "Bob", UserId = 2202 }) -- keeps the server alive
+	local alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2201 })
+	Runtime.Advance(5)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(100, 0.5) -- an autosave
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	expect(savedData(2201).Lock == nil, "(the leave-save landed, though its request failed)")
+	alice = rejoin(2201)
+	expect(alice:GetAttribute("DataLoaded") == true, "the player can come straight back")
+	play(alice, 11) -- past an autosave
+	expect(#Runtime.Kicks == 0, "the autosave does not mistake the session for one taken over elsewhere")
+	local items = DataService.Get(alice).Stats.ItemsBought
+	expect(savedData(2201).Lock ~= nil and items > 1, "(the new session holds the lock and made progress)")
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(5)
+	local saved = savedData(2201)
+	expect(saved.Lock == nil and saved.Data.Stats.ItemsBought == items, "the new session's progress is saved")
+
+	-- The same at the start of an outage: the lost answer is followed by
+	-- requests that just fail, and the player plays through it.
+	alice = rejoin(2201)
+	Runtime.Advance(3)
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	Runtime.DataStores.FailNext = 1e9
+	alice = rejoin(2201)
+	expect(alice:GetAttribute("DataLoaded") == true, "during the outage the player is carried over")
+	play(alice, 6)
+	local data = DataService.Get(alice)
+	items = data.Stats.ItemsBought
+	local playTime = data.Stats.PlayTime
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(100, 0.5) -- an autosave
+	saved = savedData(2201)
+	expect(#Runtime.Kicks == 0, "the carried-over session is not kicked when the outage ends")
+	expect(
+		saved.Lock ~= nil and saved.Data.Stats.ItemsBought == items and saved.Data.Stats.PlayTime >= playTime,
+		"it takes back the save it released itself, and the outage's progress is saved"
+	)
+
+	-- A release marker only counts until someone else opens the save.
+	Runtime.DataStores.CommitThenFailNext = 1
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(1)
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_2201"] = { Data = { Cash = 54321, Owned = { A_Dropper1 = true } } } -- played and left elsewhere
+	Runtime.Advance(40, 0.5)
+	saved = savedData(2201)
+	expect(saved.Data.Cash == 54321 and saved.Lock == nil, "a leave-save never overwrites a save someone else has opened since")
+
+	-- A leave-save stuck here while the player played on another server and
+	-- left it. Back on this server, with the store answering again, they get
+	-- the newer copy from the store, not this server's old one.
+	alice = rejoin(2201)
+	Runtime.DataStores.FailNext = 1e9
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(20, 0.5)
+	store["Player_2201"] = { Data = { Cash = 99999, Owned = { A_Dropper1 = true } } }
+	Runtime.DataStores.FailNext = 0
+	alice = rejoin(2201)
+	data = DataService.Get(alice)
+	expect(data ~= nil and data.Cash == 99999, "a rejoin never plays on a copy older than the store's when the store answers")
+	Runtime.Advance(100, 0.5)
+	expect(#Runtime.Kicks == 0 and savedData(2201).Data.Cash >= 99999, "and nobody is kicked")
+	noUnexpectedWarnings("save_lost_answer", { "Save for", "Load attempt", "Could not save", "was taken over by another server", "Leaderboard" })
+	report("save_lost_answer")
+end)
+
+scenario("save_receipt_rejoin", function()
+	-- A Robux purchase during an outage; the buyer leaves and comes back to
+	-- the same server while the leave-save is stuck. Roblox offers the receipt
+	-- again: it may only be confirmed once the grant is in the store.
+	start({ TestIds = true })
+	local processReceipt = Runtime.Game():GetService("MarketplaceService").ProcessReceipt
+	local function offer(): any
+		return Runtime.Await(function()
+			return processReceipt({
+				PlayerId = 2101,
+				ProductId = TEST_IDS.CashSmall,
+				PurchaseId = "p-outage",
+				CurrencySpent = 25,
+				CurrencyType = Enum.CurrencyType.Robux,
+				PlaceIdWherePurchased = 0,
+			})
+		end, 60)
+	end
+	local function inStore(): boolean
+		return table.find(savedData(2101).Data.Receipts, "p-outage") ~= nil
+	end
+	Runtime.AddPlayer({ Name = "Bob", UserId = 2102 })
+	local alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2101 })
+	Runtime.Advance(8)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(100, 0.5) -- an autosave
+	Runtime.DataStores.FailNext = 1e9
+	expect(offer() == Enum.ProductPurchaseDecision.NotProcessedYet, "(a purchase during the outage is not confirmed)")
+	local paid = cash(alice)
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(5)
+	alice = Runtime.AddPlayer({ Name = "Alice", UserId = 2101 })
+	Runtime.AdvanceUntil(function()
+		return alice:GetAttribute("DataLoaded") == true
+	end, 30)
+	expect(alice:GetAttribute("DataLoaded") == true and cash(alice) >= paid, "(the buyer is carried over with the purchase)")
+	expect(
+		offer() == Enum.ProductPurchaseDecision.NotProcessedYet and not inStore(),
+		"a receipt offered again after the rejoin is not confirmed while its grant is unsaved"
+	)
+	expect(cash(alice) < paid * 2, "and it is not granted twice")
+	Runtime.DataStores.FailNext = 0
+	expect(offer() == Enum.ProductPurchaseDecision.PurchaseGranted and inStore(), "once the store is back it is saved, then confirmed")
+	local requests = Runtime.DataStores.Requests
+	expect(
+		offer() == Enum.ProductPurchaseDecision.PurchaseGranted and Runtime.DataStores.Requests == requests,
+		"after that a repeat offer is confirmed without another save"
+	)
+	expect(#Runtime.Kicks == 0, "nobody was kicked")
+	report("save_receipt_rejoin")
+end)
+
+scenario("save_shutdown_load", function()
+	-- Only a load is in flight when the server shuts down.
+	start()
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_8301"] = { Data = { Cash = 500, Owned = { A_Dropper1 = true } } }
+	Runtime.DataStores.Latency = 3
+	Runtime.AddPlayer({ Name = "Mid", UserId = 8301 })
+	Runtime.Advance(1)
+	local t0 = Runtime.Now()
+	local ok = Runtime.Shutdown(30)
+	local took = Runtime.Now() - t0
+	expect(ok and took > 4 and took < 10, string.format("BindToClose waits for the load and its release (%.1f s)", took))
+	expect(store["Player_8301"].Lock == nil, "no lock is held when BindToClose returns")
+	-- The real server is gone by now: a lock written from here on would stay.
+	Runtime.Advance(2.5)
+	expect(store["Player_8301"].Lock == nil and store["Player_8301"].Data.Cash == 500, "and none appears just after")
+	report("save_shutdown_load")
+end)
+
+scenario("save_shutdown_stuck", function()
+	-- Only a leave-save stuck since an outage is left when the server shuts down.
+	start()
+	local pat = Runtime.AddPlayer({ Name = "Pat", UserId = 8302 })
+	Runtime.Advance(5)
+	touchButton(pat, "A_Dropper1")
+	Runtime.Advance(20)
+	Runtime.DataStores.FailNext = 1e9
+	Runtime.RemovePlayer(pat)
+	Runtime.Advance(70, 0.5)
+	expect(savedData(8302).Lock ~= nil, "(the leave-save is stuck)")
+	Runtime.DataStores.FailNext = 0
+	Runtime.DataStores.Latency = 3
+	local t0 = Runtime.Now()
+	local ok = Runtime.Shutdown(30)
+	local took = Runtime.Now() - t0
+	expect(ok and took > 2 and took < 6, string.format("BindToClose waits for the stuck save's last try (%.1f s)", took))
+	expect(savedData(8302).Lock == nil, "the save is written and unlocked when BindToClose returns")
+	noUnexpectedWarnings("save_shutdown_stuck", { "Save for", "Could not save", "Leaderboard" })
+	report("save_shutdown_stuck")
+end)
+
+scenario("save_shutdown_stay", function()
+	-- BindToClose runs while the players are still in the game (Roblox
+	-- removes them in its own time): two of them are still loading.
+	start()
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	store["Player_8401"] = { Data = { Cash = 500, Owned = { A_Dropper1 = true } } }
+	store["Player_8402"] = {
+		Data = { Cash = 700 },
+		Lock = { JobId = "other", Session = "theirs", Time = Runtime.Epoch + Runtime.Now() },
+	}
+	Runtime.DataStores.Latency = 3
+	local mid = Runtime.AddPlayer({ Name = "Mid", UserId = 8401 })
+	local wai = Runtime.AddPlayer({ Name = "Wai", UserId = 8402 })
+	Runtime.Advance(1)
+	local t0 = Runtime.Now()
+	local ok = Runtime.Shutdown(40, true, true)
+	local took = Runtime.Now() - t0
+	expect(ok and took < 12, string.format("BindToClose does not sit out its deadline (%.1f s)", took))
+	expect(store["Player_8401"].Lock == nil, "a load that lands during shutdown is given straight back")
+	expect(mid:GetAttribute("DataLoaded") ~= true, "and its session never starts")
+	expect(
+		store["Player_8402"].Lock.JobId == "other" and wai:GetAttribute("DataLoaded") ~= true,
+		"a player waiting for a locked save stops waiting and takes nothing over"
+	)
+	expect(#Runtime.Kicks == 0, "nobody is kicked by the shutdown")
+	Runtime.Advance(30)
+	expect(store["Player_8401"].Lock == nil and store["Player_8402"].Lock.JobId == "other", "nothing is locked afterwards")
+	report("save_shutdown_stay")
+end)
+
+scenario("save_lockwait", function()
+	-- How long a joining player waits for a save another server still holds,
+	-- and what counts toward giving up on a load.
+	start()
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	local store = Runtime.DataStores.Stores[SAVE_STORE]
+	local function locked(userId: number)
+		store["Player_" .. userId] = {
+			Data = { Cash = 100, Owned = { A_Dropper1 = true } },
+			Lock = { JobId = "old-server", Session = "theirs", Time = Runtime.Epoch + Runtime.Now() },
+		}
+	end
+	local function released(userId: number)
+		store["Player_" .. userId] = { Data = { Cash = 900, Owned = { A_Dropper1 = true } }, ReleasedBy = "theirs" }
+	end
+	local function waitLoaded(player: any): boolean
+		return Runtime.AdvanceUntil(function()
+			return player:GetAttribute("DataLoaded") == true or #Runtime.Kicks > 0
+		end, 120) and player:GetAttribute("DataLoaded") == true
+	end
+
+	-- The old server crashed: its lock is taken over, but not too soon.
+	locked(3301)
+	local t0 = Runtime.Now()
+	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 3301 })
+	local ok = waitLoaded(carol)
+	local took = Runtime.Now() - t0
+	expect(ok and took >= 65 and took <= 80, string.format("a crashed server's lock is taken over after 65 to 80 s (%.1f s)", took))
+	expect(cash(carol) == 100, "(with the copy that was in the store)")
+
+	-- The old server is still retrying and its leave-save lands a minute in
+	-- (two slow retries after an outage): the player gets that save.
+	locked(3302)
+	local dan = Runtime.AddPlayer({ Name = "Dan", UserId = 3302 })
+	Runtime.Advance(60)
+	expect(dan:GetAttribute("DataLoaded") ~= true, "after 60 s the new server is still waiting for the old one")
+	released(3302)
+	expect(waitLoaded(dan) and cash(dan) == 900, "so a leave-save that lands a minute in is what the player gets")
+
+	-- Failed requests don't use up the lock wait, and lock waits don't count
+	-- as failed requests.
+	locked(3303)
+	Runtime.DataStores.FailNext = 5
+	local eve = Runtime.AddPlayer({ Name = "Eve", UserId = 3303 })
+	Runtime.Advance(50)
+	expect(eve:GetAttribute("DataLoaded") ~= true and #Runtime.Kicks == 0, "five failed requests don't make the server take a locked save over")
+	released(3303)
+	expect(waitLoaded(eve) and cash(eve) == 900, "it still waits for the other server's save")
+
+	locked(3304)
+	local fay = Runtime.AddPlayer({ Name = "Fay", UserId = 3304 })
+	Runtime.Advance(40) -- several lock waits
+	Runtime.DataStores.FailNext = 5
+	Runtime.Advance(34) -- five failed requests: 2 + 4 + 6 + 8 + 10 s apart
+	expect(#Runtime.Kicks == 0 and Runtime.DataStores.FailNext == 0, "lock waits followed by five failed requests don't kick the player")
+	expect(waitLoaded(fay), "who gets in once the lock wait is over")
+
+	-- Six failed requests in a row do: no blank save is handed out.
+	Runtime.DataStores.FailNext = 1e9
+	local requests = Runtime.DataStores.Requests
+	local gus = Runtime.AddPlayer({ Name = "Gus", UserId = 3305 })
+	Runtime.AdvanceUntil(function()
+		return #Runtime.Kicks > 0
+	end, 60, 0.5)
+	local tries = Runtime.DataStores.Requests - requests
+	Runtime.DataStores.FailNext = 0
+	local kick = Runtime.Kicks[1]
+	expect(
+		kick ~= nil and kick.Player == gus and gus:GetAttribute("DataLoaded") ~= true and savedData(3305) == nil,
+		"a load that keeps failing kicks the player and writes nothing"
+	)
+	expect(tries >= 6 and tries <= 8, "after six tries (" .. tries .. " requests, other services included)")
+	noUnexpectedWarnings("save_lockwait", { "Load attempt" })
+	report("save_lockwait")
 end)
 
 scenario("nostore", function()

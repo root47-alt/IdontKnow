@@ -243,8 +243,6 @@ local function reconcileTopUp(raw: any): PendingTopUp?
 	}
 end
 
--- Repairs a loaded save: fills in anything missing (older saves, new fields)
--- and throws away corrupt values. Always returns a usable table.
 -- Was this save written by a newer version of the game than this server
 -- runs? Such a save must not be opened here: Reconcile would drop the fields
 -- and items this version doesn't know, and the next write would lose them.
@@ -256,6 +254,8 @@ function Logic.IsNewerSave(raw: any): boolean
 	return type(version) == "number" and version > DATA_VERSION
 end
 
+-- Repairs a loaded save: fills in anything missing (older saves, new fields)
+-- and throws away corrupt values. Always returns a usable table.
 function Logic.Reconcile(raw: any, now: number): PlayerData
 	local fresh = Logic.NewData(now)
 	if type(raw) ~= "table" then

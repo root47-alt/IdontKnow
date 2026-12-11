@@ -914,8 +914,10 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 
 	-- No waiting from here on, so the same purchase can't be granted twice.
 	if Logic.HasReceipt(data, purchaseId) then
-		-- Already granted. Only confirm once that grant is safely saved.
-		if unsavedReceipts[purchaseId] then
+		-- Already granted. Only confirm once that grant is safely saved. (A
+		-- session carried over from a leave-save that could not be written
+		-- may hold purchases this table has forgotten: save it first.)
+		if unsavedReceipts[purchaseId] or DataService.IsCarriedOver(player) then
 			if not saveReceipt(player, data) then
 				return Enum.ProductPurchaseDecision.NotProcessedYet
 			end

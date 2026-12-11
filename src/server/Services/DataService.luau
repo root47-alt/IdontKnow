@@ -6,7 +6,12 @@
 	between servers can never have two copies of their save open at once (the
 	classic way tycoon progress gets duplicated or wiped).
 
-	Saved value format: { Data = PlayerData, Lock = { JobId, Session, Time }? }
+	Saved value format:
+	{ Data = PlayerData, Lock = { JobId, Session, Time }?, ReleasedBy = Session? }
+	ReleasedBy names the session that gave the save back last. Roblox can
+	report a failed write that did land, so a session whose release "failed"
+	may find the lock already gone: the marker tells it the save is still its
+	own (any load by anyone else removes the marker).
 	Every play session gets its own Session id, so even a player who rejoins
 	the same server cannot have an old and a new copy fighting each other.
 
@@ -48,6 +53,9 @@ type Profile = {
 	-- When the player left. The leave-save may land minutes later (a DataStore
 	-- outage), and the time away still counts from here.
 	LeftAt: number?,
+	-- True for a session carried over from a stuck leave-save until its first
+	-- save lands: until then its data exists on this server only.
+	CarriedOver: boolean,
 	LastSeenAtLoad: number,
 	LoadedAt: number,
 	-- False until the save is handed to the game. A session that never
@@ -66,8 +74,11 @@ local RELEASE_DELAYS = { 0, 3, 6, 10, 15, 25 }
 -- often until it works (DataStore outages can last many minutes).
 local SLOW_RETRY_SECONDS = 30
 -- How long a joining player waits for a save that is still open on another
--- server before taking it over. Longer than the quick attempts above and two
--- slow retries, so a server that is still trying to save gets to finish first.
+-- server before taking it over. Only lock checks that got an answer count, so
+-- once an outage both servers share is over, the old server gets at least two
+-- slow retries (SLOW_RETRY_SECONDS apart) to write its leave-save first. A
+-- server whose own requests keep failing while the store answers others is
+-- still taken over after this long: its leave-save is then dropped.
 local LOCK_WAIT_SECONDS = 70
 -- How long BindToClose waits for saves and for loads still in flight (Roblox
 -- allows 30 seconds).
@@ -238,22 +249,24 @@ local function loadAsync(player: Player, key: string, session: string): (PlayerD
 end
 
 -- Writes the save. With release = true the session lock is given up too.
-local function saveAsync(profile: Profile, release: boolean): boolean
+-- Returns: saved?, and (when not saved) true if the request itself failed, so
+-- nothing is known about the save in the store.
+local function saveAsync(profile: Profile, release: boolean): (boolean, boolean)
 	if not profile.Persistent then
 		if release then
 			profile.Released = true
 		end
-		return true
+		return true, false
 	end
 	local ds = getStore()
 	if not ds then
-		return false
+		return false, true
 	end
 	while profile.Saving do
 		task.wait(0.1)
 	end
 	if profile.Released then
-		return false
+		return false, false
 	end
 	profile.Saving = true
 	if profile.Started then
@@ -264,19 +277,27 @@ local function saveAsync(profile: Profile, release: boolean): boolean
 		ds:UpdateAsync(profile.Key, function(saved: any)
 			lockLost = false
 			local lock = if type(saved) == "table" then saved.Lock else nil
-			if type(lock) ~= "table" or lock.Session ~= profile.Session then
+			local owned = type(lock) == "table" and lock.Session == profile.Session
+			if not owned and lock == nil and type(saved) == "table" and saved.ReleasedBy == profile.Session then
+				-- An earlier release of this session landed although its request
+				-- failed, and nobody has opened the save since: it is still ours.
+				owned = true
+			end
+			if not owned then
 				-- Another session (on this server or another) owns the save now.
 				lockLost = true
 				return nil
 			end
-			local newLock = if release then nil else { JobId = jobId, Session = profile.Session, Time = os.time() }
-			return { Data = profile.Data, Lock = newLock }
+			if release then
+				return { Data = profile.Data, ReleasedBy = profile.Session }
+			end
+			return { Data = profile.Data, Lock = { JobId = jobId, Session = profile.Session, Time = os.time() } }
 		end)
 	end)
 	profile.Saving = false
 	if not ok then
 		warn(string.format("[DataService] Save for %s failed: %s", profile.Player.Name, tostring(err)))
-		return false
+		return false, true
 	end
 	if lockLost then
 		profile.Released = true
@@ -284,12 +305,13 @@ local function saveAsync(profile: Profile, release: boolean): boolean
 		if profile.Player.Parent == Players then
 			profile.Player:Kick("Your save was opened on another server. Please rejoin!")
 		end
-		return false
+		return false, false
 	end
+	profile.CarriedOver = false
 	if release then
 		profile.Released = true
 	end
-	return true
+	return true, false
 end
 
 -- Saves a leaving player and gives the save back. A save that cannot be
@@ -345,9 +367,12 @@ local function releaseAsync(profile: Profile)
 	end
 end
 
--- The player came back to this server before their leave-save was written:
--- the new session carries on from the data in memory (the DataStore copy is
--- older) and keeps the old session's lock, which the store still holds.
+-- The player came back to this server while their leave-save is stuck and the
+-- DataStore does not answer: the new session carries on from the data in
+-- memory (the DataStore copy is older). It keeps the old session's id, so its
+-- saves are accepted only while the store still shows that session's lock or
+-- its release marker. If another server opened the save meanwhile, the first
+-- save that gets an answer finds out and the player is asked to rejoin.
 local function adopt(old: Profile): (PlayerData, string, number)
 	-- Retire the old profile: its retry loop stops and it never writes again.
 	old.Released = true
@@ -370,21 +395,27 @@ local function onPlayerAdded(player: Player)
 	local session = HttpService:GenerateGUID(false)
 	local data: PlayerData? = nil
 	local persistent, lastSeen, tooNew = false, 0, false
-	-- Rejoined this same server? Wait for the previous session: either its
-	-- save lands and is loaded again, or it is stuck and is carried over.
+	-- Rejoined this same server? Settle the previous session first. Its
+	-- leave-save is tried again right now: if the store answers, the save has
+	-- landed or belongs to someone else, and is loaded from the store as
+	-- usual. Only when the store cannot be reached is the session carried over.
+	local carriedOver = false
 	local waited = 0
 	while player.Parent == Players and not closing do
 		local old: Profile? = leaving[key]
 		if old and old.Released then
-			-- Its save landed (or its lock was lost): load from the store.
 			leaving[key] = nil
 			old = nil
 		end
 		if old then
-			if old.Final and not old.Saving and not old.Released then
-				data, session, lastSeen = adopt(old)
-				persistent = true
-				break
+			if old.Final and not old.Saving then
+				local _, unreachable = saveAsync(old, true)
+				if unreachable and not old.Released and player.Parent == Players and not closing then
+					data, session, lastSeen = adopt(old)
+					persistent = true
+					carriedOver = true
+					break
+				end
 			end
 		elseif not busyKeys[key] or waited >= 75 then
 			break
@@ -418,6 +449,7 @@ local function onPlayerAdded(player: Player)
 		Releasing = false,
 		Final = false,
 		Released = false,
+		CarriedOver = carriedOver,
 		LastSeenAtLoad = lastSeen,
 		LoadedAt = os.time(),
 		Started = false,
@@ -480,6 +512,14 @@ function DataService.IsPersistent(player: Player): boolean
 	return profile ~= nil and profile.Persistent
 end
 
+-- True while this session was carried over from a leave-save that could not
+-- be written, and has not been saved since: everything in it, purchases
+-- included, exists on this server only.
+function DataService.IsCarriedOver(player: Player): boolean
+	local profile = profiles[player]
+	return profile ~= nil and profile.CarriedOver and not profile.Released
+end
+
 -- When the player was last seen before this session (for offline earnings).
 -- Unlike Data.LastSeen this does not change when the game saves.
 function DataService.GetLastSeenAtLoad(player: Player): number
@@ -499,7 +539,7 @@ function DataService.SaveNow(player: Player): boolean
 	if not profile or profile.Released then
 		return false
 	end
-	return saveAsync(profile, false)
+	return (saveAsync(profile, false))
 end
 
 function DataService.OnLoaded(callback: (Player, PlayerData, boolean) -> ())

@@ -292,4 +292,6 @@ a player can land on an old server with a save a new server wrote.
 
 If Roblox's DataStores are down when a player leaves, the server keeps their
 save and tries again every 30 seconds until it works, for as long as the
-server runs. A player who comes back to the same server carries on from it.
+server runs. A player who comes back to the same server during the outage
+carries on from it, and a Robux purchase in such a session is only confirmed
+to Roblox once it has really been saved.
