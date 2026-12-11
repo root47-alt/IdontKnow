@@ -132,10 +132,12 @@ doesn't run on the machine I work on. Every build:
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, with a pass bought while it
-  is down, and with a mistyped pass ID), badges (including a mistyped or disabled one), video ads (watched,
-  closed early, unavailable, the player leaving mid-video or rejoining), a full server
-  with a 9th player waiting for a plot, and phone and tablet screens (with
-  and without a keyboard).
+  is down, with two purchase windows opened at once, and with a mistyped pass
+  ID), badges (including a mistyped or disabled one), video ads (watched,
+  closed early, unavailable, failing to play, the player leaving mid-video or
+  rejoining), a full server with a 9th player waiting for a plot, and phone
+  and tablet screens (phones from an iPhone SE up to a large iPhone, also with
+  a 2x boost running; tablets with and without a keyboard).
 
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows

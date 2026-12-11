@@ -1838,10 +1838,16 @@ Runtime.AdAvailabilityCalls = {} :: { { Time: number, Player: any } }
 -- How a shown ad ends (an Enum.ShowAdResult name), and how long it plays.
 Runtime.AdResult = "ShowCompleted"
 Runtime.AdSeconds = 15
+-- An error ShowRewardedVideoAdAsync throws instead of playing, if set.
+Runtime.AdShowError = nil :: string?
 -- When an ad is watched to the end, Roblox sends its reward as a developer
 -- product receipt: after ShowRewardedVideoAdAsync returns, or (with
--- AdReceiptFirst) just before.
+-- AdReceiptFirst) before it returns, once ProcessReceipt has answered.
 Runtime.AdReceiptFirst = false
+-- Whether a shown ad sends its reward whatever AdResult says (Roblox's docs
+-- say to grant from the receipt, not from the result). By default only a
+-- ShowCompleted ad does.
+Runtime.AdRewarded = nil :: boolean?
 Runtime.AdShows = {} :: { { Time: number, Player: any, ProductId: number, PlacementId: number? } }
 -- What ProcessReceipt answered for each ad reward.
 Runtime.AdReceipts = {} :: { { Time: number, UserId: number, ProductId: number, PurchaseId: string, Decision: any } }
@@ -1880,6 +1886,9 @@ roblox.implementMethod("AdService", "ShowRewardedVideoAdAsync", function(_servic
 	if placementId ~= nil and (type(placementId) ~= "number" or placementId <= 0) then
 		error("ShowRewardedVideoAdAsync: invalid placement id " .. tostring(placementId), 2)
 	end
+	if Runtime.AdShowError then
+		error(Runtime.AdShowError, 2)
+	end
 	local productId: number = reward.DevProductId
 	table.insert(Runtime.AdShows, { Time = now, Player = player, ProductId = productId, PlacementId = placementId })
 	taskLib.wait(Runtime.AdSeconds)
@@ -1888,10 +1897,12 @@ roblox.implementMethod("AdService", "ShowRewardedVideoAdAsync", function(_servic
 		return Enum.ShowAdResult.ShowInterrupted
 	end
 	local result = (Enum.ShowAdResult :: any)[Runtime.AdResult]
-	if result == Enum.ShowAdResult.ShowCompleted then
+	local rewarded = if Runtime.AdRewarded ~= nil then Runtime.AdRewarded else result == Enum.ShowAdResult.ShowCompleted
+	if rewarded then
 		adRewardCount += 1
 		local purchaseId = "ad-reward-" .. adRewardCount
 		local userId = player.UserId
+		local answered = false
 		local thread = newThread(function()
 			local process = getCallback(game:GetService("MarketplaceService"), "ProcessReceipt")
 			local decision = if process
@@ -1912,9 +1923,14 @@ roblox.implementMethod("AdService", "ShowRewardedVideoAdAsync", function(_servic
 				PurchaseId = purchaseId,
 				Decision = decision,
 			})
+			answered = true
 		end, serverContext)
 		if Runtime.AdReceiptFirst then
 			taskLib.spawn(thread)
+			local deadline = now + 60
+			while not answered and now < deadline do
+				taskLib.wait(0.05)
+			end
 		else
 			taskLib.defer(thread)
 		end

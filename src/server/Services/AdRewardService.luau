@@ -89,13 +89,32 @@ local function onWatchAd(player: Player): (boolean, string)
 		return false, "Your next free video is ready in " .. Format.Time(math.ceil(wait)) .. "."
 	end
 	playing[player] = true
-	shownAt[player] = Workspace:GetServerTimeNow()
+	local started = Workspace:GetServerTimeNow()
+	shownAt[player] = started
+	-- Until the video ends, the save counts it as watched. A player who leaves
+	-- before then (or before its reward is saved) still has the wait when they
+	-- come back, and a reward Roblox delivers again then starts none.
+	local data = DataService.Get(player)
+	if data then
+		data.AdReadyAt = math.max(data.AdReadyAt, started + Config.Ads.CooldownSeconds)
+	end
 	local ok, result = pcall(function()
 		local reward = AdService:CreateAdRewardFromDevProductId(product.Id)
 		local placement = Config.Ads.PlacementId
 		return AdService:ShowRewardedVideoAdAsync(player, reward, if placement ~= 0 then placement else nil)
 	end)
 	playing[player] = nil
+	local completed = ok and result == Enum.ShowAdResult.ShowCompleted
+	if completed then
+		AdRewardService.Rewarded(player)
+	elseif player.Parent == Players then
+		-- No reward (unless its receipt came anyway): the save goes back to the
+		-- wait this server knows about.
+		local current = DataService.Get(player)
+		if current then
+			current.AdReadyAt = readyAt[player] or 0
+		end
+	end
 	if not ok then
 		if not warned then
 			warned = true
@@ -103,8 +122,7 @@ local function onWatchAd(player: Player): (boolean, string)
 		end
 		return false, "The video couldn't play. Try again later!"
 	end
-	if result == Enum.ShowAdResult.ShowCompleted then
-		AdRewardService.Rewarded(player)
+	if completed then
 		-- The reward itself arrives as a receipt, which tells the player.
 		return true, ""
 	elseif result == Enum.ShowAdResult.ShowInterrupted then
@@ -115,12 +133,15 @@ end
 
 function AdRewardService.Start()
 	Net.Function("WatchAd").OnServerInvoke = onWatchAd
-	-- A wait that was still running when the player last left goes on.
+	-- A wait that was still running when the player last left goes on. It is
+	-- never longer than one CooldownSeconds (the setting may have been lowered
+	-- since), in the save too.
 	DataService.OnLoaded(function(player, data)
 		local now = Workspace:GetServerTimeNow()
 		if data.AdReadyAt > now and player.Parent == Players then
 			local at = math.min(data.AdReadyAt, now + Config.Ads.CooldownSeconds)
 			readyAt[player] = math.max(readyAt[player] or 0, at)
+			data.AdReadyAt = readyAt[player]
 			player:SetAttribute("AdReadyAt", readyAt[player])
 		end
 	end)

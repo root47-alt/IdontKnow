@@ -575,7 +575,7 @@ local function buildVideo(screen: ScreenGui)
 		if reward.IncomeMinutes or reward.Minimum then
 			local income = num("Income")
 			if num("BoostSeconds") > 0 then
-				income /= 2
+				income /= Config.Economy.BoostMultiplier -- rewards are worked out without the boost
 			end
 			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, income)))
 		end

@@ -52,26 +52,60 @@ local function fadeOutAndDestroy(frame: Frame, delaySeconds: number)
 	end)
 end
 
--- Announcements go just under the top HUD and toasts at the bottom, both
--- centred, unless the menu reaches down beside them (narrow phones): then
--- they are centred in the space left of it, and narrowed if need be.
+-- Announcements go just under the top HUD and toasts at the bottom, centred.
+-- On phones the menu sits top right. Toasts stack up from the bottom and can
+-- grow tall, so there they always keep clear of it; announcements do when it
+-- reaches down beside them. A list keeping clear of the menu stays centred
+-- (narrowed) if that costs little width, or else is centred in the space left
+-- of the menu.
 local ANNOUNCE_WIDTH = 620
+local ANNOUNCE_HEIGHT = 44
+local ANNOUNCE_GAP = 6
 local TOAST_WIDTH = 560
+local TOAST_HEIGHT = 54 -- a one-line toast
+local TOAST_GAP = 8
+local MAX_TOASTS = 4
+
+local function placeList(list: Frame, width: number, height: number, y: UDim, avoidMenu: boolean)
+	local box = if avoidMenu then Hud.MenuBox() else nil
+	local xScale, xOffset, w = 0.5, 0, width
+	if box then
+		local s = Components.CurrentScale()
+		local free = box.Left - 8 -- the list ends left of this
+		local centred = 2 * (free - Components.UsableSize().X / 2) / s
+		if centred >= 0.85 * width then
+			w = math.min(width, centred)
+		else
+			xScale, xOffset = 0, free / 2
+			w = math.min(width, math.max(200, (free - 8) / s))
+		end
+	end
+	list.Position = UDim2.new(xScale, xOffset, y.Scale, y.Offset)
+	list.Size = UDim2.fromOffset(w, height)
+end
 
 local function placeNotices()
-	local right = Hud.NoticeRight()
-	local s = Components.CurrentScale()
-	local function fit(width: number): number
-		return if right then math.min(width, math.max(200, (right - 8) / s)) else width
+	local top = Hud.TopBottom() + 8
+	local box = Hud.MenuBox()
+	placeList(announceList, ANNOUNCE_WIDTH, 200, UDim.new(0, top), box ~= nil and box.Bottom > top)
+	placeList(toastList, TOAST_WIDTH, 300, UDim.new(1, -24), box ~= nil)
+end
+
+-- How many toasts fit between the bottom of the screen and the top HUD, or
+-- the announcements on screen under it (2 to 4): on short phone screens a
+-- stack of toasts stays off the HUD, and off an announcement if there's room.
+local function maxToasts(): number
+	local room = (Components.UsableSize().Y - 24 - (Hud.TopBottom() + 8)) / Components.CurrentScale()
+	local announcements = 0
+	for _, child in announceList:GetChildren() do
+		if child:IsA("Frame") then
+			announcements += 1
+		end
 	end
-	local xScale, xOffset = 0.5, 0
-	if right then
-		xScale, xOffset = 0, right / 2
+	if announcements > 0 then
+		room -= announcements * ANNOUNCE_HEIGHT + (announcements - 1) * ANNOUNCE_GAP + TOAST_GAP
 	end
-	announceList.Position = UDim2.new(xScale, xOffset, 0, Hud.TopBottom() + 8)
-	announceList.Size = UDim2.fromOffset(fit(ANNOUNCE_WIDTH), 200)
-	toastList.Position = UDim2.new(xScale, xOffset, 1, -24)
-	toastList.Size = UDim2.fromOffset(fit(TOAST_WIDTH), 300)
+	return math.clamp(math.floor((room + TOAST_GAP) / (TOAST_HEIGHT + TOAST_GAP)), 2, MAX_TOASTS)
 end
 
 function Notify.Toast(text: string, kind: string?)
@@ -81,7 +115,7 @@ function Notify.Toast(text: string, kind: string?)
 	local frame = Instance.new("Frame")
 	frame.Name = "Toast"
 	frame.LayoutOrder = toastCount
-	frame.Size = UDim2.new(1, 0, 0, 54)
+	frame.Size = UDim2.new(1, 0, 0, TOAST_HEIGHT)
 	frame.AutomaticSize = Enum.AutomaticSize.Y
 	frame.BackgroundColor3 = Theme.Colors.Outline
 	frame.BackgroundTransparency = 0.15
@@ -97,7 +131,7 @@ function Notify.Toast(text: string, kind: string?)
 	local label = Components.Label({
 		Parent = frame,
 		Text = text,
-		Size = UDim2.new(1, -44, 0, 54),
+		Size = UDim2.new(1, -44, 0, TOAST_HEIGHT),
 		Position = UDim2.fromOffset(30, 0),
 		TextSize = 22,
 		XAlign = Enum.TextXAlignment.Left,
@@ -106,7 +140,7 @@ function Notify.Toast(text: string, kind: string?)
 	label.AutomaticSize = Enum.AutomaticSize.Y
 	placeNotices()
 	frame.Parent = toastList
-	-- Keep at most 4 toasts on screen.
+	-- Keep only as many toasts on screen as fit (the newest).
 	local toasts: { Frame } = {}
 	for _, child in toastList:GetChildren() do
 		if child:IsA("Frame") then
@@ -116,7 +150,8 @@ function Notify.Toast(text: string, kind: string?)
 	table.sort(toasts, function(a: Frame, b: Frame): boolean
 		return a.LayoutOrder < b.LayoutOrder
 	end)
-	while #toasts > 4 do
+	local keep = maxToasts()
+	while #toasts > keep do
 		local oldest = table.remove(toasts, 1) :: Frame
 		oldest:Destroy()
 	end
@@ -133,7 +168,7 @@ end
 function Notify.Announce(text: string)
 	local frame = Instance.new("Frame")
 	frame.Name = "Announcement"
-	frame.Size = UDim2.new(1, 0, 0, 44)
+	frame.Size = UDim2.new(1, 0, 0, ANNOUNCE_HEIGHT)
 	frame.BackgroundColor3 = Theme.Colors.Purple
 	frame.BackgroundTransparency = 0.1
 	Components.Corner(frame, 12)
@@ -305,10 +340,13 @@ function Notify.Start()
 	toastList.BackgroundTransparency = 1
 	toastList.AnchorPoint = Vector2.new(0.5, 1)
 	toastList.Parent = screen
+	-- Drawn over announcements where they meet on short screens: a toast is
+	-- the player's own news.
+	toastList.ZIndex = 2
 	local toastLayout = Instance.new("UIListLayout")
 	toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
-	toastLayout.Padding = UDim.new(0, 8)
+	toastLayout.Padding = UDim.new(0, TOAST_GAP)
 	toastLayout.Parent = toastList
 	Components.AutoScale(toastList)
 
@@ -320,9 +358,12 @@ function Notify.Start()
 	placeNotices()
 	local announceLayout = Instance.new("UIListLayout")
 	announceLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	announceLayout.Padding = UDim.new(0, 6)
+	announceLayout.Padding = UDim.new(0, ANNOUNCE_GAP)
 	announceLayout.Parent = announceList
 	Components.AutoScale(announceList)
+	-- Notices already up move when the menu or the top HUD changes (a boost
+	-- timer appearing, say).
+	Hud.LayoutChanged:Connect(placeNotices)
 
 	Net.Event("Notify").OnClientEvent:Connect(function(text: string, kind: string?)
 		if kind == "alert" then

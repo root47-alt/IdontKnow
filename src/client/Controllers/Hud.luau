@@ -22,6 +22,15 @@ local Hud = {}
 
 Hud.Screen = nil :: ScreenGui?
 
+-- Fires when the menu or the top HUD changes size or place, so the notices
+-- around them can move.
+local layoutChanged = Instance.new("BindableEvent")
+Hud.LayoutChanged = layoutChanged.Event
+
+-- Where the menu is when it sits top right: its left edge and its bottom, in
+-- pixels (below the top bar).
+export type MenuBox = { Left: number, Bottom: number }
+
 local menu: Frame
 local menuLayout: UIGridLayout
 local menuColumns = 2
@@ -74,6 +83,7 @@ local function sizeMenu()
 	local rows = math.max(1, math.ceil(shown / menuColumns))
 	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
 	menuLayout.FillDirectionMaxCells = menuColumns
+	layoutChanged:Fire()
 end
 
 -- The side menu sits on the left. On a phone a touch anywhere in the lower two
@@ -151,20 +161,19 @@ function Hud.TopBottom(): number
 	return TOP_Y + topContentHeight * Components.CurrentScale()
 end
 
--- Screen X that announcements (just under the top HUD) and the toast stack
--- must stay left of, when the menu sits top right and reaches lower than the
--- top HUD (rows of three on narrow phones). Nil when they can be centred.
-function Hud.NoticeRight(): number?
+-- Where the menu is when it sits top right (phones and small tablets), for UI
+-- that must keep clear of it. Nil when it is on the left.
+function Hud.MenuBox(): MenuBox?
 	if not menuTopRight then
 		return nil
 	end
 	local s = Components.CurrentScale()
-	if menu.Position.Y.Offset + menu.Size.Y.Offset * s <= Hud.TopBottom() + 8 then
-		return nil
-	end
 	local camera = Workspace.CurrentCamera
 	local width = if camera then camera.ViewportSize.X else 0
-	return width + menu.Position.X.Offset - menu.Size.X.Offset * s - 8
+	return {
+		Left = width + menu.Position.X.Offset - menu.Size.X.Offset * s,
+		Bottom = menu.Position.Y.Offset + menu.Size.Y.Offset * s,
+	}
 end
 
 -- Changes the small text under a menu button (for example a countdown).
@@ -366,6 +375,7 @@ function Hud.Start()
 			-- Make room for the boost timer above the rebirth bar.
 			rebirthBox.Position = UDim2.new(0.5, 0, 0, if boosted then 146 else 108)
 			topContentHeight = if boosted then 208 else 170
+			layoutChanged:Fire()
 		end
 		if boosted then
 			boostLabel.Text = "🚀 2x CASH " .. Format.Time(boost)

@@ -67,7 +67,7 @@ function Shop.Refresh()
 	local incomeNumber = if type(income) == "number" then income else 0
 	local boost = player:GetAttribute("BoostSeconds")
 	if type(boost) == "number" and boost > 0 then
-		incomeNumber /= 2
+		incomeNumber /= Config.Economy.BoostMultiplier -- rewards are worked out without the boost
 	end
 	for _, card in cards do
 		if card.IsPass and player:GetAttribute("Pass_" .. card.Key) == true then

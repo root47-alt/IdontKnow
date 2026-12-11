@@ -207,7 +207,9 @@ end
 -- Settles the rewards waiting on Roblox's answer about a pass. While the
 -- player has a purchase prompt open for it, "owned" may mean that very
 -- purchase, which must not count for rewards paid before it: the answer waits
--- for the purchase event (see MarketService.Start).
+-- for the purchase event (see MarketService.Start). That relies on the shop
+-- saying when it opens a prompt; a pass bought some other way (from the game's
+-- web page, say) still counts for them, as it did before the shop said so.
 local function settleAnswer(player: Player, key: string, owns: boolean)
 	local open = prompting[player]
 	if owns and open and open[key] then
@@ -217,6 +219,46 @@ local function settleAnswer(player: Player, key: string, owns: boolean)
 		return
 	end
 	settleTopUps(player, { [key] = owns })
+end
+
+-- Settles "owned" answers held for these passes as owned before the prompt
+-- they waited on: for a prompt Roblox never showed, or one still open when the
+-- player left.
+local function releaseHeld(player: Player, keys: { string })
+	local waiting = held[player]
+	if not waiting then
+		return
+	end
+	local answers: { [string]: boolean } = {}
+	for _, key in keys do
+		if waiting[key] then
+			waiting[key] = nil
+			answers[key] = true
+		end
+	end
+	settleTopUps(player, answers)
+end
+
+-- Roblox drops a purchase prompt asked for while another one is pending (a
+-- second Buy tapped before the first prompt shows, say) and never reports
+-- back about it. So once a prompt closes, every other prompt the shop asked
+-- for until then (all but `except`) never showed: those are closed, and an
+-- "owned" answer held for one means the player owned that pass before.
+local function closeOtherPrompts(player: Player, except: string?)
+	local open = prompting[player]
+	if not open then
+		return
+	end
+	local stale: { string } = {}
+	for other in open do
+		if other ~= except then
+			table.insert(stale, other)
+		end
+	end
+	for _, other in stale do
+		open[other] = nil
+	end
+	releaseHeld(player, stale)
 end
 
 -- Records Roblox's answer about a pass. Returns false if the pass was settled
@@ -506,9 +548,6 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 			unsavedReceipts[purchaseId] = nil
 		end
 		forgetTold(player, purchaseId)
-		if fromAd then
-			AdRewardService.ReceiptGranted(player)
-		end
 		return Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 
@@ -519,7 +558,10 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 
 	local what = grantProduct(player, data, basis, productKey)
 	Logic.RecordReceipt(data, purchaseId)
-	if not fromAd and type(receipt.CurrencySpent) == "number" then
+	if fromAd then
+		-- Before the save, so the wait is saved with the reward.
+		AdRewardService.ReceiptGranted(player)
+	elseif type(receipt.CurrencySpent) == "number" then
 		data.Stats.RobuxSpent += receipt.CurrencySpent
 	end
 	unsavedReceipts[purchaseId] = player.UserId
@@ -534,7 +576,6 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	forgetTold(player, purchaseId)
 
 	if fromAd then
-		AdRewardService.ReceiptGranted(player)
 		TycoonService.Notify(player, "Thanks for watching! You got " .. what .. "!", "reward")
 	else
 		TycoonService.Notify(player, "Thank you! You got " .. what .. "!", "reward")
@@ -567,13 +608,24 @@ function MarketService.Start()
 		open[key] = true
 	end)
 
+	-- A developer product's prompt (a cash pack) drops pass prompts asked for
+	-- while it is pending in the same way.
+	MarketplaceService.PromptProductPurchaseFinished:Connect(function(userId: number)
+		local player = Players:GetPlayerByUserId(userId)
+		if player then
+			closeOtherPrompts(player, nil)
+		end
+	end)
+
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
 		local key = passKeyById[passId]
 		if not key then
 			return
 		end
 		local open = prompting[player]
-		if open then
+		if open and open[key] then
+			-- (Not for a repeated event about a prompt that has already closed.)
+			closeOtherPrompts(player, key)
 			open[key] = nil
 		end
 		local waiting = held[player]
@@ -614,6 +666,9 @@ function MarketService.Start()
 		if unknown and unknown[key] then
 			unknown[key] = nil
 		end
+		-- Rewards paid while the purchase was being confirmed came after it, so
+		-- they are topped up for it.
+		settleTopUps(player, { [key] = true })
 		local done = thanked[player] or {}
 		thanked[player] = done
 		if done[key] then
@@ -631,15 +686,36 @@ function MarketService.Start()
 	for _, player in Players:GetPlayers() do
 		task.spawn(checkPasses, player)
 	end
+	-- A prompt still open when the player leaves never reports back. An "owned"
+	-- answer held for it counts as owned before, so a player who owned the pass
+	-- all along keeps the top-up (paid into the leave-save). If that prompt
+	-- bought the pass, rewards from before it are over-paid instead; that takes
+	-- a purchase while Roblox can't check passes and leaving before closing the
+	-- purchase message, and costs only in-game cash.
+	local function releaseAllHeld(player: Player)
+		local waiting = held[player]
+		if waiting then
+			local keys: { string } = {}
+			for key in waiting do
+				table.insert(keys, key)
+			end
+			releaseHeld(player, keys)
+		end
+		held[player] = nil
+		prompting[player] = nil
+	end
+	DataService.OnReleasing(function(player)
+		releaseAllHeld(player)
+	end)
 	Players.PlayerRemoving:Connect(function(player)
+		-- Normally done just before the leave-save (above), unless this runs first.
+		releaseAllHeld(player)
 		passChecksDone[player] = nil
 		unknownPasses[player] = nil
 		topUps[player] = nil
 		thanked[player] = nil
 		toldOnTheWay[player] = nil
 		unannounced[player] = nil
-		prompting[player] = nil
-		held[player] = nil
 		-- Anything unsaved is written by the leave-save; if that fails, Roblox
 		-- simply offers the receipt again next time.
 		for purchaseId, userId in unsavedReceipts do

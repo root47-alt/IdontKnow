@@ -35,6 +35,10 @@ local function usableSize(): Vector2
 	return Vector2.new(math.max(1, size.X), math.max(1, size.Y - inset))
 end
 
+function Components.UsableSize(): Vector2
+	return usableSize()
+end
+
 -- The scale used for HUD pieces on this screen (1 at 1280x720).
 function Components.CurrentScale(): number
 	local size = usableSize()

@@ -405,18 +405,30 @@ scenario("basic", function()
 	expect(firstGift and firstGift.Text == "OPEN!", "the first gift is open after a few minutes of play")
 	local lastGift = giftButton(#Config.Gifts)
 	expect(lastGift and string.find(lastGift.Text, "^%d+:%d%d$"), "a later gift counts down: " .. tostring(lastGift and lastGift.Text))
-	-- Worth half a minute of what the factory makes (the 2x boost left out).
-	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	-- Worth half a minute of what the factory makes, with a running 2x boost
+	-- left out. (The Income attribute includes the boost.)
 	local services = Runtime.Game().ServerScriptService.Server.Services
 	local aliceData = Runtime.Require(services.DataService).Get(alice)
-	local aliceContext = Runtime.Require(services.TycoonService).GetContext(alice)
-	local giftValue = Logic.IncomeReward(Logic.RewardIncome(aliceData, aliceContext), Config.Gifts[1].IncomeMinutes, Config.Gifts[1].Minimum)
+	local aliceTycoon = Runtime.Require(services.TycoonService)
+	local boostBefore = aliceData.BoostSeconds
+	aliceData.BoostSeconds = 600
+	Runtime.Await(function()
+		aliceTycoon.Refresh(alice)
+	end, 5)
+	Runtime.Advance(0.5)
+	local unboosted = (alice:GetAttribute("Income") or 0) / Config.Economy.BoostMultiplier
+	local giftValue = math.max(Config.Gifts[1].Minimum, math.floor(unboosted * Config.Gifts[1].IncomeMinutes * 60))
 	before = cash(alice)
 	Runtime.Click(firstGift)
 	Runtime.Advance(1)
+	local giftPaid = cash(alice) - before
+	aliceData.BoostSeconds = boostBefore
+	Runtime.Await(function()
+		aliceTycoon.Refresh(alice)
+	end, 5)
 	expect(
-		giftValue > Config.Gifts[1].Minimum and cash(alice) == before + giftValue,
-		string.format("opening a gift pays half a minute of income (%d, expected %d)", cash(alice) - before, giftValue)
+		giftValue > Config.Gifts[1].Minimum and math.abs(giftPaid - giftValue) <= 1,
+		string.format("opening a gift pays half a minute of income, without the 2x boost (%d, expected %d)", giftPaid, giftValue)
 	)
 	expect(firstGift.Text == "✓" and toastShown(alice, "Free gift"), "an opened gift is ticked off")
 	local claimGift = Runtime.Game().ReplicatedStorage.Remotes.ClaimGift
@@ -1324,6 +1336,29 @@ scenario("pass_prompts", function()
 	local function finished(player: any, passKey: string, purchased: boolean)
 		Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(player, TEST_IDS[passKey], purchased)
 	end
+	-- Taps the price of each pass in turn, in the shop opened once (quicker
+	-- than a prompt shows). True if each tap asked for its purchase prompt.
+	local function clickBuys(player: any, keys: { string }): boolean
+		Runtime.Click(menuButton(player, "Shop"))
+		Runtime.Advance(0.5)
+		local shop = panel(player, "Shop")
+		local all = true
+		for _, passKey in keys do
+			local card = shop and shop:FindFirstChild(passKey, true)
+			local price = card and findText(card, "R%$", "TextButton")
+			local count = #Runtime.Prompts
+			if price then
+				Runtime.Click(price)
+			end
+			Runtime.Advance(0.2)
+			local prompt = Runtime.Prompts[#Runtime.Prompts]
+			all = all and price ~= nil and #Runtime.Prompts == count + 1 and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS[passKey]
+		end
+		return all
+	end
+	local function bankOf(player: any): number
+		return plotOf(player):GetAttribute("Bank") or 0
+	end
 
 	-- Vera joins while Roblox can't check passes, so her offline earnings are
 	-- paid at the free rate. Roblox comes back as she buys Night Shift, and
@@ -1390,6 +1425,208 @@ scenario("pass_prompts", function()
 	)
 	expect(notified(walt, "Thank you!") == 0, "(and he isn't thanked for a purchase)")
 	Runtime.RemovePlayer(walt)
+	Runtime.PassOutageUntil = 0
+
+	-- Wade has owned Night Shift for ages too, and closes Roblox's "you already
+	-- own this" message straight away, while Roblox still can't check passes.
+	-- When it answers later, his offline earnings are topped up.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2104] = { [TEST_IDS.NightShift] = true }
+	local wade = join("Wade", 2104)
+	local wadePrompted = clickBuy(wade, "NightShift")
+	finished(wade, "NightShift", false)
+	Runtime.Advance(2)
+	local wadeWaited = notified(wade, "for your offline earnings") == 0
+	Runtime.PassOutageUntil = 0
+	Runtime.AdvanceUntil(function()
+		return wade:GetAttribute("Pass_NightShift") == true
+	end, 120)
+	Runtime.Advance(2)
+	expect(
+		wadePrompted and wadeWaited and wade:GetAttribute("Pass_NightShift") == true,
+		"(Wade's prompt closes before Roblox answers about his pass)"
+	)
+	expect(notified(wade, "for your offline earnings") == 1, "a pass owned before tops up rewards when Roblox answers after its prompt closed")
+	Runtime.RemovePlayer(wade)
+
+	-- Xena has owned Night Shift for ages as well. She taps VIP's Buy and then
+	-- Night Shift's before the first prompt shows, so Roblox shows only the VIP
+	-- one. Roblox answers about Night Shift while it is open, and she closes it:
+	-- her offline earnings are topped up for Night Shift then.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2105] = { [TEST_IDS.NightShift] = true }
+	local xena = join("Xena", 2105)
+	Runtime.Advance(nextCheck(2105) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local xenaPrompted = clickBuys(xena, { "VIP", "NightShift" })
+	Runtime.Advance(6)
+	local xenaHeld = xena:GetAttribute("Pass_NightShift") == true and notified(xena, "for your offline earnings") == 0
+	finished(xena, "VIP", false)
+	Runtime.Advance(2)
+	expect(xenaPrompted and xenaHeld, "(Roblox answers about Xena's Night Shift while she has asked for two prompts)")
+	expect(
+		notified(xena, "for your offline earnings") == 1,
+		"a pass owned before tops up rewards when Roblox showed another pass's prompt instead of its own"
+	)
+	Runtime.RemovePlayer(xena)
+
+	-- Yara does the same, but closes the VIP prompt before Roblox answers.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2106] = { [TEST_IDS.NightShift] = true }
+	local yara = join("Yara", 2106)
+	Runtime.Advance(nextCheck(2106) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local yaraPrompted = clickBuys(yara, { "VIP", "NightShift" })
+	finished(yara, "VIP", false)
+	Runtime.Advance(6)
+	expect(yaraPrompted and yara:GetAttribute("Pass_NightShift") == true, "(Roblox answers about Yara's Night Shift after the VIP prompt closed)")
+	expect(notified(yara, "for your offline earnings") == 1, "and the same when Roblox answers after the other prompt closed")
+	Runtime.RemovePlayer(yara)
+
+	-- Zoe has owned Night Shift for ages too. She taps its Buy while a cash
+	-- pack's prompt is still on its way, so Roblox drops the pass prompt.
+	-- Roblox answers about Night Shift, then the cash pack's prompt closes.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2111] = { [TEST_IDS.NightShift] = true }
+	local zoe = join("Zoe", 2111)
+	Runtime.Advance(nextCheck(2111) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local zoePrompted = clickBuy(zoe, "NightShift")
+	Runtime.Advance(6)
+	local zoeHeld = zoe:GetAttribute("Pass_NightShift") == true and notified(zoe, "for your offline earnings") == 0
+	Runtime.GetEvent(market, "PromptProductPurchaseFinished"):Fire(2111, 201, false)
+	Runtime.Advance(2)
+	expect(zoePrompted and zoeHeld, "(Roblox answers about Zoe's Night Shift while its prompt waits behind a cash pack's)")
+	expect(notified(zoe, "for your offline earnings") == 1, "a cash pack's prompt closing also tops up for a pass prompt Roblox dropped")
+	Runtime.RemovePlayer(zoe)
+
+	-- Quinn buys VIP while Roblox can't check passes, then buys Night Shift.
+	-- A repeated purchase event for VIP while the Night Shift prompt is open
+	-- doesn't count as that prompt closing: his offline earnings from before
+	-- he bought Night Shift are not topped up for it.
+	Runtime.PassOutageUntil = math.huge
+	local quinn = join("Quinn", 2112)
+	local quinnVip = clickBuy(quinn, "VIP")
+	Runtime.OwnedPasses[2112] = { [TEST_IDS.VIP] = true }
+	finished(quinn, "VIP", true)
+	Runtime.Advance(10)
+	Runtime.Advance(nextCheck(2112) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local quinnNight = clickBuy(quinn, "NightShift")
+	Runtime.OwnedPasses[2112] = { [TEST_IDS.VIP] = true, [TEST_IDS.NightShift] = true }
+	finished(quinn, "VIP", true)
+	Runtime.Advance(6)
+	local quinnHeld = quinn:GetAttribute("Pass_NightShift") == true and notified(quinn, "for your offline earnings") == 0
+	finished(quinn, "NightShift", true)
+	Runtime.Advance(5)
+	expect(quinnVip and quinnNight and quinnHeld, "(Roblox answers about Quinn's new Night Shift while its prompt is open)")
+	expect(
+		notified(quinn, "for your offline earnings") == 0 and notified(quinn, "Thank you! Night Shift is now active!") == 1,
+		"a repeated purchase event for another pass doesn't release a prompt's answer"
+	)
+	Runtime.RemovePlayer(quinn)
+
+	-- Yuri has owned Night Shift for ages too. Roblox answers while its "you
+	-- already own this" message is open, and he leaves without closing it: the
+	-- top-up is in his save.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2107] = { [TEST_IDS.NightShift] = true }
+	local yuri = join("Yuri", 2107)
+	local yuriOffline = remotesTo(yuri, "OfflineEarnings")[1].Args[1]
+	Runtime.Advance(nextCheck(2107) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local yuriPrompted = clickBuy(yuri, "NightShift")
+	Runtime.Advance(6)
+	local yuriHeld = yuri:GetAttribute("Pass_NightShift") == true and notified(yuri, "for your offline earnings") == 0
+	local yuriBank = bankOf(yuri)
+	Runtime.RemovePlayer(yuri)
+	Runtime.Advance(5)
+	local yuriSave = savedData(2107)
+	local yuriSaved = yuriSave and yuriSave.Data.Bank or 0
+	expect(yuriPrompted and yuriHeld, "(Roblox answers about Yuri's pass while his prompt is open)")
+	expect(
+		yuriSaved >= yuriBank + 10 * yuriOffline,
+		string.format("a top-up held for a prompt still open when the player leaves is saved (bank %d, saved %d)", yuriBank, yuriSaved)
+	)
+
+	-- Hal has owned 2x Cash for ages. Roblox answers about it while he has the
+	-- Night Shift prompt open: that answer isn't held for the prompt.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.OwnedPasses[2108] = { [TEST_IDS.DoubleCash] = true }
+	local hal = join("Hal", 2108)
+	Runtime.Advance(nextCheck(2108) - 4 - Runtime.Now())
+	Runtime.PassOutageUntil = 0
+	local halPrompted = clickBuy(hal, "NightShift")
+	Runtime.Advance(6)
+	expect(halPrompted and hal:GetAttribute("Pass_DoubleCash") == true, "(Roblox answers about Hal's 2x Cash while his Night Shift prompt is open)")
+	expect(notified(hal, "for your offline earnings") == 1, "an answer about another pass isn't held for an open prompt")
+	finished(hal, "NightShift", false)
+	Runtime.Advance(2)
+	expect(notified(hal, "for your offline earnings") == 1, "(and closing that prompt adds nothing)")
+	Runtime.RemovePlayer(hal)
+
+	-- Cleo owns no passes. While Roblox can't check them she closes the 2x
+	-- Cash prompt without buying, and prompts for the other passes close too,
+	-- opened without the shop (an exploit can open prompts itself). Nothing is
+	-- topped up, then or once Roblox answers.
+	Runtime.PassOutageUntil = math.huge
+	local cleo = join("Cleo", 2109)
+	local cleoPrompted = clickBuy(cleo, "DoubleCash")
+	finished(cleo, "DoubleCash", false)
+	for _, key in { "VIP", "TurboDroppers", "NightShift" } do
+		finished(cleo, key, false)
+	end
+	Runtime.Advance(5)
+	local cleoEarly = notified(cleo, "now that your passes are on")
+	Runtime.PassOutageUntil = 0
+	Runtime.Advance(130)
+	expect(cleoPrompted, "(Cleo opens a pass prompt while Roblox can't check passes)")
+	expect(
+		cleoEarly == 0 and notified(cleo, "now that your passes are on") == 0,
+		"closing pass prompts without buying tops nothing up (" .. notified(cleo, "now that your passes are on") .. ")"
+	)
+	-- Junk sent as PromptingPass is ignored.
+	local promptingPass = Runtime.Game().ReplicatedStorage.Remotes.PromptingPass
+	for _, value in { 1, true, {}, "__index", "NotAPass", string.rep("x", 1000) } do
+		Runtime.Spawn(function()
+			promptingPass:FireServer(value)
+		end, Runtime.Clients[cleo])
+	end
+	Runtime.Spawn(function()
+		promptingPass:FireServer()
+	end, Runtime.Clients[cleo])
+	Runtime.Advance(2)
+	Runtime.RemovePlayer(cleo)
+
+	-- Ann buys 2x Cash while Roblox can't check passes, and claims her daily
+	-- reward while the purchase is still being confirmed. Once it is, the
+	-- reward is topped up for 2x Cash.
+	Runtime.PassOutageUntil = math.huge
+	store["Player_2110"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	local ann = Runtime.AddPlayer({ Name = "Ann", UserId = 2110 })
+	Runtime.AdvanceUntil(function()
+		return ann:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(40)
+	Runtime.OwnedPasses[2110] = { [TEST_IDS.DoubleCash] = true }
+	finished(ann, "DoubleCash", true)
+	Runtime.Advance(1)
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local annBefore = cash(ann)
+	local claimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(ann)
+	end, 5)
+	local annPaid = cash(ann) - annBefore
+	local annWaited = ann:GetAttribute("Pass_DoubleCash") ~= true
+	Runtime.Advance(10)
+	expect(claimed and annPaid > 0 and annWaited, "(Ann claims her daily reward before her new 2x Cash is confirmed)")
+	expect(
+		ann:GetAttribute("Pass_DoubleCash") == true
+			and notified(ann, "for your daily reward") == 1
+			and cash(ann) - annBefore >= 2 * annPaid - 1,
+		string.format("a reward claimed while a purchase is being confirmed is topped up for it (paid %d, now %d)", annPaid, cash(ann) - annBefore)
+	)
+	Runtime.RemovePlayer(ann)
 	Runtime.PassOutageUntil = 0
 
 	noUnexpectedWarnings("pass_prompts", { "Could not check pass" })
@@ -1487,6 +1724,11 @@ scenario("ads", function()
 	start({ TestIds = true })
 	local game = Runtime.Game()
 	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local Format = Runtime.Require(game.ReplicatedStorage.Shared.Format)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	local store = stores[SAVE_STORE]
 	local cooldown = Config.Ads.CooldownSeconds
 	local watchAd = game.ReplicatedStorage.Remotes.WatchAd
 	local market = game:GetService("MarketplaceService")
@@ -1563,7 +1805,8 @@ scenario("ads", function()
 	local adPanel = panel(ben, "Free Cash")
 	expect(adPanel and adPanel.Visible, "it opens the Free Cash window")
 	local rewardLabel = adPanel and adPanel:FindFirstChild("Reward", true)
-	expect(rewardLabel and string.find(rewardLabel.Text, "^%+%$"), "the window says what the reward is")
+	local shownReward = rewardLabel and rewardLabel.Text or ""
+	expect(string.find(shownReward, "^%+%$"), "the window says what the reward is")
 	local watch = adPanel and adPanel:FindFirstChild("Watch", true)
 	expect(watch and string.find(watch.Text, "Watch video", 1, true), "and has a Watch video button")
 	local before = cash(ben)
@@ -1578,7 +1821,10 @@ scenario("ads", function()
 	Runtime.Advance(Runtime.AdSeconds + 2)
 	local got = receiptsFor(ben)
 	expect(#got == 1 and got[1].Decision == Enum.ProductPurchaseDecision.PurchaseGranted, "the reward is granted")
-	expect(cash(ben) >= before + 1000, "a watched video pays the Bucket of Cash")
+	-- Ben's factory makes nothing yet, so he gets the Bucket of Cash's minimum.
+	local gained = cash(ben) - before
+	expect(gained == 1000, "a watched video pays the Bucket of Cash once (" .. gained .. ")")
+	expect(shownReward == "+" .. Format.Money(gained), "exactly what the window said (" .. shownReward .. ")")
 	expect(notified(ben, "Thanks for watching! You got") == 1, "and thanks the player once")
 	expect(notified(ben, "Thank you!") == 0, "not as if it was bought")
 	local announced = 0
@@ -1645,6 +1891,26 @@ scenario("ads", function()
 	expect(notified(ben, "Thanks for watching! You got") == thanked + 1, "and thanked once")
 	local readyNow = ben:GetAttribute("AdReadyAt")
 	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts one wait")
+
+	-- Roblox says to grant from the receipt, not from how ShowRewardedVideoAdAsync
+	-- says the video ended: a reward Roblox sends for a video it reports as
+	-- anything else still counts, and starts the wait.
+	Runtime.Advance(cooldown + 10)
+	Runtime.AdResult = "InternalError"
+	Runtime.AdRewarded = true
+	readyBefore = ben:GetAttribute("AdReadyAt")
+	Runtime.Click(watch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdResult = "ShowCompleted"
+	Runtime.AdRewarded = nil
+	got = receiptsFor(ben)
+	expect(
+		#got == 4 and got[4].Decision == Enum.ProductPurchaseDecision.PurchaseGranted,
+		"a reward Roblox sends for a video it reports as not completed is granted"
+	)
+	readyNow = ben:GetAttribute("AdReadyAt")
+	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts the wait")
+	expect((DataService.Get(ben) :: any).AdReadyAt == readyNow, "in the save too")
 
 	-- Buying the same product still thanks and announces it as a purchase.
 	local decision = Runtime.Await(function()
@@ -1718,6 +1984,21 @@ scenario("ads", function()
 	)
 	Runtime.Advance(60)
 	expect(not shown(ben) and checksFor(ben) == 0, "and the button waits too")
+	-- The same when the game starts on the player's device only after the save
+	-- has loaded: the window reads the wait when it is built.
+	Runtime.RemovePlayer(ben)
+	Runtime.Advance(5)
+	ben = Runtime.AddPlayer({ Name = "Ben", UserId = 4002 })
+	Runtime.AdvanceUntil(function()
+		return ben:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(1)
+	Runtime.StartClient(ben)
+	Runtime.Advance(60)
+	expect(
+		ben:GetAttribute("AdReadyAt") == waitEnds and menuButton(ben, "Video") ~= nil and not shown(ben) and checksFor(ben) == 0,
+		"and the button waits when the game loads on the device after the save"
+	)
 	Runtime.Advance(waitEnds - (Runtime.Epoch + Runtime.Now()) + 50)
 	expect(shown(ben) and caption(ben) == "Free!", "the button is back once the wait is over")
 	Runtime.RemovePlayer(ben)
@@ -1753,6 +2034,128 @@ scenario("ads", function()
 	Runtime.RemovePlayer(fay)
 	Runtime.Advance(2)
 
+	-- Gil leaves just as his video's reward arrives (before Roblox says the
+	-- video ended), while the reward is being saved: the wait is saved too.
+	Runtime.AdAvailabilityFor[4007] = "IsAvailable"
+	local gil = Runtime.AddPlayer({ Name = "Gil", UserId = 4007, Client = true })
+	Runtime.Advance(55)
+	Runtime.Click(menuButton(gil, "Video"))
+	Runtime.Advance(0.5)
+	local gilWatch = panel(gil, "Free Cash")
+	gilWatch = gilWatch and gilWatch:FindFirstChild("Watch", true)
+	local gilCash = cash(gil)
+	Runtime.AdReceiptFirst = true
+	Runtime.Click(gilWatch)
+	Runtime.AdvanceUntil(function()
+		return cash(gil) >= gilCash + 1000
+	end, 60)
+	local gilSaving = #receiptsFor(gil) == 0
+	Runtime.RemovePlayer(gil)
+	Runtime.Advance(10)
+	Runtime.AdReceiptFirst = false
+	local gilSave = savedData(4007)
+	expect(gilSaving and gilSave and gilSave.Data.Cash >= gilCash + 1000, "(Gil leaves while his video's reward is being saved; the reward is saved)")
+	expect(gilSave and gilSave.Data.AdReadyAt > Runtime.Epoch + Runtime.Now() + cooldown - 60, "and so is the wait before his next video")
+	gil = Runtime.AddPlayer({ Name = "Gil", UserId = 4007, Client = true })
+	Runtime.AdvanceUntil(function()
+		return gil:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(1)
+	local gilAgain = invoke(gil)
+	Runtime.Advance(2)
+	expect(gilAgain.Done and gilAgain.Results[2] == false and showsFor(gil) == 0, "so when he comes back, his next video still waits")
+	Runtime.RemovePlayer(gil)
+	Runtime.Advance(2)
+
+	-- A wait saved longer than one cooldown (the setting was lowered since,
+	-- say) is cut to one cooldown, in the save too, so it doesn't start over
+	-- on every visit.
+	local farAway = Runtime.Epoch + math.floor(Runtime.Now()) + 6 * cooldown
+	store["Player_4008"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, AdReadyAt = farAway } }
+	local hugo = Runtime.AddPlayer({ Name = "Hugo", UserId = 4008, Client = true })
+	Runtime.AdvanceUntil(function()
+		return hugo:GetAttribute("DataLoaded") == true
+	end, 30)
+	Runtime.Advance(1)
+	local hugoJoined = Runtime.Epoch + Runtime.Now()
+	local hugoWait = hugo:GetAttribute("AdReadyAt")
+	expect(
+		type(hugoWait) == "number" and hugoWait <= hugoJoined + cooldown and hugoWait > hugoJoined + cooldown - 10,
+		"a wait saved longer than one cooldown is cut to one"
+	)
+	Runtime.Advance(100)
+	Runtime.RemovePlayer(hugo)
+	Runtime.Advance(5)
+	local hugoSave = savedData(4008)
+	expect(
+		hugoSave and type(hugoWait) == "number" and math.abs(hugoSave.Data.AdReadyAt - hugoWait) < 1,
+		"and saved that way, so coming back doesn't start it over"
+	)
+
+	-- Ivy's factory makes money and her 2x boost is running. The window still
+	-- says exactly what the video pays: ten minutes of income, without the boost.
+	Runtime.AdAvailabilityFor[4009] = "IsAvailable"
+	store["Player_4009"] = { Data = { Cash = 0, Rebirths = 20, Owned = { A_Dropper1 = true }, BoostSeconds = 1200 } }
+	local ivy = Runtime.AddPlayer({ Name = "Ivy", UserId = 4009, Client = true })
+	Runtime.Advance(55)
+	Runtime.Click(menuButton(ivy, "Video"))
+	Runtime.Advance(0.5)
+	local ivyPanel = panel(ivy, "Free Cash")
+	local ivyLabel = ivyPanel and ivyPanel:FindFirstChild("Reward", true)
+	local ivyShown = ivyLabel and ivyLabel.Text or ""
+	local ivyIncome = ivy:GetAttribute("Income") or 0
+	local ivyCash = cash(ivy)
+	Runtime.Click(ivyPanel and ivyPanel:FindFirstChild("Watch", true))
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	local ivyGained = cash(ivy) - ivyCash
+	local bucket = Config.Products[Config.Ads.Reward]
+	local ivyExpected = math.max(bucket.Minimum, math.floor(ivyIncome / Config.Economy.BoostMultiplier * bucket.IncomeMinutes * 60))
+	expect(
+		(ivy:GetAttribute("BoostSeconds") or 0) > 0 and ivyExpected > bucket.Minimum,
+		"(Ivy's factory makes money and her 2x boost is running: $" .. ivyIncome .. "/s)"
+	)
+	expect(
+		math.abs(ivyGained - ivyExpected) <= 1,
+		string.format("a video pays ten minutes of income, without the boost (%d, expected %d)", ivyGained, ivyExpected)
+	)
+	expect(ivyShown == "+" .. Format.Money(ivyGained), "and the window said exactly that (" .. ivyShown .. ")")
+	Runtime.RemovePlayer(ivy)
+	Runtime.Advance(2)
+
+	-- A reward that comes long after its video (more than one wait later)
+	-- starts no wait: that video's wait would be over already.
+	Runtime.AdAvailabilityFor[4010] = "IsAvailable"
+	local jon = Runtime.AddPlayer({ Name = "Jon", UserId = 4010, Client = true })
+	Runtime.Advance(55)
+	local jonWatch = panel(jon, "Free Cash")
+	jonWatch = jonWatch and jonWatch:FindFirstChild("Watch", true)
+	Runtime.Click(menuButton(jon, "Video"))
+	Runtime.Advance(0.5)
+	Runtime.AdResult = "ShowInterrupted"
+	Runtime.Click(jonWatch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdResult = "ShowCompleted"
+	expect(showsFor(jon) == 1 and jon:GetAttribute("AdReadyAt") == nil, "(Jon closes his video early: no reward and no wait)")
+	Runtime.Advance(cooldown + 10)
+	local straggler = Runtime.Await(function()
+		return market.ProcessReceipt({
+			PlayerId = 4010,
+			ProductId = 201,
+			PurchaseId = "ad-reward-jon-late",
+			CurrencySpent = 0,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+			ProductPurchaseChannel = Enum.ProductPurchaseChannel.AdReward,
+		})
+	end, 60)
+	Runtime.Advance(0.5)
+	expect(
+		straggler == Enum.ProductPurchaseDecision.PurchaseGranted and jon:GetAttribute("AdReadyAt") == nil,
+		"a reward that comes long after its video is paid and starts no wait"
+	)
+	Runtime.RemovePlayer(jon)
+	Runtime.Advance(2)
+
 	-- Leaving while a video plays.
 	Runtime.AdAvailabilityFor[4003] = "IsAvailable"
 	local cara = Runtime.AddPlayer({ Name = "Cara", UserId = 4003, Client = true })
@@ -1761,12 +2164,50 @@ scenario("ads", function()
 	caraWatch = caraWatch and caraWatch:FindFirstChild("Watch", true)
 	Runtime.Click(menuButton(cara, "Video"))
 	Runtime.Advance(0.5)
+	local caraCashBefore = cash(cara)
 	Runtime.Click(caraWatch)
 	Runtime.Advance(5)
 	expect(showsFor(cara) == 1, "Cara's video plays")
 	Runtime.RemovePlayer(cara)
 	Runtime.Advance(Runtime.AdSeconds + 5)
-	expect(#receiptsFor(cara) == 0, "leaving during a video ends it without a reward")
+	expect(#receiptsFor(cara) == 0, "(Roblox sends no reward for a video the player left)")
+	local caraSave = savedData(4003)
+	expect(
+		caraSave and caraSave.Data.Cash == caraCashBefore and #caraSave.Data.Receipts == 0,
+		"leaving during a video ends it without a reward"
+	)
+	expect(
+		caraSave and caraSave.Data.AdReadyAt > Runtime.Epoch + Runtime.Now() + cooldown - 60,
+		"but her save counts the video as watched, so its wait holds"
+	)
+	-- Roblox may still deliver that video's reward on her next visit: it is
+	-- paid, and the wait still holds.
+	cara = Runtime.AddPlayer({ Name = "Cara", UserId = 4003, Client = true })
+	Runtime.AdvanceUntil(function()
+		return cara:GetAttribute("DataLoaded") == true
+	end, 30)
+	local caraCash = cash(cara)
+	local late = Runtime.Await(function()
+		return market.ProcessReceipt({
+			PlayerId = 4003,
+			ProductId = 201,
+			PurchaseId = "ad-reward-cara-late",
+			CurrencySpent = 0,
+			CurrencyType = Enum.CurrencyType.Robux,
+			PlaceIdWherePurchased = 0,
+			ProductPurchaseChannel = Enum.ProductPurchaseChannel.AdReward,
+		})
+	end, 60)
+	Runtime.Advance(0.5)
+	local caraAgain = invoke(cara)
+	Runtime.Advance(2)
+	expect(
+		late == Enum.ProductPurchaseDecision.PurchaseGranted and cash(cara) >= caraCash + 1000,
+		"a reward Roblox delivers on the next visit is paid"
+	)
+	expect(caraAgain.Done and caraAgain.Results[2] == false and showsFor(cara) == 0, "and her next video still waits")
+	Runtime.RemovePlayer(cara)
+	Runtime.Advance(2)
 
 	-- Roblox with no ad to show at first, then one.
 	Runtime.AdAvailabilityFor[4004] = "NoFill"
@@ -1777,6 +2218,51 @@ scenario("ads", function()
 	Runtime.Advance(125)
 	expect(shown(dan) and checksFor(dan) == 2, "the button shows once Roblox has an ad (" .. checksFor(dan) .. " checks)")
 
+	-- Roblox's answer right before the video is what counts: with no ad then,
+	-- no video plays, and the player is told.
+	Runtime.Click(menuButton(dan, "Video"))
+	Runtime.Advance(0.5)
+	local danPanel = panel(dan, "Free Cash")
+	local danWatch = danPanel and danPanel:FindFirstChild("Watch", true)
+	Runtime.AdAvailabilityFor[4004] = "NoFill"
+	Runtime.Click(danWatch)
+	Runtime.Advance(1)
+	expect(showsFor(dan) == 0 and toastShown(dan, "No video is ready right now"), "with no ad right before the video, none plays and the player is told")
+	-- Roblox can also say its ad isn't ready once it comes to show it: no
+	-- reward, no wait, and the player is told.
+	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
+	Runtime.Advance(125)
+	Runtime.AdResult = "AdNotReady"
+	Runtime.Click(danWatch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdResult = "ShowCompleted"
+	expect(showsFor(dan) == 1 and #receiptsFor(dan) == 0, "(Roblox says its ad isn't ready when it comes to show it)")
+	expect(
+		dan:GetAttribute("AdReadyAt") == nil and (DataService.Get(dan) :: any).AdReadyAt <= Runtime.Epoch + Runtime.Now(),
+		"that gives no reward and starts no wait, in the save either"
+	)
+	expect(toastShown(dan, "Try again in a little while"), "and the player is told")
+	-- A video that fails to start says so, and the next try plays.
+	Runtime.AdShowError = "AdService request failed"
+	Runtime.Click(danWatch)
+	Runtime.Advance(2)
+	Runtime.AdShowError = nil
+	expect(toastShown(dan, "couldn't play"), "a video that fails to start says so")
+	Runtime.AdResult = "ShowInterrupted"
+	Runtime.Click(danWatch)
+	Runtime.Advance(Runtime.AdSeconds + 3)
+	Runtime.AdResult = "ShowCompleted"
+	expect(showsFor(dan) == 2, "and the next try plays (" .. showsFor(dan) .. " videos)")
+	-- Roblox saying it won't show this player ads after all hides the button
+	-- and closes the window.
+	Runtime.AdAvailabilityFor[4004] = "PlayerIneligible"
+	Runtime.Click(danWatch)
+	Runtime.Advance(1)
+	expect(
+		not shown(dan) and danPanel and not danPanel.Visible and showsFor(dan) == 2,
+		"Roblox saying it won't show the player ads hides the button and closes the window"
+	)
+
 	-- Roblox's ad check failing outright.
 	Runtime.AdAvailabilityError = "HTTP 500 (Internal Server Error)"
 	local eve = Runtime.AddPlayer({ Name = "Eve", UserId = 4005, Client = true })
@@ -1786,7 +2272,7 @@ scenario("ads", function()
 	Runtime.Advance(125)
 	expect(shown(eve), "and the button shows once the check works")
 
-	noUnexpectedWarnings("ads")
+	noUnexpectedWarnings("ads", { "Could not play a rewarded video ad" })
 	report("ads")
 end)
 
@@ -2000,12 +2486,14 @@ local function topHudRects(player: any, W: number): { [string]: { number } }
 	local left = top.Position.X.Scale * W + top.Position.X.Offset - top.AnchorPoint.X * top.Size.X.Offset * s
 	local upper = inset + top.Position.Y.Offset
 	local rects = {}
-	for _, name in { "Cash", "Income", "RebirthProgress" } do
+	for _, name in { "Cash", "Income", "Boost", "RebirthProgress" } do
 		local c = top[name]
-		local w, h = c.Size.X.Offset * s, c.Size.Y.Offset * s
-		local x = left + (c.Position.X.Scale * top.Size.X.Offset + c.Position.X.Offset) * s - c.AnchorPoint.X * w
-		local y = upper + (c.Position.Y.Scale * top.Size.Y.Offset + c.Position.Y.Offset) * s - c.AnchorPoint.Y * h
-		rects[name] = { x, y, x + w, y + h }
+		if c.Visible then
+			local w, h = c.Size.X.Offset * s, c.Size.Y.Offset * s
+			local x = left + (c.Position.X.Scale * top.Size.X.Offset + c.Position.X.Offset) * s - c.AnchorPoint.X * w
+			local y = upper + (c.Position.Y.Scale * top.Size.Y.Offset + c.Position.Y.Offset) * s - c.AnchorPoint.Y * h
+			rects[name] = { x, y, x + w, y + h }
+		end
 	end
 	return rects
 end
@@ -2114,24 +2602,33 @@ scenario("phone", function()
 	Runtime.RemovePlayer(keyboardTablet)
 	Runtime.Advance(2)
 
-	-- Phones from a common size down to an iPhone SE 1st generation (an iPhone 8
+	-- Phones from a large iPhone down to an iPhone SE 1st generation (an iPhone 8
 	-- or SE, a small Android): every menu button stays clear of the cash counter,
 	-- the income, the rebirth bar, the jump button, the thumbstick area, server
-	-- announcements and a stack of toasts. Checked with the usual 7 buttons and
-	-- again once the video ad button shows too.
+	-- announcements and a stack of toasts, and the announcements and toasts stay
+	-- off the top HUD. Checked with the usual 7 buttons, again once the video ad
+	-- button shows too, and with a 2x boost timer in the top HUD.
 	local TycoonService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.TycoonService)
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
 	local function apart(a: { number }, b: { number }): boolean
 		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
 	end
-	-- Where three announcements and four one-line toasts are on screen.
+	-- Where the announcements and (one-line) toasts on screen are: each list's
+	-- frames stacked down from its top (announcements) or up from its bottom.
 	local function noticeRects(player: any): { [string]: { number } }
 		local notices = gui(player).Notifications
 		local rects = {}
-		for name, info in { Announcements = { notices.Announcements, 3 * 44 + 2 * 6 }, Toasts = { notices.Toasts, 4 * 54 + 3 * 8 } } do
-			local list, height = info[1], info[2]
+		for name, info in { Announcements = { notices.Announcements, 44, 6 }, Toasts = { notices.Toasts, 54, 8 } } do
+			local list, frameHeight, gap = info[1], info[2], info[3]
+			local count = 0
+			for _, child in list:GetChildren() do
+				if child:IsA("Frame") then
+					count += 1
+				end
+			end
 			local listScale = list:FindFirstChild("AutoScale")
 			local s = if listScale then listScale.Scale else 1
-			local w, h = list.Size.X.Offset * s, height * s
+			local w, h = list.Size.X.Offset * s, math.max(0, count * frameHeight + (count - 1) * gap) * s
 			local x = list.Position.X.Scale * W + list.Position.X.Offset - list.AnchorPoint.X * w
 			local y = inset + list.Position.Y.Scale * (H - inset) + list.Position.Y.Offset - list.AnchorPoint.Y * h
 			rects[name] = { x, y, x + w, y + h }
@@ -2139,7 +2636,7 @@ scenario("phone", function()
 		return rects
 	end
 	Runtime.AdAvailability = "IsAvailable"
-	for _, size in { { 780, 360 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
+	for _, size in { { 932, 430 }, { 812, 375 }, { 780, 360 }, { 693, 320 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
 		W, H = size[1], size[2]
 		useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
 		local phone = join("Phone" .. W)
@@ -2154,12 +2651,23 @@ scenario("phone", function()
 			end, 5)
 			Runtime.Advance(0.5)
 			local buttons = menuButtonRects(phone, W, H)
-			local others = topHudRects(phone, W)
+			local hud = topHudRects(phone, W)
+			local others = table.clone(hud)
 			others.Jump = { W - 95, H - 90, W - 25, H - 20 }
 			others.Thumbstick = { 0, H / 3, 0.4 * W, H }
 			for name, rect in noticeRects(phone) do
 				others[name] = rect
-				expect(rect[1] >= 0 and rect[3] <= W, string.format("at %dx%d the %s are on screen", W, H, string.lower(name)))
+				expect(
+					rect[1] >= 0 and rect[3] <= W and rect[2] >= inset and rect[4] <= H,
+					string.format("at %dx%d the %s are on screen", W, H, string.lower(name))
+				)
+				local covered = {}
+				for hudName, hudRect in hud do
+					if not apart(rect, hudRect) then
+						table.insert(covered, hudName)
+					end
+				end
+				expect(#covered == 0, string.format("at %dx%d the %s keep off the top HUD (%s)", W, H, string.lower(name), table.concat(covered, ", ")))
 			end
 			local clashes = {}
 			local count = 0
@@ -2181,6 +2689,53 @@ scenario("phone", function()
 			return video ~= nil and video.Visible
 		end, 90)
 		checkLayout(8)
+		-- With one announcement up, a stack of toasts stays clear of it.
+		local function toastsClearOfAnnouncement(when: string)
+			Runtime.Await(function()
+				for i = 1, 4 do
+					TycoonService.Notify(phone, "Toast " .. i, "info")
+				end
+			end, 5)
+			Runtime.Advance(0.5)
+			local rects = noticeRects(phone)
+			expect(apart(rects.Announcements, rects.Toasts), string.format("at %dx%d%s toasts keep clear of an announcement", W, H, when))
+		end
+		Runtime.Advance(6)
+		Runtime.Await(function()
+			TycoonService.Announce("Someone bought VIP!")
+		end, 5)
+		Runtime.Advance(0.5)
+		toastsClearOfAnnouncement("")
+		-- A 2x boost adds its timer to the top HUD, which pushes the rebirth bar
+		-- down: announcements already on screen move down with it.
+		Runtime.Advance(6)
+		Runtime.Await(function()
+			TycoonService.Announce("Someone bought VIP!")
+		end, 5)
+		Runtime.Advance(0.5)
+		Runtime.Await(function()
+			local data = DataService.Get(phone)
+			if data then
+				data.BoostSeconds = 600
+				TycoonService.Refresh(phone)
+			end
+		end, 5)
+		Runtime.Advance(1)
+		local boostPill = gui(phone).HUD.Top:FindFirstChild("Boost")
+		expect(boostPill and boostPill.Visible, string.format("(at %dx%d the boost timer shows)", W, H))
+		local shown = noticeRects(phone).Announcements
+		local covered = {}
+		for hudName, hudRect in topHudRects(phone, W) do
+			if not apart(shown, hudRect) then
+				table.insert(covered, hudName)
+			end
+		end
+		expect(shown[4] > shown[2], string.format("(at %dx%d an announcement is up when the boost starts)", W, H))
+		expect(#covered == 0, string.format("at %dx%d an announcement up when a boost starts moves off the top HUD (%s)", W, H, table.concat(covered, ", ")))
+		toastsClearOfAnnouncement(" with a boost")
+		checkLayout(8)
+		local notices = gui(phone).Notifications
+		expect(notices.Toasts.ZIndex > notices.Announcements.ZIndex, "toasts draw over announcements where they meet")
 		Runtime.RemovePlayer(phone)
 		Runtime.Advance(2)
 	end
