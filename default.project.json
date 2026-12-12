@@ -98,7 +98,8 @@
     },
     "TextChatService": {
       "$properties": {
-        "ChatVersion": "TextChatService"
+        "ChatVersion": "TextChatService",
+        "PlatformIntegratedChat": "Disabled"
       }
     },
     "Lighting": {

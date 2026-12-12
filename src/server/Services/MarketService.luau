@@ -134,6 +134,11 @@ local REPORT_COOLDOWN = 60
 -- background checks for this long.
 local REFUSED_LOOK_DELAYS = { 10, 20 }
 local REPORT_WATCH_SECONDS = 10 * 60
+-- How often Roblox is asked again about the passes a player doesn't own: a
+-- pass bought on the game's web page or in another game's shop window turns
+-- on without rejoining. (Five passes for each player, far inside Roblox's
+-- limits.)
+local OUTSIDE_PURCHASE_SECONDS = 3 * 60
 -- A pass switched on on trust is not switched off by a "not owned" answer
 -- that comes sooner than this after the report (it may be from before it).
 local PROVISIONAL_GRACE = 15
@@ -622,6 +627,47 @@ local function checkPasses(player: Player)
 		TycoonService.Notify(player, "Roblox is slow right now: game passes you own will turn on as soon as it answers.", "info")
 	end
 	watchPasses(player)
+end
+
+-- Looks again at the passes Roblox said this player doesn't own (see
+-- OUTSIDE_PURCHASE_SECONDS). Passes that are being bought, confirmed or
+-- still waiting for their first answer have their own checks.
+local function recheckUnowned(player: Player)
+	if not passChecksDone[player] then
+		return
+	end
+	for key, info in Config.GamePasses :: { [string]: Config.GamePassInfo } do
+		local passKey = key :: TycoonService.PassKey
+		local unknown = unknownPasses[player]
+		local purchases = reported[player]
+		local buying, open = confirming[player], prompting[player]
+		if
+			info.Id == 0
+			or TycoonService.HasPass(player, passKey)
+			or (unknown and unknown[key])
+			or (purchases and purchases[key])
+			or (buying and buying[key])
+			or (open and open[key])
+		then
+			continue
+		end
+		task.spawn(function()
+			local ok, owns = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, info.Id)
+			end)
+			if not ok or owns ~= true or player.Parent ~= Players or not passChecksDone[player] then
+				return
+			end
+			-- (A purchase in the game's own shop may have started meanwhile:
+			-- its confirmation thanks the player.)
+			local nowBuying, nowReported = confirming[player], reported[player]
+			if TycoonService.HasPass(player, passKey) or (nowBuying and nowBuying[key]) or (nowReported and nowReported[key]) then
+				return
+			end
+			TycoonService.SetPass(player, passKey, true)
+			TycoonService.Notify(player, "Your " .. info.Name .. " pass is on!", "success")
+		end)
+	end
 end
 
 -- Asks Roblox whether a pass purchase the client reported is real, so a
@@ -1187,6 +1233,15 @@ function MarketService.Start()
 	-- load callback has had it read back already.
 	DataService.OnLoaded(function(player)
 		restoreOnce(player)
+	end)
+
+	task.spawn(function()
+		while true do
+			task.wait(OUTSIDE_PURCHASE_SECONDS)
+			for _, player in Players:GetPlayers() do
+				recheckUnowned(player)
+			end
+		end
 	end)
 
 	Players.PlayerAdded:Connect(startPassChecks)

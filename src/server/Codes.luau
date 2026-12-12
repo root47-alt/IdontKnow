@@ -3,7 +3,18 @@
 	Codes players can type in the Codes window. This file stays on the server, so
 	nobody can peek at codes you haven't announced yet.
 
-	Code names are not case-sensitive: write them in capital letters and digits.
+	Code names are not case-sensitive: write them in capital letters, digits
+	and _ (players can't type a code with a space or a dash in it).
+	A code that starts with a digit needs brackets and quotes:
+	    ["1000VISITS"] = { BoostSeconds = 10 * 60 },
+	(a bare 1000VISITS = ... is a mistake that stops this whole file). If this
+	file has a mistake, the game still runs, without codes: the Output window
+	in Studio says what is wrong.
+
+	Servers that are already running keep their old list: a new code works
+	everywhere once the servers have restarted (Creator Dashboard, "Restart
+	Servers for Updates").
+
 	Each code can give any of:
 	  IncomeMinutes  cash worth this many minutes of the player's income
 	  FloorShare     at least this share of their next rebirth's price (0.01 = 1%)

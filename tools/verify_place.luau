@@ -39,6 +39,17 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local StarterPlayer = game:GetService("StarterPlayer")
+
+-- Chat: the place opts out of Roblox's updated chat for now, so the VIP chat
+-- tag keeps working until Roblox makes the update compulsory (2027).
+local TextChatService = game:GetService("TextChatService")
+local chatOk, integrated = pcall(function()
+	return (TextChatService :: any).PlatformIntegratedChat
+end)
+check(
+	chatOk and integrated ~= nil and integrated.Name == "Disabled",
+	"TextChatService.PlatformIntegratedChat should be Disabled (default.project.json), is " .. tostring(integrated)
+)
 local Workspace = game:GetService("Workspace")
 local Lighting = game:GetService("Lighting")
 

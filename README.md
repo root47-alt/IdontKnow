@@ -71,7 +71,7 @@ until you create it on Roblox and paste its ID into the game's settings file.
 | 2x Cash | Doubles what the factory makes while the player plays, forever | 199 R$ |
 | Auto Collect | Cash goes straight to the wallet | 149 R$ |
 | Turbo Droppers | +50% cash from every machine (droppers drop faster too) | 129 R$ |
-| VIP | +30% cash, gold [VIP] chat tag, VIP name tag | 99 R$ |
+| VIP | +30% cash and a gold VIP name tag | 99 R$ |
 | Night Shift | 2.4 times the offline cash, for up to 12 h away (instead of 2 h) | 99 R$ |
 
 | Developer product | What it gives | Suggested price |
@@ -242,10 +242,10 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 67 unit tests (economy and prices, saving and repairing damaged
-  saves, purchases and receipts, codes, daily streaks, offline earnings, the
-  Slime Lab, Factory Orders, cash packs, events, referrals, plus a simulated
-  player who plays to rebirth 6);
+- runs 70 unit tests (economy and prices, saving and repairing damaged
+  saves, purchases and receipts, codes (also a broken one), daily streaks,
+  offline earnings, the Slime Lab, Factory Orders, cash packs, events,
+  referrals, plus a simulated player who plays to rebirth 6);
 - runs a pacing simulation (`tests/pacing.luau`): bots play 30 rebirths,
   spending their Goo well, never, in turns, on comfort first or on the
   marked row only, and with 2x Cash. The build fails if the first rebirth
@@ -260,8 +260,9 @@ doesn't run on the machine I work on. Every build:
   Starter Pack must be the best deal of all);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
-  the scripts expect them);
-- runs 50 **simulated playtests**. The real game scripts run on a stand-in for
+  the scripts expect them, no slime is hidden inside glass, no sign's text is
+  covered and no two faces of different colours meet flush and flicker);
+- runs 59 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores (outages, a save lost while loading,
   server shutdowns with saves still being written, players hopping to another
@@ -275,7 +276,11 @@ doesn't run on the machine I work on. Every build:
   or disabled one), video ads (watched, closed early, unavailable, failing to
   play, the player leaving mid-video or rejoining), a full server with a 9th
   player waiting for a plot, a launch-day rush (a full server of new players
-  redeeming codes and buying all at once), and phone and tablet screens (phones from an
+  redeeming codes and buying all at once), players standing still on their
+  collect pad or a buy button, a broken codes file, a pass bought outside the
+  game, failed saves, Studio test runs kept off the live leaderboards, and
+  phone and tablet screens (a screen whose real size arrives late, as in
+  Studio on a tablet; phones from an
   iPhone SE up to a large iPhone, also with a 2x boost running; tablets with
   and without a keyboard; a computer's game window resized while messages are
   on screen). Every playtest also checks the analytics the game reports
@@ -289,6 +294,13 @@ doesn't run on the machine I work on. Every build:
 I also drew the real interface (dumped from a simulated session) at PC and
 phone screen sizes and fixed what didn't fit: overflowing text and windows
 that were too small on phones.
+
+A Claude session on your PC also played the game in real Roblox Studio, on
+simulated phones, tablets and laptops. It found problems the stand-in can't
+show (tablets getting the phone layout, Roblox's jump button over the shop,
+clicks going through windows, two blank symbols, tanks that looked empty, a
+hidden sign, standing on the pad not collecting); they are fixed and tested
+here, and the next Studio run will confirm the fixes.
 
 What only Studio or real players can confirm: how it *feels* (movement,
 camera, sounds), how the interface looks on real phones and tablets, real

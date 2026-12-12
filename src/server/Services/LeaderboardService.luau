@@ -212,6 +212,11 @@ local function refreshBoard(board: Board)
 end
 
 local function submit(boards: { Board }, player: Player, data: Logic.PlayerData)
+	-- A test run in Studio (with API access on) would put the developer's
+	-- test numbers on the boards real players see: Studio only reads them.
+	if RunService:IsStudio() then
+		return
+	end
 	for _, board in boards do
 		local store = board.Store
 		if store then

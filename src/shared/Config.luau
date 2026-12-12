@@ -179,7 +179,9 @@ Config.GamePasses = {
 	VIP = {
 		Id = 0,
 		Name = "VIP",
-		Description = "+30% cash, a gold VIP chat tag and a VIP name tag!",
+		-- (No chat tag is promised: Roblox's chat update of 2027 ends tags
+		-- that games add to chat messages. See Controllers/Chat.)
+		Description = "+30% cash and a gold VIP name tag!",
 		Icon = "👑",
 		SuggestedPrice = 99,
 		Order = 4,

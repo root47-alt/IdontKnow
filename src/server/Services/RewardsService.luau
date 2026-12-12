@@ -16,7 +16,27 @@ local Logic = require(Shared:WaitForChild("Logic"))
 local Net = require(Shared:WaitForChild("Net"))
 
 local Services = script.Parent
-local Codes = require(Services.Parent:WaitForChild("Codes"))
+-- The code list is edited by hand, and this service is needed by most of
+-- the others: a slip in that file must switch off codes only, not the daily
+-- rewards, gifts, orders and leaderboards with them.
+local Codes: { [string]: Config.CodeReward } = {}
+do
+	local module = Services.Parent:WaitForChild("Codes")
+	local loaded, list = pcall(require, module)
+	if not loaded then
+		warn(
+			"[RewardsService] ServerScriptService > Server > Codes has a mistake in it, so NO codes work until it is fixed (the rest of the game is fine): "
+				.. tostring(list)
+				.. "  Tip: a code that starts with a digit is written with brackets and quotes, like [\"1000VISITS\"] = { ... }."
+		)
+	else
+		local problems
+		Codes, problems = Logic.CheckCodes(list)
+		for _, problem in problems do
+			warn("[RewardsService] Codes: " .. problem .. ". This code is switched off; the others work.")
+		end
+	end
+end
 local Analytics = require(Services:WaitForChild("Analytics"))
 local DataService = require(Services:WaitForChild("DataService"))
 local MarketService = require(Services:WaitForChild("MarketService"))

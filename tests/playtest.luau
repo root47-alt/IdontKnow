@@ -93,6 +93,7 @@ type StartOptions = {
 	Touch: boolean?, -- a phone or tablet (touch screen, no keyboard)
 	DisplaySize: any?, -- what GuiService.ViewportDisplaySize reports
 	Patch: ((source: string) -> string)?, -- changes Config's source before the server starts
+	Codes: string?, -- the source of the server's Codes module, in place of the game's
 }
 
 local function start(options: StartOptions?): any
@@ -126,6 +127,9 @@ local function start(options: StartOptions?): any
 		source = opts.Patch(source)
 	end
 	config.Source = source
+	if opts.Codes then
+		game.ServerScriptService.Server.Codes.Source = opts.Codes
+	end
 	Runtime.StartServer()
 	Runtime.Advance(1)
 	return game
@@ -3384,11 +3388,26 @@ scenario("fake_pass_reports", function()
 	Runtime.RemovePlayer(lars)
 
 	Runtime.Advance(math.max(0, ottoFaked + 700 - Runtime.Now()))
-	local ottoCalls = callsSince(3007, ottoFaked)
+	-- (Requests about the pass he reported: the passes he doesn't own are
+	-- also looked at every few minutes, in case one was bought on the web.)
+	local function ottoVipCalls(): number
+		local count = 0
+		for _, call in Runtime.PassCalls do
+			if call.UserId == 3007 and call.Time >= ottoFaked and call.PassId == TEST_IDS.VIP then
+				count += 1
+			end
+		end
+		return count
+	end
+	local ottoCalls = ottoVipCalls()
 	Runtime.Advance(130)
 	expect(
-		otto:GetAttribute("Pass_VIP") ~= true and ottoCalls >= 8 and ottoCalls <= 20 and callsSince(3007, ottoFaked) == ottoCalls,
-		string.format("a reported purchase Roblox never shows is looked for once a minute for ten minutes, then no longer (%d requests)", ottoCalls)
+		otto:GetAttribute("Pass_VIP") ~= true and ottoCalls >= 8 and ottoCalls <= 20 and ottoVipCalls() <= ottoCalls + 1,
+		string.format(
+			"a reported purchase Roblox never shows is looked for once a minute for ten minutes, then only with the slow check of every pass (%d requests, then %d)",
+			ottoCalls,
+			ottoVipCalls() - ottoCalls
+		)
 	)
 
 	noUnexpectedWarnings("fake_pass_reports", { "Could not check pass", "Could not confirm pass" })
@@ -6465,7 +6484,9 @@ scenario("save_version", function()
 	expect(untouched(8002) and store["Player_8002"].Lock == nil, "it is left exactly as it was, without a lock")
 	local kick = Runtime.Kicks[1]
 	expect(
-		kick ~= nil and kick.Player == p and string.find(kick.Message, "older version", 1, true) ~= nil,
+		kick ~= nil and kick.Player == p and string.find(kick.Message, "old version", 1, true) ~= nil
+			and string.find(kick.Message, "progress is safe", 1, true) ~= nil
+			and string.find(kick.Message, "rejoin", 1, true) ~= nil,
 		"the player is told this server is older and asked to rejoin"
 	)
 
@@ -7465,6 +7486,258 @@ scenario("top_ups_late_order", function()
 	Runtime.PassHangUntil[TEST_IDS.DoubleCash] = nil
 	noUnexpectedWarnings("top_ups_late_order")
 	report("top_ups_late_order")
+end)
+
+scenario("standing_still", function()
+	-- Roblox reports a touch only when contact starts. A player who stays on
+	-- the collect pad, or waits on a buy button for the cash to come in, must
+	-- still collect and buy.
+	start()
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local ada = Runtime.AddPlayer({ Name = "Ada" })
+	Runtime.Advance(5)
+	touchButton(ada, "A_Dropper1")
+	local pad = plotOf(ada).CollectPad
+	local function bank(): number
+		return plotOf(ada):GetAttribute("Bank") or 0
+	end
+
+	-- A touch in passing collects once, as before.
+	Runtime.Advance(10)
+	collect(ada)
+	local once = cash(ada)
+	Runtime.Advance(10)
+	expect(once > 0 and cash(ada) == once and bank() > 5, "a touch in passing collects once: cash then waits on the pad")
+
+	-- Standing on the pad keeps collecting.
+	Runtime.Touch(pad, ada, false, true)
+	Runtime.Advance(10)
+	local standing = cash(ada)
+	expect(standing > once + 8 and bank() < 2, string.format("a player who stays on the pad keeps collecting ($%d, then $%d)", once, standing))
+	expect(#remotesTo(ada, "CashPopup") >= 5, "with the cash popups that go with it")
+	-- A dead character collects nothing.
+	local humanoid = ada.Character:FindFirstChildOfClass("Humanoid")
+	local health = humanoid.Health
+	humanoid.Health = 0
+	Runtime.Advance(5)
+	expect(cash(ada) == standing, "but not while the character is dead")
+	humanoid.Health = health
+	Runtime.Advance(2)
+	-- Walking off stops it.
+	ada.Character:PivotTo(roblox.CFrame.new(pad.CFrame.Position + roblox.Vector3.new(0, 3, 40)))
+	Runtime.Advance(2)
+	local left = cash(ada)
+	Runtime.Advance(10)
+	expect(cash(ada) == left and bank() > 5, "walking off the pad stops it")
+	-- Walking back on without a new touch report doesn't start it again
+	-- (the server waits for Roblox to say so).
+	ada.Character:PivotTo(roblox.CFrame.new(pad.CFrame.Position + roblox.Vector3.new(0, 3, 0)))
+	Runtime.Advance(5)
+	expect(cash(ada) == left, "collecting starts with a touch Roblox reports, not with a position")
+
+	-- Someone else on Ada's pad collects nothing, however long they stand.
+	Runtime.RemovePlayer(ada)
+	Runtime.Advance(3)
+	local ben = Runtime.AddPlayer({ Name = "Ben", UserId = 8802 })
+	local cy = Runtime.AddPlayer({ Name = "Cy", UserId = 8803 })
+	Runtime.Advance(5)
+	touchButton(ben, "A_Dropper1")
+	Runtime.Advance(10)
+	Runtime.Touch(plotOf(ben).CollectPad, cy, false, true)
+	Runtime.Advance(8)
+	expect(cash(cy) == 0 and cash(ben) == 0 and (plotOf(ben):GetAttribute("Bank") or 0) > 5, "standing on someone else's pad collects nothing")
+	-- A touch reported from far away (an exploit) doesn't count as standing.
+	ben.Character:PivotTo(roblox.CFrame.new(plotOf(ben).CollectPad.CFrame.Position + roblox.Vector3.new(0, 3, 200)))
+	Runtime.Touch(plotOf(ben).CollectPad, ben, true)
+	Runtime.Advance(8)
+	expect(cash(ben) == 0, "nor does a touch reported from far away")
+
+	-- Waiting on a buy button: the machine is bought when the cash arrives.
+	local price = button(ben, "A_Dropper2"):GetAttribute("Price")
+	Runtime.Touch(button(ben, "A_Dropper2").Pad, ben, false, true)
+	Runtime.Advance(6)
+	local errors = notified(ben, "Not enough cash")
+	expect(not hasItem(ben, "A_Dropper2") and errors == 1, "a player waiting on a button they can't afford is told once (" .. errors .. ")")
+	local claimed = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(ben)
+	end, 5)
+	local had = cash(ben)
+	local bought = DataService.Get(ben).Stats.ItemsBought
+	Runtime.Advance(2)
+	expect(claimed == true and had >= price, "(Ben's daily reward covers it: $" .. had .. " for $" .. price .. ")")
+	expect(
+		hasItem(ben, "A_Dropper2") and cash(ben) == had - price and DataService.Get(ben).Stats.ItemsBought == bought + 1,
+		"the machine is bought as soon as they can afford it, without stepping off and on, and once"
+	)
+	Runtime.Advance(5)
+	expect(notified(ben, "Not enough cash") == errors and #Runtime.Kicks == 0, "with no more error messages")
+	noUnexpectedWarnings("standing_still")
+	report("standing_still")
+end)
+
+local function brokenCodes(name: string, source: string, check: (redeem: (code: string) -> (any, any)) -> ())
+	-- The code list is edited by hand. A slip in it must cost the codes (or
+	-- only the broken one), never the services that sit on top of it.
+	start({ Codes = source })
+	local remotes = Runtime.Game().ReplicatedStorage.Remotes
+	local ada = Runtime.AddPlayer({ Name = "Ada", Client = true })
+	Runtime.Advance(6)
+	expect(ada:GetAttribute("DataLoaded") == true and plotOf(ada) ~= nil, "the game starts and the player gets a factory")
+	touchButton(ada, "A_Dropper1")
+	Runtime.Advance(5)
+	collect(ada)
+	expect(hasItem(ada, "A_Dropper1") and cash(ada) > 0, "building and collecting work")
+	local daily = Runtime.Await(function()
+		return remotes.ClaimDaily.OnServerInvoke(ada)
+	end, 5)
+	expect(daily == true, "the daily reward works")
+	local orderOk = Runtime.Await(function()
+		return remotes.ClaimOrder.OnServerInvoke(ada, 0)
+	end, 5)
+	expect(orderOk == true, "Factory Orders work")
+	local boards = Runtime.Game().Workspace.Map.Leaderboards
+	expect(boards.EarnedBoard:FindFirstChild("Status", true) ~= nil, "the leaderboards are up")
+	local tried = 0
+	check(function(code: string): (any, any)
+		tried += 1
+		Runtime.Advance(2.5) -- (codes are rate-limited)
+		return Runtime.Await(function()
+			return remotes.RedeemCode.OnServerInvoke(ada, code)
+		end, 5)
+	end)
+	expect(tried > 0 and #Runtime.Errors == 0, "no script stopped with an error")
+	report(name)
+end
+
+scenario("codes_broken", function()
+	-- 1000VISITS without brackets and quotes: the whole module fails to load.
+	brokenCodes("codes_broken", "return {\n\tSLIME = { IncomeMinutes = 5 },\n\t1000VISITS = { BoostSeconds = 600 },\n}\n", function(redeem)
+		local ok, message = redeem("SLIME")
+		expect(ok == false and string.find(tostring(message), "not valid", 1, true) ~= nil, "no code works, and the player is told it isn't valid")
+		local said = false
+		for _, w in Runtime.Warnings do
+			said = said or (string.find(w, "Codes has a mistake", 1, true) ~= nil and string.find(w, '["1000VISITS"]', 1, true) ~= nil)
+		end
+		expect(said, "the Output window says the Codes file is broken and how to write such a code")
+		expect(#Runtime.Warnings == 1, "once (" .. #Runtime.Warnings .. " warnings)")
+	end)
+end)
+
+scenario("codes_bad_entry", function()
+	local source = [[
+return {
+	SLIME = { IncomeMinutes = 5, FloorShare = 0.001, CapShare = 0.1 },
+	["1000VISITS"] = { BoostSeconds = 10 * 60 },
+	["SUMMER-2027"] = { BoostSeconds = 10 * 60 },
+	GOOEY = 600,
+}
+]]
+	brokenCodes("codes_bad_entry", source, function(redeem)
+		local slime = redeem("SLIME")
+		local visits, visitsMessage = redeem("1000visits")
+		expect(slime == true, "a good code still works")
+		expect(visits == true, "a code that starts with a digit works when written with brackets and quotes: " .. tostring(visitsMessage))
+		expect(redeem("SUMMER-2027") == false and redeem("GOOEY") == false, "the two broken codes are switched off")
+		local named = 0
+		for _, w in Runtime.Warnings do
+			if string.find(w, "SUMMER-2027", 1, true) or string.find(w, '"GOOEY"', 1, true) then
+				named += 1
+			end
+		end
+		expect(named == 2 and #Runtime.Warnings == 2, "and each is named in the Output window (" .. #Runtime.Warnings .. " warnings)")
+	end)
+end)
+
+scenario("pass_bought_outside", function()
+	-- A pass bought on the game's web page while the player is in the game:
+	-- no purchase prompt, so nothing tells the server. It asks Roblox again
+	-- every few minutes about the passes the player doesn't own.
+	start({ TestIds = true })
+	local ada = Runtime.AddPlayer({ Name = "Ada", UserId = 8901 })
+	Runtime.Advance(20)
+	expect(ada:GetAttribute("Pass_VIP") ~= true and ada:GetAttribute("DataLoaded") == true, "(Ada has no passes)")
+	local before = #Runtime.PassCalls
+	Runtime.Advance(400, 0.5)
+	local quiet = #Runtime.PassCalls - before
+	expect(quiet >= 5 and quiet <= 15, "Roblox is asked again about each pass every few minutes, not more (" .. quiet .. " requests in 400 s)")
+	expect(notified(ada, "pass is on") == 0, "(nothing changes while she owns none)")
+	Runtime.OwnedPasses[8901] = { [TEST_IDS.VIP] = true }
+	local turnedOn = Runtime.AdvanceUntil(function()
+		return ada:GetAttribute("Pass_VIP") == true
+	end, 200, 0.5)
+	Runtime.Advance(1)
+	expect(turnedOn and ada:GetAttribute("VIP") == true, "a pass bought outside the game turns on within a few minutes, without rejoining")
+	expect(notified(ada, "Your VIP pass is on!") == 1, "and the player is told once")
+	local calls = #Runtime.PassCalls
+	Runtime.Advance(400, 0.5)
+	local vipAsked = 0
+	for i = calls + 1, #Runtime.PassCalls do
+		if Runtime.PassCalls[i].PassId == TEST_IDS.VIP then
+			vipAsked += 1
+		end
+	end
+	expect(vipAsked == 0 and notified(ada, "Your VIP pass is on!") == 1, "a pass that is on is not asked about again")
+	-- A Roblox outage during a re-check changes nothing.
+	Runtime.PassOutageUntil = math.huge
+	Runtime.Advance(200, 0.5)
+	expect(ada:GetAttribute("Pass_VIP") == true and ada:GetAttribute("Pass_DoubleCash") ~= true, "a failed re-check changes nothing")
+	Runtime.PassOutageUntil = 0
+	noUnexpectedWarnings("pass_bought_outside")
+	report("pass_bought_outside")
+end)
+
+scenario("save_failed_notice", function()
+	-- A save that fails while the player is playing is not silent: they are
+	-- told once, and told again when it has worked.
+	start()
+	local ada = Runtime.AddPlayer({ Name = "Ada", UserId = 8911 })
+	Runtime.Advance(5)
+	touchButton(ada, "A_Dropper1")
+	Runtime.Advance(100, 0.5) -- an autosave
+	expect(notified(ada, "couldn't be saved") == 0 and notified(ada, "saved again") == 0, "nothing is said while saving works")
+	Runtime.DataStores.FailNext = 1e9
+	Runtime.Advance(200, 0.5) -- two autosaves fail
+	expect(notified(ada, "couldn't be saved") == 1, "the player is told once that their progress couldn't be saved (" .. notified(ada, "couldn't be saved") .. ")")
+	expect(notified(ada, "keeps trying") == 1, "and that the game keeps trying")
+	Runtime.DataStores.FailNext = 0
+	Runtime.Advance(100, 0.5)
+	expect(notified(ada, "saved again") == 1 and savedData(8911).Data.Owned.A_Dropper1 == true, "and once more when it is saved")
+	Runtime.Advance(100, 0.5)
+	expect(notified(ada, "saved again") == 1 and #Runtime.Kicks == 0, "then nothing more")
+	noUnexpectedWarnings("save_failed_notice", { "Save for", "Leaderboard" })
+	report("save_failed_notice")
+end)
+
+local function studioBoards(name: string, studio: boolean)
+	-- Test runs in Studio (with API access on) use the live DataStores: they
+	-- may read the leaderboards, but must not put test numbers on them.
+	start({ Studio = studio, ApiAccess = true })
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local ada = Runtime.AddPlayer({ Name = "Ada", UserId = 8921 })
+	Runtime.Advance(5)
+	touchButton(ada, "A_Dropper1")
+	DataService.Get(ada).TotalEarned = 123456
+	Runtime.Advance(400, 0.5)
+	local earned = Runtime.DataStores.Ordered["SlimeFactory_TopEarned_v1/global"] or {}
+	if studio then
+		expect(next(earned) == nil, "a Studio test run writes nothing to the live leaderboards")
+		expect(ada:GetAttribute("SavingEnabled") == true, "(saving itself still works in Studio)")
+	else
+		expect(earned["8921"] ~= nil, "a live server puts its players on the leaderboards")
+	end
+	local boards = Runtime.Game().Workspace.Map.Leaderboards
+	expect(boards.EarnedBoard:FindFirstChild("Status", true) ~= nil, "the boards are still shown")
+	noUnexpectedWarnings(name)
+	report(name)
+end
+
+scenario("studio_boards", function()
+	studioBoards("studio_boards", true)
+end)
+
+scenario("live_boards", function()
+	studioBoards("live_boards", false)
 end)
 
 scenario("nostore", function()

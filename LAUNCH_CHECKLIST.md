@@ -99,6 +99,14 @@ allowance) and lets Roblox translate everything else.
       tells the game the pass was bought and that the player owns it, so the
       game would thank the player and announce a purchase that hasn't
       happened yet.
+- [ ] VIP gives +30% cash and a gold VIP name tag above the player. The game
+      also shows a gold [VIP] tag in chat for now, but the pass text doesn't
+      promise it, and yours shouldn't either: Roblox's chat update (every
+      game is moved over in February 2027, and it is the only chat from May
+      2027) stops games from changing chat messages. The place file opts
+      out for now (`TextChatService.PlatformIntegratedChat = Disabled`, set
+      by the build), so the tag works until then. Roblox plans chat "role
+      badges" as the replacement; add VIP there once they exist.
 - [ ] Leave **regional pricing** as Roblox sets it. The shop shows the price
       Roblox gives each player, so it always matches Roblox's purchase window.
 - [ ] Play once in Studio and look at the **Output** window. A message like
@@ -273,6 +281,19 @@ Small regular updates do better than rare big ones. Ideas that fit the game:
 - A limited-time slime colour.
 - A "Super Rebirth" for players with many rebirths.
 - More codes at player milestones (100 favorites, 1,000 visits…).
+
+**After every publish, restart the old servers**: Creator Dashboard → your
+game → *Restart Servers for Updates*. Servers that are already running keep
+the old version until they empty out, which matters most in two cases:
+
+- **New codes** only work in servers started after the publish: a player in
+  an old server is told the code is not valid.
+- **An update that raises `DATA_VERSION`** (new saved fields or items, see
+  the README): an old server won't open a save the new version has written,
+  so nothing is lost, but it sends that player away with *"The game was just
+  updated and this server is still the old version… Please rejoin"*, and
+  Roblox may put them in the same old server again. Restarting the servers
+  right after publishing ends that.
 
 Change `Config.Version` with each update. Keep the game's name the same
 every time (players search for it, and Roblox asks for a consistent name):

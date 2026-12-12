@@ -34,6 +34,9 @@ local PlotService = {}
 -- Set by TycoonService.
 PlotService.OnButtonTouched = nil :: ((player: Player, itemId: string) -> ())?
 PlotService.OnCollectTouched = nil :: ((player: Player) -> ())?
+-- The player is still standing on a buy button they touched earlier (called
+-- every STANDING_SECONDS): buys it if they can afford it by now.
+PlotService.OnButtonStanding = nil :: ((player: Player, itemId: string) -> ())?
 PlotService.OnPlotAssigned = nil :: ((player: Player) -> ())?
 
 local plots: { Plot } = {}
@@ -42,6 +45,13 @@ local waiting: { Player } = {}
 local templates: Folder
 local touchDebounce: { [Player]: { [string]: number } } = {}
 local wrongPlotNotice: { [Player]: number } = {}
+-- The pads of their own plot each player touched and may still be standing
+-- on: a buy button's item id, or COLLECT for the collect pad. Roblox only
+-- reports a touch when contact starts, so a player who stands still would
+-- otherwise never collect again, nor get the machine they are waiting for.
+local COLLECT = ""
+local standing: { [Player]: { [BasePart]: string } } = {}
+local STANDING_SECONDS = 0.75
 
 local BUTTON_COLOR = Color3.fromRGB(80, 230, 120)
 local BUTTON_RIM = Color3.fromRGB(40, 44, 60)
@@ -92,6 +102,68 @@ local function debounce(player: Player, key: string, seconds: number): boolean
 	end
 	map[key] = now
 	return true
+end
+
+-- Is the player's character standing on the pad (or hopping on it)? Stricter
+-- than nearPad: inside the pad's outline, with a little slack.
+local function onPad(player: Player, pad: BasePart): boolean
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
+		return false
+	end
+	if not pad:IsDescendantOf(workspace) then
+		return false
+	end
+	-- The pad's box in world space (pads can be turned: a round pad is a
+	-- cylinder lying on its side).
+	local cf, size = pad.CFrame, pad.Size
+	local right, up, look = cf.RightVector, cf.UpVector, cf.LookVector
+	local halfX = (math.abs(right.X) * size.X + math.abs(up.X) * size.Y + math.abs(look.X) * size.Z) / 2
+	local halfY = (math.abs(right.Y) * size.X + math.abs(up.Y) * size.Y + math.abs(look.Y) * size.Z) / 2
+	local halfZ = (math.abs(right.Z) * size.X + math.abs(up.Z) * size.Y + math.abs(look.Z) * size.Z) / 2
+	local offset = root.CFrame.Position - cf.Position
+	local slack = 1.5
+	return math.abs(offset.X) <= halfX + slack and math.abs(offset.Z) <= halfZ + slack and offset.Y >= 0 and offset.Y <= halfY + 9
+end
+
+local function standOn(player: Player, pad: BasePart, what: string)
+	local pads = standing[player]
+	if not pads then
+		pads = {}
+		standing[player] = pads
+	end
+	pads[pad] = what
+end
+
+-- Acts again for everyone still standing where they touched.
+local function checkStanding()
+	for player, pads in standing do
+		local plot = plotByPlayer[player]
+		for pad, what in pads do
+			-- (pcall: a button that was bought or cleared away is destroyed.)
+			local ok, still = pcall(function(): boolean
+				return plot ~= nil and plot.Owner == player and pad:IsDescendantOf(plot.Model) and onPad(player, pad)
+			end)
+			if not ok or not still then
+				pads[pad] = nil
+			elseif what == COLLECT then
+				local callback = PlotService.OnCollectTouched
+				if callback and debounce(player, "Collect", 0.5) then
+					callback(player)
+				end
+			else
+				local callback = PlotService.OnButtonStanding
+				if callback then
+					callback(player, what)
+				end
+			end
+		end
+		if next(pads) == nil then
+			standing[player] = nil
+		end
+	end
 end
 
 local function notifyWrongPlot(player: Player, plot: Plot)
@@ -229,6 +301,7 @@ local function makeButton(plot: Plot, item: Catalog.Item, price: number)
 			notifyWrongPlot(player, plot)
 			return
 		end
+		standOn(player, pad, item.Id)
 		if not debounce(player, item.Id, 0.6) then
 			return
 		end
@@ -378,6 +451,7 @@ local function release(player: Player)
 	plotByPlayer[player] = nil
 	touchDebounce[player] = nil
 	wrongPlotNotice[player] = nil
+	standing[player] = nil
 	local index = table.find(waiting, player)
 	if index then
 		table.remove(waiting, index)
@@ -441,6 +515,7 @@ function PlotService.Start()
 				if not player or plot.Owner ~= player or not nearPad(player, pad) then
 					return
 				end
+				standOn(player, pad, COLLECT)
 				if not debounce(player, "Collect", 0.5) then
 					return
 				end
@@ -471,6 +546,16 @@ function PlotService.Start()
 			task.spawn(onCharacterAdded, player, player.Character)
 		end
 	end
+
+	task.spawn(function()
+		while true do
+			task.wait(STANDING_SECONDS)
+			local ok, err = pcall(checkStanding)
+			if not ok then
+				warn("[PlotService] " .. tostring(err))
+			end
+		end
+	end)
 
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(release)

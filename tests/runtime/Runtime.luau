@@ -1769,7 +1769,12 @@ end
 -- Simulates the player's character stepping on a part.
 -- The player walks onto the part, which reports a touch. With fromAfar the
 -- character stays where it is (what a cheat's fake touch looks like).
-function Runtime.Touch(part: any, player: any, fromAfar: boolean?)
+-- The player's character walks onto a part and touches it. Unless `stay` is
+-- set it walks on: it ends up just beside the part (Roblox fires Touched
+-- only when contact starts, so standing still is a different thing from
+-- touching). `fromAfar`: the touch is reported without the character moving
+-- (what an exploit can do).
+function Runtime.Touch(part: any, player: any, fromAfar: boolean?, stay: boolean?)
 	local character = player.Character
 	if not character then
 		error("Touch: " .. player.Name .. " has no character", 2)
@@ -1777,11 +1782,17 @@ function Runtime.Touch(part: any, player: any, fromAfar: boolean?)
 	if not fromAfar then
 		character:PivotTo(CFrame.new(part.CFrame.Position + Vector3.new(0, 3, 0)))
 	end
+	-- (Worked out first: touching a buy button can destroy it.)
+	local reach = math.max(part.Size.X, part.Size.Y, part.Size.Z) / 2 + 4
+	local beside = part.CFrame.Position + Vector3.new(reach, 3, 0)
 	local foot = character:FindFirstChild("LeftFoot") or character.PrimaryPart
 	getEvent(part, "Touched"):FireFiltered(serverFilter, foot)
 	getEvent(part, "Touched"):FireFiltered(function(ctx)
 		return ctx ~= nil and ctx.Kind == "client" and ctx.Player == player
 	end, foot)
+	if not fromAfar and not stay then
+		character:PivotTo(CFrame.new(beside))
+	end
 end
 
 ---------------------------------------------------------------------------

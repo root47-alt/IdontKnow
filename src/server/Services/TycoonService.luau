@@ -11,6 +11,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Catalog = require(Shared:WaitForChild("Catalog"))
 local Config = require(Shared:WaitForChild("Config"))
 local Format = require(Shared:WaitForChild("Format"))
 local Logic = require(Shared:WaitForChild("Logic"))
@@ -273,6 +274,16 @@ local function onButtonTouched(player: Player, itemId: string)
 	end
 end
 
+-- Still standing on a buy button: buys it once the player can afford it,
+-- and says nothing until then (they were told when they stepped on it).
+local function onButtonStanding(player: Player, itemId: string)
+	local data = DataService.Get(player)
+	local item = Catalog.Get(itemId)
+	if data and item and Logic.IsUnlocked(data, item) and data.Cash >= Logic.ItemPrice(data.Rebirths, item) then
+		onButtonTouched(player, itemId)
+	end
+end
+
 local function onCollectTouched(player: Player)
 	local data = DataService.Get(player)
 	if not data then
@@ -402,6 +413,7 @@ function TycoonService.Start()
 
 	PlotService.OnButtonTouched = onButtonTouched
 	PlotService.OnCollectTouched = onCollectTouched
+	PlotService.OnButtonStanding = onButtonStanding
 	PlotService.OnPlotAssigned = function(player: Player)
 		local data = DataService.Get(player)
 		if data then

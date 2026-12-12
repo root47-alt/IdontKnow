@@ -64,6 +64,8 @@ type Profile = {
 	-- True for a session carried over from a stuck leave-save until its first
 	-- save lands: until then its data exists on this server only.
 	CarriedOver: boolean,
+	-- True once the player has been told that a save failed, until one lands.
+	SaveWarned: boolean,
 	LastSeenAtLoad: number,
 	LoadedAt: number,
 	-- False until the save is handed to the game. A session that never
@@ -104,7 +106,11 @@ local LOCK_WAIT_SECONDS = 70
 local CLOSE_SECONDS = 25
 
 local KICK_LOAD_FAILED = "We could not load your save right now. Please rejoin in a minute!"
-local KICK_OLD_SERVER = "This server is running an older version. Please rejoin to play the newest one!"
+-- (Roblox can send a rejoining player to the same old server again. It
+-- can't be steered from here; old servers go away when the developer
+-- restarts them after an update, see LAUNCH_CHECKLIST.md.)
+local KICK_OLD_SERVER =
+	"The game was just updated and this server is still the old version. Your progress is safe! Please rejoin. If you see this again, wait a minute and try once more."
 
 local profiles: { [Player]: Profile } = {}
 local loading: { [Player]: boolean } = {}
@@ -361,6 +367,16 @@ local function saveAsync(profile: Profile, release: boolean): (boolean, boolean)
 	profile.Saving = false
 	if not ok then
 		warn(string.format("[DataService] Save for %s failed: %s", profile.Player.Name, tostring(err)))
+		-- Say so, once: a player who knows can stay a little longer instead
+		-- of leaving right after something they care about.
+		if not release and not profile.SaveWarned and profile.Started and profile.Player.Parent == Players then
+			profile.SaveWarned = true
+			Net.Event("Notify"):FireClient(
+				profile.Player,
+				"Your progress couldn't be saved just now. The game keeps trying. You'll get a message when it is saved.",
+				"error"
+			)
+		end
 		return false, true
 	end
 	if lockLost then
@@ -372,6 +388,12 @@ local function saveAsync(profile: Profile, release: boolean): (boolean, boolean)
 		return false, false
 	end
 	profile.CarriedOver = false
+	if profile.SaveWarned then
+		profile.SaveWarned = false
+		if not release and profile.Player.Parent == Players then
+			Net.Event("Notify"):FireClient(profile.Player, "Your progress is saved again. All safe!", "success")
+		end
+	end
 	if release then
 		profile.Released = true
 	end
@@ -514,6 +536,7 @@ local function onPlayerAdded(player: Player)
 		Final = false,
 		Released = false,
 		CarriedOver = carriedOver,
+		SaveWarned = false,
 		LastSeenAtLoad = lastSeen,
 		LoadedAt = os.time(),
 		Started = false,

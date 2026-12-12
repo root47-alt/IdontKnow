@@ -1162,6 +1162,46 @@ function Logic.NormalizeCode(code: any): string?
 	return cleaned
 end
 
+-- Checks the server's code list, which is edited by hand. Returns the codes
+-- that are fine, and what is wrong with the others (one line each, for the
+-- output window): a broken code is left out, the rest keep working.
+function Logic.CheckCodes(raw: any): ({ [string]: Config.CodeReward }, { string })
+	local codes: { [string]: Config.CodeReward } = {}
+	local problems: { string } = {}
+	if type(raw) ~= "table" then
+		return codes, { "the Codes module must return the list of codes (a table)" }
+	end
+	for key, def in raw do
+		local name = tostring(key)
+		if type(key) ~= "string" or Logic.NormalizeCode(key) ~= key then
+			table.insert(problems, 'code "' .. name .. '" can\'t be typed by players: use capital letters, digits and _ only (no spaces or dashes)')
+			continue
+		end
+		if type(def) ~= "table" then
+			table.insert(problems, 'code "' .. name .. '" must be a list of rewards, like { BoostSeconds = 600 }')
+			continue
+		end
+		local sound, gives = true, false
+		for _, field in { "IncomeMinutes", "FloorShare", "CapShare", "Minimum", "BoostSeconds", "ExpiresAt" } do
+			local v = def[field]
+			if v ~= nil and not (isFiniteNumber(v) and v >= 0) then
+				table.insert(problems, 'code "' .. name .. '": ' .. field .. " must be a number")
+				sound = false
+			elseif v ~= nil and v > 0 and field ~= "ExpiresAt" and field ~= "CapShare" then
+				gives = true
+			end
+		end
+		if sound and not gives then
+			table.insert(problems, 'code "' .. name .. '" gives nothing')
+			sound = false
+		end
+		if sound then
+			codes[key] = def
+		end
+	end
+	return codes, problems
+end
+
 -- `codes` is the server's code list (ServerScriptService → Server → Codes).
 function Logic.RedeemCode(
 	data: PlayerData,

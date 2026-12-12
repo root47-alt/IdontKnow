@@ -884,6 +884,41 @@ test("Daily rewards streak, cooldown, reset and boost", function()
 	eq(wrapped, 1)
 end)
 
+test("A mistake in one code switches off that code only", function()
+	local codes, problems = Logic.CheckCodes({
+		SLIME = { IncomeMinutes = 5, FloorShare = 0.001, CapShare = 0.1 },
+		["1000VISITS"] = { BoostSeconds = 600 }, -- how to write a code that starts with a digit
+		["BAD-CODE"] = { BoostSeconds = 600 }, -- players can't type a dash
+		lower = { BoostSeconds = 600 },
+		["TWO WORDS"] = { BoostSeconds = 600 },
+		NUMBER = 5,
+		TEXT = { Minimum = "lots" },
+		NOTHING = { ExpiresAt = 5 },
+		ENDLESS = { Minimum = math.huge },
+		[7] = { BoostSeconds = 600 },
+	})
+	truthy(codes.SLIME and codes["1000VISITS"], "the good codes are kept")
+	local kept = 0
+	for _ in codes do
+		kept += 1
+	end
+	eq(kept, 2)
+	eq(#problems, 8, "each broken code is named once")
+	for _, problem in problems do
+		truthy(string.find(problem, "code \"", 1, true), problem)
+	end
+	local d = Logic.NewData(0)
+	truthy(Logic.RedeemCode(d, "1000visits", 0, 10, codes), "a code that starts with a digit can be redeemed")
+	eq(Logic.RedeemCode(d, "BAD-CODE", 0, 10, codes), nil)
+	-- Not a list at all (the module returned something else).
+	local none, why = Logic.CheckCodes("oops")
+	eq(next(none), nil)
+	eq(#why, 1)
+	-- The game's own list is clean.
+	local _, own = Logic.CheckCodes(Codes)
+	eq(#own, 0)
+end)
+
 test("Codes", function()
 	local d = Logic.NewData(0)
 	local reward = Logic.RedeemCode(d, "  slime ", 0, 10, Codes)
@@ -1536,6 +1571,9 @@ test("Monetization settings keep to Roblox's rules", function()
 	local night = Logic.OfflineEarnings(1, 1 + 2 * 3600, 1e9, true, 5)
 	near(night / free, 2.4, 1e-6, "2.4 times the offline cash for the same time away, at the cap too")
 	truthy(string.find(passes.VIP.Description, "+" .. math.floor((econ.VipMultiplier - 1) * 100 + 0.5) .. "%", 1, true), "VIP names its bonus")
+	truthy(string.find(passes.VIP.Description, "name tag", 1, true), "and its name tag")
+	-- (Roblox's 2027 chat update ends chat tags that games add.)
+	truthy(not string.find(string.lower(passes.VIP.Description), "chat", 1, true), "VIP doesn't promise a chat tag")
 	truthy(not string.find(passes.DoubleCash.Description, "ALL", 1, true), "2x Cash doesn't promise to double capped rewards")
 	truthy(Config.Offers.MinMinutesPlayed >= 5, "no offers in the first 5 minutes")
 end)
