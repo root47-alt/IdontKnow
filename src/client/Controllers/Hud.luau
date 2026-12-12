@@ -142,8 +142,12 @@ end
 -- Roblox's chat window opens top left and takes clicks over its whole area,
 -- so there the menu starts below it: at the bottom on a computer or console,
 -- and just under the chat on a big touch tablet (thumbstick bottom left).
--- Roblox lays its player list out once per session, so this runs once too.
+-- Roblox lays its player list out once per session, so this runs once too
+-- (or once more, if the first time was before the screen's size was known).
+local menuPlacedForScreen = false
+
 local function placeMenu()
+	menuPlacedForScreen = Components.ScreenKnown()
 	if isSmallTouchScreen() then
 		-- Two short rows, well above the jump button, if they fit beside the
 		-- cash counter; on narrower phones, rows of three. (The width is our
@@ -237,6 +241,18 @@ function Hud.MenuIsTopRight(): boolean
 	return menuTopRight
 end
 
+-- Whether the top left corner is free for our own interface: the menu is not
+-- there, and Roblox's chat window, which opens top left and takes every tap
+-- over its area, starts closed. Roblox starts chat closed on a small touch
+-- screen only (a phone: under 700x500); on a tablet it starts open.
+function Hud.TopLeftIsFree(): boolean
+	local camera = Workspace.CurrentCamera
+	return menuTopRight
+		and UserInputService.TouchEnabled
+		and camera ~= nil
+		and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500)
+end
+
 -- Keeps `height` unscaled pixels free under the top HUD for a banner (0 = none).
 function Hud.SetBannerHeight(height: number)
 	if bannerHeight ~= height then
@@ -288,14 +304,35 @@ function Hud.Start()
 	screen.Name = "HUD"
 	screen.ResetOnSpawn = false
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	-- Above Roblox's touch controls (its TouchGui has DisplayOrder 0): on a
+	-- phone the jump button lies over the right of our windows, and would
+	-- take the taps on what is under it.
+	screen.DisplayOrder = 1
 	screen.Parent = player:WaitForChild("PlayerGui")
 	Hud.Screen = screen
 	-- The interface is built for the screen (compact or not, the menu's
-	-- place), so wait until Roblox has sized the new ScreenGui: nothing could
-	-- be shown before that anyway. Not for ever, though: after 10 seconds it
-	-- is built with what is known, and compact windows are resized later.
+	-- place), so wait until Roblox knows the screen's size: nothing could be
+	-- shown before that anyway. When the scripts start, the camera's viewport
+	-- can still be 1x1, and the new ScreenGui then reports a placeholder size
+	-- (800x600, say) that makes every touch screen look like a phone. The
+	-- viewport is the truth: wait for it, and then for the ScreenGui to get
+	-- its own size from it. Not for ever, though: after 10 seconds the
+	-- interface is built with what is known, and put right when the size comes.
+	local placeholder = screen.AbsoluteSize
+	local early = not Components.ScreenKnown()
 	for _ = 1, 600 do
-		if screen.AbsoluteSize.X > 1 and screen.AbsoluteSize.Y > 1 then
+		if Components.ScreenKnown() then
+			break
+		end
+		RunService.RenderStepped:Wait()
+	end
+	-- (At least one frame for the new ScreenGui; longer, up to half a second,
+	-- while it still reports what it did before the viewport was known.)
+	for frame = 1, 30 do
+		local size = screen.AbsoluteSize
+		local view = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize
+		local fits = size.X > 1 and size.Y > 1 and (view == nil or (size.X <= view.X + 1 and size.Y <= view.Y + 1))
+		if frame > 1 and fits and not (early and size == placeholder) then
 			break
 		end
 		RunService.RenderStepped:Wait()
@@ -303,13 +340,19 @@ function Hud.Start()
 	-- Everything scales with the screen, so a new screen size is a new layout.
 	-- The size to follow is the ScreenGui's, not the camera's viewport: on a
 	-- phone with a notch Roblox keeps the ScreenGui inside the safe area.
-	Components.UseScreen(screen):Connect(function()
-		if menu then
+	local function onScreenChanged()
+		if menu and not menuPlacedForScreen and Components.ScreenKnown() then
+			placeMenu() -- (it was placed before the screen's size was known)
+		elseif menu then
 			sizeMenu() -- (its size on screen follows the scale; fires LayoutChanged)
 		else
 			layoutChanged:Fire()
 		end
-	end)
+	end
+	Components.UseScreen(screen):Connect(onScreenChanged)
+	if Workspace.CurrentCamera then
+		Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(onScreenChanged)
+	end
 	if Components.IsCompact() then
 		rebirthHeight = Components.TouchButton
 		topContentHeight = REBIRTH_Y + rebirthHeight
@@ -506,6 +549,34 @@ function Hud.Start()
 	local drawnRebirths: number? = nil
 	local drawnBarCash: number? = nil
 	local drawnBarPrice: number? = nil
+	-- Until the save has loaded the factory is empty and the cash reads $0,
+	-- which looks like lost progress (Roblox can take over a minute when its
+	-- data stores are slow). Say what is going on.
+	local loading = Instance.new("Frame")
+	loading.Name = "Loading"
+	loading.AnchorPoint = Vector2.new(0.5, 0.5)
+	loading.Position = UDim2.fromScale(0.5, 0.45)
+	loading.Size = UDim2.fromOffset(420, 64)
+	loading.BackgroundColor3 = Theme.Colors.Outline
+	loading.BackgroundTransparency = 0.2
+	loading.Visible = false
+	Components.Corner(loading, 20)
+	Components.AutoScale(loading)
+	Components.Label({
+		Parent = loading,
+		Text = "⏳ Loading your factory...",
+		Size = UDim2.new(1, -24, 1, 0),
+		Position = UDim2.fromOffset(12, 0),
+		TextSize = 28,
+		Fit = true,
+	})
+	loading.Parent = screen
+	local function showLoading()
+		loading.Visible = player:GetAttribute("DataLoaded") ~= true
+	end
+	player:GetAttributeChangedSignal("DataLoaded"):Connect(showLoading)
+	showLoading()
+
 	RunService.RenderStepped:Connect(function(dt)
 		local target = num("Cash")
 		local diff = target - shownCash

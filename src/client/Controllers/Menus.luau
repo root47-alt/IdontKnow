@@ -169,8 +169,8 @@ local function buildRebirth(screen: ScreenGui)
 		local cash = num("Cash")
 		local nextMult = num("NextRebirthMultiplier")
 		local current = 1 + 0.5 * rebirths
-		Components.SetText(title, string.format("Rebirth %d  ➜  %d", rebirths, rebirths + 1))
-		Components.SetText(mult, string.format("%s cash  ➜  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult)))
+		Components.SetText(title, string.format("Rebirth %d  ➡  %d", rebirths, rebirths + 1))
+		Components.SetText(mult, string.format("%s cash  ➡  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult)))
 		-- (Past the rebirths that open something, machines cost more after
 		-- each rebirth: say so before the player rebirths.)
 		Components.SetText(unlock, UNLOCKS[rebirths + 1] or "A bigger multiplier! Machines cost more too.")
@@ -426,7 +426,7 @@ local function buildLab(screen: ScreenGui)
 				Components.Recolor(button, Theme.Colors.Gray)
 			else
 				local nextText = describeUpgrade(key, level + 1)
-				local now = if level > 0 then describeUpgrade(key, level) .. "  ➜  " else "Next: "
+				local now = if level > 0 then describeUpgrade(key, level) .. "  ➡  " else "Next: "
 				-- What the next level does to the whole factory's income, so
 				-- the rows can be compared.
 				local gain = Logic.UpgradeIncomeGain(rebirths, owned, key)
@@ -635,13 +635,20 @@ local function buildDaily(screen: ScreenGui)
 	-- loads, or later in the session. Never over another window: then the "!"
 	-- on the menu button is enough.
 	local function openIfFree()
-		if player:GetAttribute("DailyReady") == true and not Components.AnyOpen() then
+		if player:GetAttribute("DailyReady") == true and not Components.AnyOpen() and not Notify.PopupShowing() then
 			panel.Open()
 		end
 	end
 	-- A brand-new player (nothing earned yet) first gets to look around and
 	-- build their free dropper: for them it opens right after that.
 	local waitingForBuild = false
+	-- (Not under a pop-up either, such as "Welcome back!": it opens when
+	-- that is closed.)
+	Notify.PopupClosed:Connect(function()
+		if not waitingForBuild then
+			openIfFree()
+		end
+	end)
 	Net.Event("ItemBuilt").OnClientEvent:Connect(function()
 		if waitingForBuild then
 			waitingForBuild = false
@@ -1235,10 +1242,15 @@ local function buildSettings(screen: ScreenGui)
 		list.Parent = c
 	end
 
+	local SETTING_WAIT = 1
 	local function toggle(key: string, label: string, order: number)
 		local button: TextButton
+		-- What the button shows is what the server has saved (the player's
+		-- attribute, which only the server sets). A click shows the new value
+		-- at once, but only until the server answers or SETTING_WAIT passes.
+		local asked: boolean? = nil
 		local function render()
-			local on = player:GetAttribute("Setting_" .. key) ~= false
+			local on = if asked ~= nil then asked else player:GetAttribute("Setting_" .. key) ~= false
 			Components.SetText(button, label .. ": " .. (if on then "ON" else "OFF"))
 			Components.Recolor(button, if on then Theme.Colors.Green else Theme.Colors.Red)
 		end
@@ -1248,14 +1260,28 @@ local function buildSettings(screen: ScreenGui)
 			Size = UDim2.new(1, -40, 0, 64),
 			TextSize = 28,
 			OnClick = function()
-				local on = player:GetAttribute("Setting_" .. key) ~= false
-				player:SetAttribute("Setting_" .. key, not on) -- instant feedback; server confirms
-				Net.Event("ChangeSetting"):FireServer(key, not on)
+				if asked ~= nil then
+					return -- (a double click: the first is still on its way)
+				end
+				local want = not (player:GetAttribute("Setting_" .. key) ~= false)
+				asked = want
+				Net.Event("ChangeSetting"):FireServer(key, want)
 				render()
+				-- No answer (the server takes one change at a time): show
+				-- what is saved again.
+				task.delay(SETTING_WAIT, function()
+					if asked == want then
+						asked = nil
+						render()
+					end
+				end)
 			end,
 		})
 		button.LayoutOrder = order
-		player:GetAttributeChangedSignal("Setting_" .. key):Connect(render)
+		player:GetAttributeChangedSignal("Setting_" .. key):Connect(function()
+			asked = nil
+			render()
+		end)
 		render()
 	end
 	if hasMusic then

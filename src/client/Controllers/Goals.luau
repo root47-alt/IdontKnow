@@ -12,10 +12,11 @@
 	    the window with every order.
 
 	Where it sits: under the rebirth bar, or in the bar's place while that is
-	hidden (a new player has no use for "Next rebirth 0%"). On phones and
-	small tablets, where the menu is top right, it goes top left beside the
-	cash counter instead: the middle of a short screen is for the game, and a
-	taller top HUD would leave no room for notices.
+	hidden (a new player has no use for "Next rebirth 0%"). On phones, where
+	the menu is top right and Roblox's chat starts closed, it goes top left
+	beside the cash counter instead: the middle of a short screen is for the
+	game, and a taller top HUD would leave no room for notices. (Not on a
+	tablet: the chat window is open there, top left, and takes the taps.)
 ]]
 
 local Players = game:GetService("Players")
@@ -465,7 +466,7 @@ function Goals.Start()
 	local function place()
 		local s = Components.CurrentScale()
 		local bar = Hud.RebirthButton
-		if Hud.MenuIsTopRight() then
+		if Hud.TopLeftIsFree() then
 			-- Top left, as wide as fits beside the cash counter.
 			local top = screen:FindFirstChild("Top")
 			local cashPill = top and top:FindFirstChild("Cash")

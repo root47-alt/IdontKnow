@@ -294,6 +294,21 @@ export type PopupExtra = {
 
 -- `extra`: a second, smaller button above the main one (the pop-up grows to
 -- hold it). Either button closes the pop-up.
+-- Pop-ups on screen now, and a signal for when the last one closes: a window
+-- that opens by itself (the daily reward) waits for that.
+local popups: { Frame } = {}
+local popupClosed = Instance.new("BindableEvent")
+Notify.PopupClosed = popupClosed.Event
+
+function Notify.PopupShowing(): boolean
+	for i = #popups, 1, -1 do
+		if popups[i].Parent == nil then
+			table.remove(popups, i)
+		end
+	end
+	return #popups > 0
+end
+
 function Notify.Popup(title: string, body: string, buttonText: string?, extra: PopupExtra?)
 	local more = if extra then 80 else 0 -- room for a longer text and the second button
 	-- On a compact screen (a phone) a taller pop-up would be shrunk to fit,
@@ -306,6 +321,12 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 		more = buttonHeight - 64
 	end
 	local frame = Instance.new("Frame")
+	local function close()
+		frame:Destroy()
+		if not Notify.PopupShowing() then
+			popupClosed:Fire()
+		end
+	end
 	frame.Name = "Popup"
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Position = UDim2.fromScale(0.5, 0.5)
@@ -347,8 +368,8 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 			TextSize = 24,
 			ZIndex = 42,
 			OnClick = function()
-				frame:Destroy()
-				extra.OnClick()
+				extra.OnClick() -- (first: a window it opens is up before PopupClosed fires)
+				close()
 			end,
 		})
 	end
@@ -361,10 +382,9 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 		Color = Theme.Colors.Green,
 		TextSize = 30,
 		ZIndex = 42,
-		OnClick = function()
-			frame:Destroy()
-		end,
+		OnClick = close,
 	})
+	table.insert(popups, frame)
 	frame.Parent = screen
 	Components.Pop(frame, 0.7, 0.25)
 end
@@ -519,6 +539,9 @@ function Notify.Start()
 				end,
 			}
 		end
+		-- Not over a window that opened by itself (the daily reward, as the
+		-- save loaded): that one comes back when this is closed.
+		Components.CloseAll()
 		Notify.Popup("Welcome back!", body, "Let's go!", extra)
 	end)
 	Net.Event("Rebirthed").OnClientEvent:Connect(function(who: Player, rebirths: number)

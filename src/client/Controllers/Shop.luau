@@ -34,6 +34,8 @@ local PRICE_TRIES = 6
 local PRICE_REOPEN_GAP = 10 -- seconds between tries started by opening the shop
 
 local priceCache: { [string]: number } = {}
+-- Items Roblox says are not on sale (a pass taken off sale, say): no price.
+local notForSale: { [string]: boolean } = {}
 local asking: { [string]: boolean } = {}
 local lastAsked: { [string]: number } = {}
 
@@ -65,7 +67,7 @@ local function fetchPrice(card: Card)
 		return
 	end
 	local cacheKey = cacheKeyOf(card)
-	if priceCache[cacheKey] or asking[cacheKey] then
+	if (priceCache[cacheKey] and not notForSale[cacheKey]) or asking[cacheKey] then
 		return
 	end
 	asking[cacheKey] = true
@@ -76,7 +78,11 @@ local function fetchPrice(card: Card)
 			local ok, info = pcall(function()
 				return MarketplaceService:GetProductInfoAsync(id, if card.IsPass then Enum.InfoType.GamePass else Enum.InfoType.Product)
 			end)
-			if ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
+			if ok and type(info) == "table" and info.IsForSale == false then
+				notForSale[cacheKey] = true
+				break
+			elseif ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
+				notForSale[cacheKey] = nil
 				priceCache[cacheKey] = info.PriceInRobux
 				break
 			end
@@ -104,6 +110,9 @@ local function priceText(card: Card): string
 	if card.Info.Id == 0 then
 		return "Soon"
 	end
+	if notForSale[cacheKeyOf(card)] then
+		return "Not on sale"
+	end
 	local price = priceCache[cacheKeyOf(card)]
 	return if price then " R$ " .. Format.Commas(price) else PRICE_UNKNOWN
 end
@@ -123,7 +132,7 @@ function Shop.Refresh()
 			Components.Recolor(card.PriceButton, Theme.Colors.Gray)
 		else
 			Components.SetText(card.PriceButton, priceText(card))
-			if card.Info.Id == 0 then
+			if card.Info.Id == 0 or notForSale[cacheKeyOf(card)] then
 				Components.Recolor(card.PriceButton, Theme.Colors.Gray)
 			else
 				Components.Recolor(card.PriceButton, Theme.Colors.Green)
@@ -157,6 +166,10 @@ local function buy(card: Card)
 	end
 	if player:GetAttribute("DataLoaded") ~= true then
 		Notify.Toast("Your save is still loading. Try again in a moment!", "info")
+		return
+	end
+	if notForSale[cacheKeyOf(card)] then
+		Notify.Toast(card.Info.Name .. " is not on sale right now.", "info")
 		return
 	end
 	if card.IsPass then

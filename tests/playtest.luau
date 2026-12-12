@@ -2105,7 +2105,7 @@ scenario("lab", function()
 	)
 	expect(
 		cashRow.Buy.Text == "🧪 " .. Logic.UpgradeCost("CashBoost", 1)
-			and cashRow.Effect.Text == "+3% cash  ➜  +6% cash  (about +2.9% income)",
+			and cashRow.Effect.Text == "+3% cash  ➡  +6% cash  (about +2.9% income)",
 		"the next level costs more and adds another 3%: " .. cashRow.Buy.Text .. ", " .. cashRow.Effect.Text
 	)
 	touchButton(zoe, "A_Dropper1")
@@ -9102,6 +9102,248 @@ local function setScreen(size: any, displaySize: any)
 	game:GetService("GuiService").ViewportDisplaySize = displaySize
 	Runtime.Advance(1)
 end
+
+-- What a check in real Roblox Studio found (the offline stand-in could not
+-- see it): when the client scripts start, the camera's viewport is 1x1 and a
+-- new ScreenGui reports a placeholder size; Roblox's own touch controls, chat
+-- window and player list lie over ours; two symbols are blank; double clicks.
+scenario("studio_screen", function()
+	start({ TestIds = true, Viewport = roblox.Vector2.new(1180, 820), Touch = true, DisplaySize = Enum.DisplaySize.Medium })
+	local game = Runtime.Game()
+	local camera = game.Workspace.CurrentCamera
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	-- Joins while the screen's size is unknown: the viewport is 1x1 and
+	-- ScreenGuis report `placeholder`. The real size comes `frames` frames
+	-- after the client's scripts start.
+	local function join(name: string, userId: number, placeholder: any, size: any, displaySize: any, frames: number): any
+		game:GetService("GuiService").ViewportDisplaySize = displaySize
+		camera.ViewportSize = roblox.Vector2.new(1, 1)
+		Runtime.PlaceholderGuiSize = placeholder
+		local player = Runtime.AddPlayer({ Name = name, UserId = userId, Client = true })
+		Runtime.Advance(frames * Runtime.FrameTime)
+		local early = gui(player):FindFirstChild("HUD")
+		expect(frames > 600 or early == nil or early:FindFirstChild("Menu") == nil, name .. ": nothing is built for the placeholder screen size")
+		camera.ViewportSize = size
+		Runtime.Advance(3)
+		return player
+	end
+	local function layout(player: any): (boolean, boolean, any)
+		local hud = gui(player).HUD
+		return hud.Menu.AnchorPoint.X == 1, hud.Goals.AnchorPoint.X == 0, panel(player, "Shop").Size
+	end
+
+	-- A phone: the menu top right, the goals strip top left (Roblox's chat
+	-- starts closed there), compact windows.
+	local phone = join("Phone", 6001, roblox.Vector2.new(706, 579), roblox.Vector2.new(780, 360), Enum.DisplaySize.Small, 2)
+	local menuRight, stripLeft, shopSize = layout(phone)
+	expect(menuRight and stripLeft and shopSize.X.Offset == 1000, string.format("a phone gets the phone layout (menu right %s, strip left %s, shop %s)", tostring(menuRight), tostring(stripLeft), tostring(shopSize)))
+	local hud = gui(phone).HUD
+	expect(hud.DisplayOrder >= 1 and gui(phone).Notifications.DisplayOrder > hud.DisplayOrder, "our interface is drawn above Roblox's touch controls (DisplayOrder 0), and notices above it")
+	Runtime.RemovePlayer(phone)
+	Runtime.Advance(2)
+
+	-- A small tablet (Roblox calls its screen small): the menu is top right
+	-- there too, but chat starts open, so the strip stays under the top HUD.
+	local small = join("SmallTablet", 6002, roblox.Vector2.new(800, 600), roblox.Vector2.new(1024, 600), Enum.DisplaySize.Small, 2)
+	menuRight, stripLeft = layout(small)
+	expect(menuRight and not stripLeft, string.format("on a small tablet the goals strip is not under Roblox's chat window (menu right %s, strip left %s)", tostring(menuRight), tostring(stripLeft)))
+	Runtime.RemovePlayer(small)
+	Runtime.Advance(2)
+
+	-- A tablet whose screen size comes very late (after the 10 seconds the
+	-- interface waits for it): the menu and the strip are put right then.
+	local late = join("LateTablet", 6004, roblox.Vector2.new(800, 600), roblox.Vector2.new(1180, 820), Enum.DisplaySize.Medium, 25 * 30)
+	menuRight, stripLeft = layout(late)
+	local lateShop = panel(late, "Shop")
+	local lateScale = lateShop.AutoScale.Scale
+	local lw, lh = lateShop.Size.X.Offset * lateScale, lateShop.Size.Y.Offset * lateScale
+	expect(
+		not menuRight and not stripLeft and lw <= 1180 * 0.96 + 0.5 and lh <= (820 - 58) * 0.94 + 0.5,
+		string.format("a tablet whose screen size comes after the interface was built still gets the menu on the left (menu right %s, strip left %s, shop %.0fx%.0f)", tostring(menuRight), tostring(stripLeft), lw, lh)
+	)
+	Runtime.RemovePlayer(late)
+	Runtime.Advance(2)
+
+	-- An iPad, with a save that is slow to load, a pass that is not on sale,
+	-- a daily reward ready and cash made while away.
+	Runtime.DataStores.Stores[SAVE_STORE] = Runtime.DataStores.Stores[SAVE_STORE] or {}
+	Runtime.DataStores.Stores[SAVE_STORE]["Player_6003"] = {
+		Data = { Cash = 5000, TotalEarned = 9000, Owned = { A_Dropper1 = true } },
+	}
+	Runtime.ProductInfo[TEST_IDS.VIP].IsForSale = false
+	Runtime.ProductInfo[TEST_IDS.VIP].PriceInRobux = nil
+	Runtime.DataStores.FailNext = 2
+	local pad = join("Tablet", 6003, roblox.Vector2.new(800, 600), roblox.Vector2.new(1180, 820), Enum.DisplaySize.Medium, 2)
+	hud = gui(pad).HUD
+	menuRight, stripLeft, shopSize = layout(pad)
+	expect(
+		not menuRight and not stripLeft and shopSize.X.Offset == 900,
+		string.format("a tablet gets the tablet layout: menu left, strip under the top HUD, standard windows (menu right %s, strip left %s, shop %s)", tostring(menuRight), tostring(stripLeft), tostring(shopSize))
+	)
+	local sw, sh = hud.AbsoluteSize.X, hud.AbsoluteSize.Y
+	local mx, my, mw, mh = menuRect(pad, sw, 820)
+	expect(my >= 58 + sh * 0.3 + 31 and mx + mw <= sw / 2, string.format("its menu is below Roblox's chat window and off its player list (%d,%d %dx%d)", mx, my, mw, mh))
+
+	-- Until the save has loaded, the screen says so.
+	local loading = hud:FindFirstChild("Loading")
+	expect(
+		pad:GetAttribute("DataLoaded") ~= true and loading ~= nil and loading.Visible and findText(loading, "Loading your factory", nil) ~= nil,
+		"while the save is loading the screen says the factory is loading"
+	)
+	Runtime.DataStores.FailNext = 0
+	Runtime.AdvanceUntil(function()
+		return pad:GetAttribute("DataLoaded") == true
+	end, 120)
+	Runtime.Advance(3)
+	expect(pad:GetAttribute("DataLoaded") == true and not loading.Visible, "and stops saying so once it has")
+
+	-- The daily reward opened by itself. "Welcome back!" then takes its
+	-- place, and the daily reward comes back when that is closed.
+	local daily = panel(pad, "Daily")
+	local notices = gui(pad).Notifications
+	expect(daily.Visible and notices:FindFirstChild("Popup") == nil, "the daily reward opens by itself")
+	Runtime.Await(function()
+		game.ReplicatedStorage.Remotes.OfflineEarnings:FireClient(pad, 12_345, 3 * 3600)
+	end, 5)
+	Runtime.Advance(0.6)
+	local popup = notices:FindFirstChild("Popup")
+	expect(popup ~= nil and not daily.Visible, "Welcome back! does not open over the daily reward")
+	if popup then
+		Runtime.Click(findText(popup, "Let's go!", "TextButton"))
+	end
+	Runtime.Advance(0.6)
+	expect(notices:FindFirstChild("Popup") == nil and daily.Visible, "and the daily reward is back when it is closed")
+
+	-- Roblox's player list is hidden while a window is open (it lies over
+	-- the close button), and back after.
+	expect(Runtime.CoreGuiOff.PlayerList == true, "Roblox's player list is hidden while a window is open")
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Advance(0.6)
+	local shop = panel(pad, "Shop")
+	expect(shop.Visible and not daily.Visible and Runtime.CoreGuiOff.PlayerList == true, "and stays hidden when another window takes its place")
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(0.6)
+	expect(not shop.Visible and Runtime.CoreGuiOff.PlayerList == nil, "and is back when the window closes")
+
+	-- A double click on a menu button opens the window; it does not open it
+	-- and close it again.
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Advance(0.1)
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Advance(0.6)
+	expect(shop.Visible, "a double (or triple) click on a menu button leaves the window open")
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Advance(0.6)
+	expect(not shop.Visible, "a click later closes it")
+	Runtime.Click(menuButton(pad, "Shop"))
+	Runtime.Advance(0.6)
+
+	-- A pass that is not on sale has no green price button, and a click on
+	-- it does not ask Roblox to sell it.
+	local vip = shop:FindFirstChild("VIP", true)
+	local vipButton = vip and vip:FindFirstChildWhichIsA("TextButton", true)
+	local autoCard = shop:FindFirstChild("AutoCollect", true)
+	local autoButton = autoCard and autoCard:FindFirstChildWhichIsA("TextButton", true)
+	expect(
+		vipButton ~= nil and vipButton.Text == "Not on sale" and autoButton ~= nil and autoButton.Text == " R$ 99" and vipButton.BackgroundColor3 ~= autoButton.BackgroundColor3,
+		string.format("a pass that is not on sale says so, on a button that is not green ('%s')", tostring(vipButton and vipButton.Text))
+	)
+	local prompts = #Runtime.Prompts
+	if vipButton then
+		Runtime.Click(vipButton)
+	end
+	Runtime.Advance(0.5)
+	expect(#Runtime.Prompts == prompts, "and a click on it opens no purchase")
+
+	-- Every window has an invisible button under its content, so a click on
+	-- the window never reaches what is behind it (the goals strip, the menu).
+	local windows, open = 0, {}
+	for _, child in hud:GetChildren() do
+		if child:IsA("Frame") and string.sub(child.Name, -5) == "Panel" then
+			windows += 1
+			local sink = child:FindFirstChild("Sink")
+			local header = child:FindFirstChild("Header")
+			if
+				not (
+					sink
+					and sink:IsA("TextButton")
+					and sink.Text == ""
+					and sink.BackgroundTransparency == 1
+					and not sink.AutoButtonColor
+					and sink.Size == roblox.UDim2.fromScale(1, 1)
+					and sink.ZIndex >= child.ZIndex
+					and header
+					and sink.ZIndex < header.ZIndex
+				)
+			then
+				table.insert(open, child.Name)
+			end
+		end
+	end
+	expect(windows >= 9 and #open == 0, string.format("every window takes the clicks on it (%d windows; without: %s)", windows, table.concat(open, ", ")))
+	Runtime.Click(shop.Header.Close)
+	Runtime.Advance(0.6)
+
+	-- A setting shows what the server has saved, also after a double click.
+	Runtime.Click(menuButton(pad, "Settings"))
+	Runtime.Advance(0.6)
+	local settings = panel(pad, "Settings")
+	local sounds = findText(settings, "Sounds", "TextButton")
+	expect(sounds ~= nil and string.find(sounds.Text, ": ON", 1, true) ~= nil, "(the Sounds setting starts ON)")
+	Runtime.Click(sounds)
+	expect(string.find(sounds.Text, ": OFF", 1, true) ~= nil, "a click on a setting shows the new value at once")
+	Runtime.Click(sounds)
+	Runtime.Advance(2)
+	local saved = DataService.Get(pad).Settings.Sounds
+	expect(
+		saved == false and pad:GetAttribute("Setting_Sounds") == false and string.find(sounds.Text, ": OFF", 1, true) ~= nil,
+		string.format("after a double click the setting shows what the server saved (saved %s, shows '%s')", tostring(saved), sounds.Text)
+	)
+	Runtime.Click(sounds)
+	Runtime.Advance(2)
+	expect(DataService.Get(pad).Settings.Sounds == true and string.find(sounds.Text, ": ON", 1, true) ~= nil, "and a click later turns it on again")
+	Runtime.Click(settings.Header.Close)
+	Runtime.Advance(0.6)
+
+	-- Text that Roblox translates is fitted to its box again: the translation
+	-- can be longer than the English.
+	local gifts = panel(pad, "Gifts")
+	local line = findText(gifts, "Play to open gifts", "TextLabel")
+	Runtime.Click(menuButton(pad, "Gifts"))
+	Runtime.Advance(0.6)
+	local english = line.TextSize
+	line.LocalizedText = string.rep("Spiele, um Geschenke zu öffnen! ", 8)
+	Runtime.Advance(0.5)
+	local translated = line.TextSize
+	line.LocalizedText = line.Text
+	Runtime.Advance(0.5)
+	expect(translated < english and line.TextSize == english, string.format("a longer translation is fitted to the label (size %d, in English %d)", translated, english))
+	Runtime.Click(gifts.Header.Close)
+
+	-- No symbol Roblox's fonts draw as a blank: the arrow U+279C and the
+	-- bucket U+1FAA3 (seen in Studio).
+	local blank = {}
+	local function look(where: string, text: string)
+		if string.find(text, utf8.char(0x279C), 1, true) or string.find(text, utf8.char(0x1FAA3), 1, true) then
+			table.insert(blank, where .. " '" .. text .. "'")
+		end
+	end
+	for _, d in gui(pad):GetDescendants() do
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			look(d.Name, d.Text)
+		end
+	end
+	for _, d in game:GetDescendants() do
+		if d:IsA("LuaSourceContainer") then
+			look(d:GetFullName(), if string.find(d.Source, utf8.char(0x279C), 1, true) then utf8.char(0x279C) elseif string.find(d.Source, utf8.char(0x1FAA3), 1, true) then utf8.char(0x1FAA3) else "")
+		end
+	end
+	expect(#blank == 0 and Config.Products.CashSmall.Icon == utf8.char(0x1F9FA), string.format("no text or script uses the two symbols Roblox draws blank (%s)", table.concat(blank, "; ")))
+	noUnexpectedWarnings("studio_screen", { "Load attempt" })
+	report("studio_screen")
+end)
 
 scenario("phone", function()
 	-- A small landscape phone screen: the UI must still build without errors.

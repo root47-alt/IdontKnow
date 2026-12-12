@@ -217,9 +217,18 @@ test("Config passes and products are well formed", function()
 		truthy(not orders["p" .. info.Order], "duplicate pass order " .. key)
 		orders["p" .. info.Order] = true
 	end
+	-- Roblox's fonts draw these two as a blank (seen in Studio): the arrow
+	-- U+279C and the bucket U+1FAA3.
+	local function drawn(key: string, icon: string)
+		truthy(not string.find(icon, utf8.char(0x279C), 1, true) and not string.find(icon, utf8.char(0x1FAA3), 1, true), key .. "'s icon is blank on Roblox")
+	end
+	for key, info in Config.GamePasses do
+		drawn(key, info.Icon)
+	end
 	for key, info in Config.Products do
 		truthy(type(info.Id) == "number" and info.Name ~= "", key)
 		truthy(info.IncomeMinutes or info.BoostSeconds, key .. " grants nothing")
+		drawn(key, info.Icon)
 	end
 	for code in Codes do
 		eq(Logic.NormalizeCode(code), code, "code keys must be upper-case alphanumerics")

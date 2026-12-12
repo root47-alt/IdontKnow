@@ -4,6 +4,7 @@
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
 local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -34,14 +35,28 @@ local registered: { [UIScale]: { Fit: Vector2? } } = {}
 -- The game's main ScreenGui (see Components.UseScreen).
 local mainScreen: ScreenGui? = nil
 
+-- The camera's viewport, once Roblox knows the screen's size. When the client
+-- scripts start it can still be 1x1, and a ScreenGui then reports a size that
+-- has nothing to do with the screen (800x600, or another placeholder; seen in
+-- Studio), so until the viewport is real no size is known at all.
+local function viewport(): Vector2?
+	local camera = Workspace.CurrentCamera
+	if camera and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1 then
+		return camera.ViewportSize
+	end
+	return nil
+end
+
 -- Screen space we can draw in. That is the size of our ScreenGui: Roblox keeps
 -- it below its top bar and, on phones with a notch or rounded corners, inside
 -- the safe area, which the camera's viewport knows nothing about. Until the
--- ScreenGui has a size: the viewport minus Roblox's top bar.
+-- ScreenGui has a size that can be the screen's (see viewport): the viewport
+-- minus Roblox's top bar.
 local function usableSize(): Vector2
-	if mainScreen then
+	local view = viewport()
+	if mainScreen and view then
 		local size = mainScreen.AbsoluteSize
-		if size.X > 1 and size.Y > 1 then
+		if size.X > 1 and size.Y > 1 and size.X <= view.X + 1 and size.Y <= view.Y + 1 then
 			return size
 		end
 	end
@@ -131,11 +146,7 @@ end
 
 -- Whether the screen's size is known yet (right after joining it can be 1x1).
 function Components.ScreenKnown(): boolean
-	if mainScreen and mainScreen.AbsoluteSize.X > 1 and mainScreen.AbsoluteSize.Y > 1 then
-		return true
-	end
-	local camera = Workspace.CurrentCamera
-	return camera ~= nil and camera.ViewportSize.X > 1 and camera.ViewportSize.Y > 1
+	return viewport() ~= nil
 end
 
 -- Names the ScreenGui whose size is the space we can draw in, and keeps every
@@ -144,6 +155,11 @@ function Components.UseScreen(screen: ScreenGui): RBXScriptSignal
 	mainScreen = screen
 	local changed = screen:GetPropertyChangedSignal("AbsoluteSize")
 	changed:Connect(updateScales)
+	-- (The viewport can become real without the ScreenGui's size changing.)
+	local camera = Workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScales)
+	end
 	updateScales()
 	return changed
 end
@@ -330,7 +346,13 @@ function Components.FitText(label: TextLabel | TextButton, enlargedOnly: boolean
 		local width = math.floor(absolute.X / scale + 0.5)
 		local fixed = label.Size.Y.Scale == 0 and label.Size.Y.Offset > 0
 		local height = if fixed then label.Size.Y.Offset else math.floor(absolute.Y / scale + 0.5)
-		local key = string.format("%s\0%d\0%d\0%d", label.Text, width, height, preferred)
+		-- What is drawn: Roblox's automatic translation changes it without
+		-- changing Text.
+		local okShown, translated = pcall(function()
+			return label.LocalizedText
+		end)
+		local text = if okShown and type(translated) == "string" and translated ~= "" then translated else label.Text
+		local key = string.format("%s\0%d\0%d\0%d", text, width, height, preferred)
 		if key == lastKey then
 			return -- e.g. a window opening animation: same box, only the scale changed
 		end
@@ -338,7 +360,7 @@ function Components.FitText(label: TextLabel | TextButton, enlargedOnly: boolean
 		local frame = Vector2.new(if label.TextWrapped then width else 100000, 100000)
 		local size = maxSize
 		while size > MIN_FIT_TEXT do
-			local bounds = TextService:GetTextSize(label.Text, size, label.Font, frame)
+			local bounds = TextService:GetTextSize(text, size, label.Font, frame)
 			if bounds.X <= width + 1 and bounds.Y <= height + 1 then
 				break
 			end
@@ -349,6 +371,9 @@ function Components.FitText(label: TextLabel | TextButton, enlargedOnly: boolean
 	label:GetPropertyChangedSignal("Text"):Connect(update)
 	label:GetPropertyChangedSignal("AbsoluteSize"):Connect(update)
 	label:GetAttributeChangedSignal("FitRefresh"):Connect(update)
+	pcall(function()
+		label:GetPropertyChangedSignal("LocalizedText"):Connect(update)
+	end)
 	update()
 end
 
@@ -629,6 +654,25 @@ function Components.OpenPanelBox(): PanelBox?
 	}
 end
 
+-- Roblox's player list opens top right, over a window's close button when a
+-- few players are in the server, and takes the clicks. So it is hidden while
+-- a window is open, and shown again after (if it was showing).
+local playerListWasOn: boolean? = nil
+
+local function hidePlayerList(hide: boolean)
+	pcall(function()
+		if hide then
+			if playerListWasOn == nil then
+				playerListWasOn = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList)
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+			end
+		elseif playerListWasOn ~= nil then
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, playerListWasOn)
+			playerListWasOn = nil
+		end
+	end)
+end
+
 -- A centred window with a coloured header and a close button. On a compact
 -- screen the header and the close button are bigger (see Components.IsCompact).
 function Components.Panel(screen: ScreenGui, title: string, color: Color3, size: Vector2): Panel
@@ -652,6 +696,17 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	Components.Corner(holder, 20)
 	Components.Stroke(holder, 4)
 	Components.AutoScale(holder, { Fit = size })
+
+	-- A click on the window must not reach a button behind it (the goals
+	-- strip, the menu): an invisible button under the window's content takes it.
+	local sink = Instance.new("TextButton")
+	sink.Name = "Sink"
+	sink.Text = ""
+	sink.AutoButtonColor = false
+	sink.BackgroundTransparency = 1
+	sink.Size = UDim2.fromScale(1, 1)
+	sink.ZIndex = 20
+	sink.Parent = holder
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
@@ -700,6 +755,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 		holder.Visible = false
 		if openPanel == panel then
 			openPanel = nil
+			hidePlayerList(false)
 			panelChanged:Fire()
 		end
 	end
@@ -709,6 +765,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 			openPanel.Close()
 		end
 		openPanel = panel
+		hidePlayerList(true)
 		holder.Visible = true
 		Components.Pop(holder, 0.85, 0.18)
 		if onOpen then
@@ -747,7 +804,19 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	return panel
 end
 
+-- A double click (or a double tap) on the button of a window means "open it",
+-- not "open it and close it again": a second toggle of the same window right
+-- after the first is ignored.
+local TOGGLE_GAP = 0.4
+local lastToggle: { [Panel]: number } = {}
+
 function Components.Toggle(panel: Panel)
+	local now = os.clock()
+	local last = lastToggle[panel]
+	if last and now - last < TOGGLE_GAP then
+		return
+	end
+	lastToggle[panel] = now
 	if panel.IsOpen() then
 		panel.Close()
 	else

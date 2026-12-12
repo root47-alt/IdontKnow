@@ -1008,6 +1008,8 @@ end
 -- (pixels cut off the left, right and bottom) makes the simulated screen such
 -- a phone. The camera's ViewportSize stays the whole screen, as in Roblox.
 Runtime.SafeInsets = { Left = 0, Right = 0, Bottom = 0 }
+-- What a ScreenGui reports while the viewport is still 1x1 (nil: 0x0).
+Runtime.PlaceholderGuiSize = nil :: any
 local TOP_BAR = 58
 local screenGuis: { any } = {}
 
@@ -1020,6 +1022,11 @@ local function screenGuiSize(): any
 		if okCamera and camera then
 			size = camera.ViewportSize
 		end
+	end
+	-- Until Roblox knows the screen's size (viewport 1x1), a ScreenGui reports
+	-- a placeholder size: 800x600, say (seen in Studio).
+	if Runtime.PlaceholderGuiSize and size.X <= 1 and size.Y <= 1 then
+		return Runtime.PlaceholderGuiSize
 	end
 	local insets = Runtime.SafeInsets
 	return Vector2.new(math.max(0, size.X - insets.Left - insets.Right), math.max(0, size.Y - TOP_BAR - insets.Bottom))
@@ -2515,9 +2522,16 @@ roblox.implementMethod("Debris", "AddItem", function(_debris, item, lifetime)
 	end)
 end)
 
-roblox.implementMethod("StarterGui", "SetCoreGuiEnabled", function() end)
-roblox.implementMethod("StarterGui", "GetCoreGuiEnabled", function()
-	return true
+-- Which of Roblox's own interface pieces are switched off (by name), and
+-- every change asked for, in order.
+Runtime.CoreGuiOff = {} :: { [string]: boolean }
+Runtime.CoreGuiCalls = {} :: { { Type: string, Enabled: boolean } }
+roblox.implementMethod("StarterGui", "SetCoreGuiEnabled", function(_service, coreType: any, enabled: boolean)
+	Runtime.CoreGuiOff[coreType.Name] = if enabled then nil else true
+	table.insert(Runtime.CoreGuiCalls, { Type = coreType.Name, Enabled = enabled })
+end)
+roblox.implementMethod("StarterGui", "GetCoreGuiEnabled", function(_service, coreType: any)
+	return Runtime.CoreGuiOff[coreType.Name] ~= true
 end)
 roblox.implementMethod("StarterGui", "SetCore", function() end)
 roblox.implementMethod("StarterGui", "GetCore", function()
