@@ -10,6 +10,7 @@ local process = require("@lune/process")
 local roblox = require("@lune/roblox")
 
 local Harness = require("../tests/harness")
+local Visuals = require("./lib/Visuals")
 local Catalog = Harness.Shared("Catalog")
 
 local path = process.args[1] or "build/SlimeFactoryTycoon.rbxl"
@@ -251,6 +252,70 @@ for _, root in { map, plots } do
 	end
 end
 check(spawns >= 1, "the map needs at least one SpawnLocation")
+
+---------------------------------------------------------------------------
+-- How it looks: mistakes that only show in Roblox itself (tools/lib/Visuals).
+-- The whole map, plus every item standing where it is built on plot 1.
+---------------------------------------------------------------------------
+
+local visualEntries: { any } = {}
+local function addEntries(root: any, owner: string, transform: any?)
+	for _, d in root:GetDescendants() do
+		if d:IsA("BasePart") then
+			table.insert(visualEntries, {
+				Part = d,
+				CFrame = if transform then transform * d.CFrame else d.CFrame,
+				Owner = owner,
+			})
+		end
+	end
+end
+if map then
+	addEntries(map, "Map")
+end
+local plot1 = plots and plots:FindFirstChild("Plot1")
+local plot1Origin = plot1 and plot1:FindFirstChild("Origin")
+if plot1 and plot1Origin and templates then
+	addEntries(plot1, "Plot1")
+	for _, item in Catalog.Items do
+		local template = templates:FindFirstChild(item.Id)
+		if template then
+			addEntries(template, item.Id, plot1Origin.CFrame)
+		end
+	end
+end
+check(#visualEntries >= 500, "the look checks found too few parts (" .. #visualEntries .. ")")
+local visualProblems = 0
+for _, list in {
+	Visuals.HiddenInGlass(visualEntries),
+	Visuals.CoveredSigns(visualEntries),
+	Visuals.CoplanarFaces(visualEntries),
+} do
+	for _, problem in list do
+		visualProblems += 1
+		check(false, problem)
+	end
+end
+
+-- The Neon Sign hangs on the back wall: its text must face into the factory
+-- (towards the gate), where players stand.
+local neonSign = templates and templates:FindFirstChild("NeonSign")
+local signGuis = 0
+if neonSign and plot1Origin then
+	for _, d in neonSign:GetDescendants() do
+		if d:IsA("SurfaceGui") then
+			signGuis += 1
+			local entry = { Part = d.Parent, CFrame = plot1Origin.CFrame * d.Parent.CFrame }
+			local inward = plot1Origin.CFrame:VectorToWorldSpace(roblox.Vector3.new(0, 0, 1))
+			local normal = Visuals.FaceNormal(entry, d)
+			check(
+				normal.X * inward.X + normal.Y * inward.Y + normal.Z * inward.Z > 0.99,
+				"the Neon Sign's text faces away from the factory floor"
+			)
+		end
+	end
+end
+check(signGuis >= 1, "the Neon Sign has no text")
 
 for _, name in { "Atmosphere", "Bloom", "ColorCorrection", "SunRays" } do
 	child(Lighting, name)

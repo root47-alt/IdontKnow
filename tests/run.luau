@@ -2587,6 +2587,64 @@ test("An order finished before a rebirth and claimed after it is not lost", func
 	end
 end)
 
+test("Look checks: slime hidden in glass, covered sign text and flickering faces are caught", function()
+	local B = require("../tools/lib/Build")
+	local Visuals = require("../tools/lib/Visuals")
+	local V3, CF, Enum = B.Vector3, B.CFrame, B.Enum
+	local function entries(model: any, transform: any?): { any }
+		local list = {}
+		for _, d in model:GetDescendants() do
+			if d:IsA("BasePart") then
+				table.insert(list, { Part = d, CFrame = if transform then transform * d.CFrame else d.CFrame, Owner = "Test" })
+			end
+		end
+		return list
+	end
+	-- Anywhere on the map, turned: plots face eight ways.
+	local turned = CF.new(40, 3, -20) * CF.Angles(0, math.rad(45), 0)
+
+	-- 1. A tank: see-through slime inside glass is hidden, opaque slime is not.
+	local tank = B.model(nil, "Tank")
+	B.cylinder(tank, CF.new(0, 5, 0), 4, 4, B.Palette.Glass, { Name = "Glass", Material = Enum.Material.Glass, Transparency = 0.5 })
+	local slime = B.cylinder(tank, CF.new(0, 4.6, 0), 3, 3.4, B.Palette.Slime, { Name = "Slime", Transparency = 0.1 })
+	eq(#Visuals.HiddenInGlass(entries(tank, turned)), 1)
+	slime.Transparency = 0
+	eq(#Visuals.HiddenInGlass(entries(tank, turned)), 0)
+
+	-- 2. A sign: a plate or a ball in front of the text is caught, and one
+	-- behind the board or beside the text is fine.
+	local sign = B.model(nil, "Sign")
+	local board = B.box(sign, CF.new(0, 10, 0), V3.new(20, 4, 0.6), B.Palette.Darker, { Name = "Board" })
+	B.surfaceText(board, Enum.NormalId.Back, "HELLO", nil, { Padding = 0.1 })
+	local plate = B.box(sign, CF.new(0, 10, 0.35), V3.new(20.6, 4.6, 0.1), B.Palette.Pink, { Name = "Plate" })
+	eq(#Visuals.CoveredSigns(entries(sign, turned)), 1)
+	plate.CFrame = CF.new(0, 10, -0.35)
+	eq(#Visuals.CoveredSigns(entries(sign, turned)), 0)
+	local orb = B.ball(sign, CF.new(8.5, 10, 0), 2.4, B.Palette.Slime, { Name = "Orb" })
+	eq(#Visuals.CoveredSigns(entries(sign, turned)), 1, "(a ball over the last letter)")
+	orb.CFrame = CF.new(8.5, 13, 0)
+	eq(#Visuals.CoveredSigns(entries(sign, turned)), 0)
+	local guiEntry = entries(sign, turned)[1]
+	local normal = Visuals.FaceNormal(guiEntry, board:FindFirstChildOfClass("SurfaceGui"))
+	local back = turned:VectorToWorldSpace(V3.new(0, 0, 1))
+	truthy((normal - back).Magnitude < 1e-4, "the Back face looks along the part's +Z")
+
+	-- 3. Flush faces of two colours flicker. Not when they look the same,
+	-- when one stands proud, or when the shared face is buried in a third part.
+	local gate = B.model(nil, "Gate")
+	local pillar = B.box(gate, CF.new(0, 4.6, 3.9), V3.new(1.8, 9.2, 1.8), B.Palette.Dark, { Name = "Pillar" })
+	local top = B.box(gate, CF.new(0, 9.9, 0), V3.new(3.4, 1.8, 9.6), B.Palette.White, { Name = "Top" })
+	eq(#Visuals.CoplanarFaces(entries(gate, turned)), 1)
+	pillar.Color = top.Color
+	eq(#Visuals.CoplanarFaces(entries(gate, turned)), 0, "(same look)")
+	pillar.Color = B.rgb(B.Palette.Dark)
+	top.Size = V3.new(3.4, 1.8, 9.9)
+	eq(#Visuals.CoplanarFaces(entries(gate, turned)), 0, "(the top overhangs)")
+	top.Size = V3.new(3.4, 1.8, 9.6)
+	B.box(gate, CF.new(0, 9, 5.8), V3.new(4, 4, 2), B.Palette.Stone, { Name = "Cover" })
+	eq(#Visuals.CoplanarFaces(entries(gate, turned)), 0, "(buried)")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

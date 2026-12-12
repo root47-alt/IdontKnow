@@ -78,10 +78,11 @@ local function buildLine(item: any): any
 		Material = Enum.Material.Glass,
 		Transparency = 0.45,
 	})
+	-- Opaque: Roblox does not draw see-through parts behind Glass, so slime
+	-- with any Transparency would leave the bottle looking empty.
 	B.cylinder(m, at(sx, 11.6, z), 3.4, 3.8, P.Slime, {
 		Name = "BottleSlime",
 		Material = Enum.Material.Neon,
-		Transparency = 0.15,
 		CanCollide = false,
 	})
 	B.cylinder(m, at(sx, 14.7, z), 0.9, 2.2, P.Dark, { Name = "BottleCap" })
@@ -120,10 +121,10 @@ local function buildDropper(item: any): any
 		Material = Enum.Material.Glass,
 		Transparency = 0.5,
 	})
+	-- Opaque, or the Glass around it hides it (see the seller's bottle).
 	B.cylinder(m, at(x, 15.7, z), 3.2, 3.6, slime, {
 		Name = "TankSlime",
 		Material = Enum.Material.Neon,
-		Transparency = 0.1,
 		CanCollide = false,
 	})
 	B.cylinder(m, at(x, 18.5, z), 0.6, 4.6, P.Dark, { Name = "TankCap" })
@@ -154,7 +155,9 @@ local function buildUpgrader(item: any): any
 			Material = Enum.Material.Neon,
 		})
 	end
-	local top = B.box(m, at(x, 9.9, z), Vector3.new(3.4, 1.8, 9.6), P.White, { Name = "Top" })
+	-- A little wider than the pillars (their outer faces are 9.6 apart): flush
+	-- faces of two colours flicker.
+	local top = B.box(m, at(x, 9.9, z), Vector3.new(3.4, 1.8, 9.9), P.White, { Name = "Top" })
 	B.box(m, at(x, 8.85, z), Vector3.new(2.6, 0.3, 7.6), glow, { Name = "Strip", Material = Enum.Material.Neon })
 	local field = B.box(m, at(x, 5.9, z), Vector3.new(0.35, 5.6, 6), glow, {
 		Name = "Field",
@@ -250,20 +253,23 @@ local function buildMegaVat(item: any): any
 	B.cylinder(m, at(px, 0.4, pz), 0.8, 9.5, P.Dark, { Name = "Base" })
 	B.cylinder(m, at(px, 4, pz), 6.6, 8.2, P.White, { Name = "Vat" })
 	B.cylinder(m, at(px, 7.4, pz), 0.5, 8.8, P.Dark, { Name = "Rim" })
-	local brew = B.cylinder(m, at(px, 7.2, pz), 0.4, 7.4, purple, {
+	-- The brew stands just proud of the rim, which is a solid disc: any lower
+	-- and the rim covers it like a lid.
+	local brew = B.cylinder(m, at(px, 7.55, pz), 0.4, 7.4, purple, {
 		Name = "Brew",
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 	})
 	for i = 0, 2 do
 		local a = math.rad(i * 120)
-		B.ball(m, at(px + math.cos(a) * 2, 7.6, pz + math.sin(a) * 2), 1.2 + i * 0.3, B.lighten(purple, 0.3), {
+		B.ball(m, at(px + math.cos(a) * 2, 7.9, pz + math.sin(a) * 2), 1.2 + i * 0.3, B.lighten(purple, 0.3), {
 			Name = "Bubble",
 			Material = Enum.Material.Neon,
 			CanCollide = false,
 		})
 	end
-	B.box(m, at(px, 9.8, pz), Vector3.new(0.6, 5, 0.6), P.StoneDark, { Name = "Paddle" })
+	-- Thinner than the crossbar it hangs from, so their faces are not flush.
+	B.box(m, at(px, 9.8, pz), Vector3.new(0.4, 5, 0.4), P.StoneDark, { Name = "Paddle" })
 	B.box(m, at(px, 12.4, pz), Vector3.new(6, 0.6, 0.6), P.Dark, { Name = "Crossbar" })
 	for _, side in { -1, 1 } do
 		B.box(m, at(px + side * 3, 10, pz), Vector3.new(0.6, 5, 0.6), P.Dark, { Name = "Support" })
@@ -482,10 +488,10 @@ local function buildTanks(item: any): any
 			Material = Enum.Material.Glass,
 			Transparency = 0.55,
 		})
+		-- Opaque, or the Glass around it hides it (see the seller's bottle).
 		B.cylinder(m, at(x, 5.8, z), 9, 5.8, c, {
 			Name = "TankSlime",
 			Material = Enum.Material.Neon,
-			Transparency = 0.15,
 			CanCollide = false,
 		})
 		B.cylinder(m, at(x, 13.2, z), 0.8, 7.4, P.Dark, { Name = "TankTop" })
@@ -534,8 +540,10 @@ end
 
 local function buildNeonSign(item: any): any
 	local m = newTemplate(item)
-	local board = B.box(m, at(0, 11.5, -57.6), Vector3.new(32, 5, 0.6), P.Darker, { Name = "SignBoard" })
-	B.box(m, at(0, 11.5, -57.25), Vector3.new(32.6, 5.6, 0.1), P.Pink, {
+	-- The text is on the board's Back face, which looks into the factory. The
+	-- pink glow is a rim behind the board: in front, it covered the text.
+	local board = B.box(m, at(0, 11.5, -57.5), Vector3.new(32, 5, 0.6), P.Darker, { Name = "SignBoard" })
+	B.box(m, at(0, 11.5, -57.85), Vector3.new(32.6, 5.6, 0.1), P.Pink, {
 		Name = "SignGlow",
 		Material = Enum.Material.Neon,
 		CanCollide = false,

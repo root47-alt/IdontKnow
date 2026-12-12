@@ -96,7 +96,9 @@ local function buildPlot(parent: any, i: number): any
 	-- Entrance arch with the owner's name.
 	for _, side in { -1, 1 } do
 		B.box(m, at(side * (gap + 1), 6.5, 59), Vector3.new(2, 13, 2), P.Purple, { Name = "ArchPillar" })
-		B.ball(m, at(side * (gap + 1), 13.6, 59), 2.4, P.Slime, { Name = "ArchOrb", Material = Enum.Material.Neon })
+		-- On top of the sign's ends. Lower, they stood in front of the first
+		-- and last letters of the owner's name.
+		B.ball(m, at(side * (gap + 1), 17.1, 59), 2.4, P.Slime, { Name = "ArchOrb", Material = Enum.Material.Neon })
 	end
 	local beam = B.box(m, at(0, 14.5, 59), Vector3.new(gap * 2 + 6, 3.4, 1.4), P.Darker, { Name = "ArchSign" })
 	ownerSign(beam, Enum.NormalId.Back)
