@@ -91,9 +91,28 @@ allowance) and lets Roblox translate everything else.
 ## 3. Turn on earning (20 minutes)
 
 - [ ] Create the 5 **game passes** and 5 **developer products** listed in
-      README.md (suggested prices are there). Paste each ID into Config, then
-      publish again. The **Starter Pack** is a developer product like the
-      others (99 R$): the game itself sells it once per player.
+      README.md (suggested prices are there) and put their IDs into Config.
+      The **Starter Pack** is a developer product like the others (99 R$):
+      the game itself sells it once per player.
+      There are two ways:
+  - **Fast path, one command** (needs Lune and the project folder):
+    1. Make an API key at <https://create.roblox.com/dashboard/credentials>
+       with `game-pass:read`, `game-pass:write`, `developer-product:read`
+       and `developer-product:write`, limited to this experience.
+    2. Copy the universe ID (Creator Dashboard → ⋯ on the game's tile →
+       Copy Universe ID).
+    3. In a terminal, in the project folder, set the key
+       (PowerShell: `$env:ROBLOX_API_KEY = "paste-the-key-here"`,
+       bash: `export ROBLOX_API_KEY="paste-the-key-here"`), then run
+       `lune run tools/create_store_items.luau YOUR_UNIVERSE_ID`. Add
+       `--dry-run` first to see what it would do.
+    4. Rebuild the place with Rojo (`tools/build.sh`), or paste the
+       `Id = …,` lines the tool prints into Studio's Config. Publish again.
+
+    Running it twice is safe: items that already exist are reused. You can
+    delete the API key afterwards.
+  - **By hand:** create each item on the Creator Dashboard, paste each ID
+    into Config, then publish again.
 - [ ] Leave **Free Trials** off for these passes for now (it is a switch on
       each pass, off by default for new passes). When a trial starts, Roblox
       tells the game the pass was bought and that the player owns it, so the

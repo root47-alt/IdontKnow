@@ -1,0 +1,598 @@
+--[[
+	Creates the game's passes and developer products on Roblox (through Open
+	Cloud) and writes their IDs into src/shared/Config.luau, instead of
+	creating ten items by hand and copying ten IDs.
+
+	    lune run tools/create_store_items.luau <universeId> [--dry-run]
+
+	Run it from the project folder, after the game has been published once.
+	The API key comes from the ROBLOX_API_KEY environment variable (it is never
+	printed or written anywhere). Make one at
+	https://create.roblox.com/dashboard/credentials with these scopes, for this
+	experience only: game-pass:read, game-pass:write, developer-product:read
+	and developer-product:write.
+
+	An item that already exists on the experience under the same name is used
+	as it is, so running the tool again creates nothing twice. Items whose Id
+	is already set in Config are left alone.
+
+	--dry-run         say what would be created or reused; change nothing
+	--config <path>   the Config file to read and write (for tests)
+	--store <folder>  where the item pictures are (default: store)
+	--base-url <url>  the API to talk to (for tests; default: Roblox)
+]]
+
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local net = require("@lune/net")
+local process = require("@lune/process")
+local serde = require("@lune/serde")
+local task = require("@lune/task")
+
+type Kind = {
+	Label: string, -- "game pass"
+	Section: string, -- the table in Config
+	Path: string, -- after /universes/<id>/
+	ListField: string, -- the list in a "list" answer
+	IdField: string, -- the ID in an item
+	Scope: string, -- "game-pass"
+	ImageFolder: string, -- under the store folder
+	Wait: number, -- seconds between creating two items (Roblox's rate limit)
+}
+
+type Item = {
+	Kind: Kind,
+	Key: string,
+	Name: string,
+	Description: string,
+	Price: number,
+	Order: number,
+	Id: number,
+	Status: string, -- what happened to it, for the summary
+}
+
+local PASSES: Kind = {
+	Label = "game pass",
+	Section = "GamePasses",
+	Path = "game-passes/v1/universes/%s/game-passes",
+	ListField = "gamePasses",
+	IdField = "gamePassId",
+	Scope = "game-pass",
+	ImageFolder = "passes",
+	Wait = 0.25, -- 5 a second allowed
+}
+local PRODUCTS: Kind = {
+	Label = "developer product",
+	Section = "Products",
+	Path = "developer-products/v2/universes/%s/developer-products",
+	ListField = "developerProducts",
+	IdField = "productId",
+	Scope = "developer-product",
+	ImageFolder = "products",
+	Wait = 0.4, -- 3 a second allowed
+}
+
+local MAX_IMAGE_BYTES = 5 * 1024 * 1024
+local KEY_PAGE = "https://create.roblox.com/dashboard/credentials"
+
+-- Stops with a message. (Errors here are for the person running the tool:
+-- no stack trace.)
+local function fail(message: string): never
+	print("")
+	print("STOPPED: " .. message)
+	return process.exit(1)
+end
+
+---------------------------------------------------------------------------
+-- Arguments
+---------------------------------------------------------------------------
+
+local universeId: string? = nil
+local dryRun = false
+local configPath = "src/shared/Config.luau"
+local storeFolder = "store"
+local baseUrl = "https://apis.roblox.com"
+
+do
+	local args = process.args
+	local i = 1
+	while i <= #args do
+		local arg = args[i]
+		if arg == "--dry-run" then
+			dryRun = true
+		elseif arg == "--config" or arg == "--store" or arg == "--base-url" then
+			local value = args[i + 1]
+			if not value then
+				fail(arg .. " needs a value.")
+			end
+			if arg == "--config" then
+				configPath = value
+			elseif arg == "--store" then
+				storeFolder = value
+			else
+				baseUrl = (string.gsub(value, "/+$", ""))
+			end
+			i += 1
+		elseif string.match(arg, "^%d+$") and not universeId then
+			universeId = arg
+		else
+			fail(
+				"Don't know what to do with '"
+					.. arg
+					.. "'.\nUsage: lune run tools/create_store_items.luau <universeId> [--dry-run]"
+			)
+		end
+		i += 1
+	end
+end
+
+if not universeId then
+	fail(
+		"Which experience? Give its universe ID:\n"
+			.. "    lune run tools/create_store_items.luau <universeId> [--dry-run]\n"
+			.. "Find it on the Creator Dashboard: the ... menu on your game's tile, then Copy Universe ID."
+	)
+end
+if not fs.isFile(configPath) then
+	fail("Can't find " .. configPath .. ". Run this from the project folder (the one with README.md in it).")
+end
+
+local apiKey = process.env.ROBLOX_API_KEY
+if apiKey == "" then
+	apiKey = nil
+end
+if apiKey then
+	apiKey = (string.gsub(apiKey, "^%s+", ""))
+	apiKey = (string.gsub(apiKey :: string, "%s+$", ""))
+end
+if not apiKey and not dryRun then
+	fail(
+		"No API key. Make one at "
+			.. KEY_PAGE
+			.. " and put it in the ROBLOX_API_KEY environment variable:\n"
+			.. '    PowerShell:  $env:ROBLOX_API_KEY = "paste-the-key-here"\n'
+			.. '    bash:        export ROBLOX_API_KEY="paste-the-key-here"'
+	)
+end
+
+---------------------------------------------------------------------------
+-- The items, from Config
+---------------------------------------------------------------------------
+
+local function loadConfig(): any
+	local source = fs.readFile(configPath)
+	local ok, result = pcall(function()
+		return luau.load(source, { debugName = configPath, environment = { script = {} } })()
+	end)
+	if not ok or type(result) ~= "table" then
+		fail("Could not read " .. configPath .. ": " .. tostring(result))
+	end
+	return result
+end
+
+local function itemsOf(config: any, kind: Kind): { Item }
+	local list: { Item } = {}
+	local section = config[kind.Section]
+	if type(section) ~= "table" then
+		fail(configPath .. " has no Config." .. kind.Section .. ".")
+	end
+	for key, info in section do
+		local price = info.SuggestedPrice
+		if type(info.Name) ~= "string" or type(price) ~= "number" or price < 1 or price % 1 ~= 0 then
+			fail(string.format("Config.%s.%s needs a Name and a whole-number SuggestedPrice.", kind.Section, key))
+		end
+		table.insert(list, {
+			Kind = kind,
+			Key = key,
+			Name = info.Name,
+			Description = if type(info.Description) == "string" then info.Description else "",
+			Price = price,
+			Order = if type(info.Order) == "number" then info.Order else 0,
+			Id = if type(info.Id) == "number" then info.Id else 0,
+			Status = "",
+		})
+	end
+	table.sort(list, function(a, b)
+		if a.Order ~= b.Order then
+			return a.Order < b.Order
+		end
+		return a.Key < b.Key
+	end)
+	return list
+end
+
+---------------------------------------------------------------------------
+-- Talking to Roblox
+---------------------------------------------------------------------------
+
+local function urlFor(kind: Kind, rest: string): string
+	return baseUrl .. "/" .. string.format(kind.Path, universeId :: string) .. rest
+end
+
+local function shorten(text: string): string
+	text = string.gsub(text, "%s+", " ")
+	return if #text > 300 then string.sub(text, 1, 300) .. "..." else text
+end
+
+-- One request, tried again a few times when Roblox says "too many requests"
+-- or has a hiccup. Stops with a clear message on anything else that fails.
+local function call(
+	kind: Kind,
+	method: string,
+	url: string,
+	doing: string,
+	headers: { [string]: string }?,
+	body: string?
+): any
+	local all: { [string]: string } = { ["x-api-key"] = apiKey :: string }
+	for name, value in headers or {} do
+		all[name] = value
+	end
+	local response
+	for attempt = 1, 4 do
+		local ok, result = pcall(net.request, { url = url, method = method, headers = all, body = body })
+		if not ok then
+			if attempt == 4 then
+				fail("Could not reach Roblox while " .. doing .. ": " .. shorten(tostring(result)))
+			end
+			task.wait(attempt * 2)
+			continue
+		end
+		response = result
+		local status = response.statusCode
+		if status ~= 429 and status < 500 then
+			break
+		end
+		if attempt == 4 then
+			break
+		end
+		local after = tonumber(response.headers["retry-after"])
+		task.wait(math.clamp(after or attempt * 2, 1, 30))
+	end
+	local status = response.statusCode
+	if response.ok then
+		return response
+	end
+	local access = if method == "GET" then "read" else "write"
+	if status == 401 then
+		fail(
+			"Roblox did not accept the API key (401) while "
+				.. doing
+				.. ". Check ROBLOX_API_KEY: copy the key again from "
+				.. KEY_PAGE
+				.. "."
+		)
+	elseif status == 403 then
+		fail(
+			string.format(
+				"Roblox refused (403) while %s. The API key is missing the %s:%s permission for this experience.\n"
+					.. "Open %s, edit the key, add %s:%s with this experience selected, save, and run this again.",
+				doing,
+				kind.Scope,
+				access,
+				KEY_PAGE,
+				kind.Scope,
+				access
+			)
+		)
+	elseif status == 404 then
+		fail(
+			string.format(
+				"Roblox found no experience with universe ID %s (404) while %s. Check the number: it is the universe ID, not the place ID.",
+				universeId :: string,
+				doing
+			)
+		)
+	elseif string.find(response.body, "DuplicateProductName", 1, true) then
+		fail(
+			"Roblox says a product with that name already exists, while "
+				.. doing
+				.. ". Run the tool again in a minute: it will find the existing one and use it."
+		)
+	end
+	return fail(
+		string.format(
+			"Roblox answered %d %s while %s: %s",
+			status,
+			response.statusMessage or "",
+			doing,
+			shorten(response.body)
+		)
+	)
+end
+
+-- Every item of this kind the experience already has, by name.
+local function existingItems(kind: Kind): { [string]: any }
+	local byName: { [string]: any } = {}
+	local token: string? = nil
+	for _ = 1, 200 do
+		local url = urlFor(kind, "/creator?pageSize=50")
+		if token then
+			url ..= "&pageToken=" .. net.urlEncode(token)
+		end
+		local response = call(kind, "GET", url, "listing the " .. kind.Label .. "es you already have")
+		local ok, decoded = pcall(serde.decode, "json" :: "json", response.body)
+		if not ok or type(decoded) ~= "table" then
+			fail("Roblox's list of " .. kind.Label .. "es could not be read: " .. shorten(response.body))
+		end
+		for _, entry in decoded[kind.ListField] or {} do
+			local name, id = entry.name, entry[kind.IdField]
+			-- (The first one with a name wins, like the dashboard's order.)
+			if type(name) == "string" and type(id) == "number" and byName[name] == nil then
+				byName[name] = entry
+			end
+		end
+		token = decoded.nextPageToken
+		if type(token) ~= "string" or token == "" then
+			break
+		end
+		task.wait(0.15)
+	end
+	return byName
+end
+
+local function imagePath(item: Item): string?
+	local path = storeFolder .. "/" .. item.Kind.ImageFolder .. "/" .. item.Key .. ".png"
+	if not fs.isFile(path) then
+		return nil
+	end
+	return path
+end
+
+-- A multipart/form-data body: one part per field, then the picture.
+local function formBody(fields: { { string } }, fileName: string?, fileBytes: string?): (string, string)
+	local boundary = "----SlimeFactoryStoreItems" .. tostring(os.time()) .. tostring(math.random(100000, 999999))
+	local parts: { string } = {}
+	for _, field in fields do
+		table.insert(
+			parts,
+			"--"
+				.. boundary
+				.. '\r\nContent-Disposition: form-data; name="'
+				.. field[1]
+				.. '"\r\n\r\n'
+				.. field[2]
+				.. "\r\n"
+		)
+	end
+	if fileName and fileBytes then
+		table.insert(
+			parts,
+			"--"
+				.. boundary
+				.. '\r\nContent-Disposition: form-data; name="imageFile"; filename="'
+				.. fileName
+				.. '"\r\nContent-Type: image/png\r\n\r\n'
+				.. fileBytes
+				.. "\r\n"
+		)
+	end
+	table.insert(parts, "--" .. boundary .. "--\r\n")
+	return table.concat(parts), "multipart/form-data; boundary=" .. boundary
+end
+
+local function create(item: Item): number
+	local kind = item.Kind
+	local fields = {
+		{ "name", item.Name },
+		{ "description", item.Description },
+		{ "isForSale", "true" },
+		{ "price", string.format("%d", item.Price) },
+	}
+	local fileName, fileBytes = nil, nil
+	local path = imagePath(item)
+	if path then
+		local bytes = fs.readFile(path)
+		if #bytes <= MAX_IMAGE_BYTES then
+			fileName, fileBytes = item.Key .. ".png", bytes
+		else
+			print("    (" .. path .. " is over 5 MB, so it is created without a picture)")
+		end
+	end
+	local body, contentType = formBody(fields, fileName, fileBytes)
+	local doing = string.format("creating the %s '%s'", kind.Label, item.Name)
+	local response = call(kind, "POST", urlFor(kind, ""), doing, { ["Content-Type"] = contentType }, body)
+	local ok, decoded = pcall(serde.decode, "json" :: "json", response.body)
+	local id = if ok and type(decoded) == "table" then decoded[kind.IdField] else nil
+	if type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then
+		fail(
+			"Roblox created the "
+				.. kind.Label
+				.. " '"
+				.. item.Name
+				.. "' but its answer has no ID: "
+				.. shorten(response.body)
+				.. "\nRun the tool again: it will find the new item by its name."
+		)
+	end
+	return id
+end
+
+---------------------------------------------------------------------------
+-- Writing IDs into Config
+---------------------------------------------------------------------------
+
+-- Puts the ID in place of `Id = 0` in that entry of that table, and nowhere
+-- else. Returns the new text, or nil if the entry isn't laid out as expected.
+local function withId(source: string, item: Item): string?
+	local open = "Config." .. item.Kind.Section .. " = {\n"
+	local from = string.find(source, "\n" .. open, 1, true)
+	if not from then
+		return nil
+	end
+	local sectionStart = from + #open
+	local sectionEnd = string.find(source, "\n}\n", sectionStart, true)
+	if not sectionEnd then
+		return nil
+	end
+	local section = string.sub(source, sectionStart, sectionEnd)
+	local entry = "\n\t" .. item.Key .. " = {\n\t\tId = 0,\n"
+	local at = string.find(section, entry, 1, true)
+	if not at then
+		return nil
+	end
+	local replaced = string.sub(section, 1, at - 1)
+		.. "\n\t"
+		.. item.Key
+		.. " = {\n\t\tId = "
+		.. string.format("%d", item.Id)
+		.. ",\n"
+		.. string.sub(section, at + #entry)
+	return string.sub(source, 1, sectionStart - 1) .. replaced .. string.sub(source, sectionEnd + 1)
+end
+
+local notWritten: { Item } = {}
+
+local function saveId(item: Item)
+	-- (Windows checkouts can have CRLF line endings: they are kept.)
+	local source = fs.readFile(configPath)
+	local crlf = string.find(source, "\r\n", 1, true) ~= nil
+	if crlf then
+		source = string.gsub(source, "\r\n", "\n")
+	end
+	local updated = withId(source, item)
+	if not updated then
+		table.insert(notWritten, item)
+		return
+	end
+	if crlf then
+		updated = string.gsub(updated, "\n", "\r\n")
+	end
+	fs.writeFile(configPath, updated)
+end
+
+---------------------------------------------------------------------------
+-- Main
+---------------------------------------------------------------------------
+
+local config = loadConfig()
+local items: { Item } = {}
+for _, kind in { PASSES, PRODUCTS } do
+	for _, item in itemsOf(config, kind) do
+		table.insert(items, item)
+	end
+end
+
+print(
+	string.format(
+		"Store items for universe %s%s",
+		universeId :: string,
+		if dryRun then " (dry run: nothing is changed)" else ""
+	)
+)
+if dryRun and not apiKey then
+	print(
+		"No ROBLOX_API_KEY is set, so this can't see which items the experience already has: every item is listed as new."
+	)
+end
+
+local created, reused, kept = 0, 0, 0
+for _, kind in { PASSES, PRODUCTS } do
+	local todo = false
+	for _, item in items do
+		if item.Kind == kind and item.Id == 0 then
+			todo = true
+		end
+	end
+	print("")
+	print(
+		string.upper(string.sub(kind.Label, 1, 1))
+			.. string.sub(kind.Label, 2)
+			.. (if kind == PASSES then "es" else "s")
+	)
+	local existing: { [string]: any } = if todo and apiKey then existingItems(kind) else {}
+	for _, item in items do
+		if item.Kind ~= kind then
+			continue
+		end
+		local label = string.format("  %-14s %-20s %4d R$  ", item.Key, '"' .. item.Name .. '"', item.Price)
+		if item.Id ~= 0 then
+			kept += 1
+			item.Status = "already in Config"
+			print(label .. "already in Config (Id " .. string.format("%d", item.Id) .. "), left alone")
+			continue
+		end
+		local found = existing[item.Name]
+		if found then
+			reused += 1
+			item.Id = found[kind.IdField]
+			item.Status = "already on Roblox"
+			local notes = ""
+			local onRoblox = type(found.priceInformation) == "table" and found.priceInformation.defaultPriceInRobux
+			if found.isForSale == false then
+				notes = " (it is not for sale: put it on sale on the Creator Dashboard)"
+			elseif type(onRoblox) == "number" and onRoblox ~= item.Price then
+				notes = string.format(" (its price on Roblox is %d R$: kept)", onRoblox)
+			end
+			print(label .. "already on Roblox, Id " .. string.format("%d", item.Id) .. notes)
+			if not dryRun then
+				saveId(item)
+			end
+			continue
+		end
+		local picture = imagePath(item)
+		if dryRun then
+			created += 1
+			item.Status = "would be created"
+			print(label .. "would be created" .. (if picture then " with " .. picture else ", without a picture"))
+			continue
+		end
+		item.Id = create(item)
+		item.Status = "created"
+		created += 1
+		saveId(item)
+		print(
+			label
+				.. "created, Id "
+				.. string.format("%d", item.Id)
+				.. (if picture then "" else " (no picture: add one on the Creator Dashboard if you like)")
+		)
+		task.wait(kind.Wait)
+	end
+end
+
+print("")
+if dryRun then
+	print(
+		string.format(
+			"Dry run: %d would be created, %d already on Roblox, %d already in Config. Nothing was changed.",
+			created,
+			reused,
+			kept
+		)
+	)
+	print("Run it again without --dry-run to do it.")
+	process.exit(0)
+end
+
+print(string.format("Done: %d created, %d already on Roblox, %d already in Config.", created, reused, kept))
+if created + reused == 0 then
+	print("Every Id in " .. configPath .. " was set already: nothing to do.")
+	process.exit(0)
+end
+if #notWritten == 0 then
+	print("The IDs are written into " .. configPath .. ".")
+else
+	print(
+		"These IDs could NOT be written into "
+			.. configPath
+			.. " (the entry isn't laid out as `Id = 0,` on its own line). Type them in by hand:"
+	)
+	for _, item in notWritten do
+		print(string.format("    Config.%s.%s  Id = %d,", item.Kind.Section, item.Key, item.Id))
+	end
+end
+print("")
+print("If you edit in Studio instead: open ReplicatedStorage > Shared > Config and")
+print("replace each entry's `Id = 0,` line with the line below.")
+for _, kind in { PASSES, PRODUCTS } do
+	print("  Config." .. kind.Section)
+	for _, item in items do
+		if item.Kind == kind and item.Id ~= 0 then
+			print(string.format("    %-14s Id = %d,", item.Key, item.Id))
+		end
+	end
+end
+print("")
+print("Next: rebuild the place (tools/build.sh, or `rojo build default.project.json -o SlimeFactoryTycoon.rbxl`)")
+print("or paste the lines above into Studio's Config, then File > Publish to Roblox again.")

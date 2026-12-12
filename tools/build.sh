@@ -55,6 +55,9 @@ fi
 step "Unit tests"
 lune run tests/run.luau
 
+step "Store items tool (against a fake Roblox API on this machine)"
+lune run tests/store_items.luau
+
 step "Pacing (a bot plays 30 rebirths, free and with 2x Cash)"
 lune run tests/pacing.luau
 

@@ -57,6 +57,48 @@ players → **Start**.
 The shop is already built into the game (🛒 button). Each item shows **Soon**
 until you create it on Roblox and paste its ID into the game's settings file.
 
+**The fast way** (one command; needs [Lune](https://lune-org.github.io/docs)
+and this project folder on your computer). It creates the 5 passes and 5
+products below on Roblox, with their names, descriptions and suggested prices,
+and writes their IDs into `src/shared/Config.luau`:
+
+1. Publish the game once (see above), then make an API key at
+   <https://create.roblox.com/dashboard/credentials>. Give it these four
+   permissions, for this experience only: `game-pass:read`, `game-pass:write`,
+   `developer-product:read`, `developer-product:write`.
+2. Copy the game's **universe ID**: Creator Dashboard → the ⋯ menu on your
+   game's tile → **Copy Universe ID**.
+3. In a terminal, in the project folder:
+
+   ```powershell
+   # Windows PowerShell
+   $env:ROBLOX_API_KEY = "paste-the-key-here"
+   lune run tools/create_store_items.luau YOUR_UNIVERSE_ID --dry-run   # shows what it would do
+   lune run tools/create_store_items.luau YOUR_UNIVERSE_ID
+   ```
+
+   ```bash
+   # macOS, Linux, Git Bash
+   export ROBLOX_API_KEY="paste-the-key-here"
+   lune run tools/create_store_items.luau YOUR_UNIVERSE_ID --dry-run   # shows what it would do
+   lune run tools/create_store_items.luau YOUR_UNIVERSE_ID
+   ```
+
+4. Rebuild the place (`tools/build.sh`, or
+   `rojo build default.project.json -o SlimeFactoryTycoon.rbxl`) and open it,
+   or paste the `Id = …,` lines the tool prints into Studio's
+   **ReplicatedStorage → Shared → Config**. Then **File → Publish to Roblox**
+   again.
+
+The key is only read from `ROBLOX_API_KEY`; the tool never prints or saves it.
+An item that already exists under the same name is reused, so it is safe to
+run again (after an error, say). Pictures in `store/passes/<Key>.png` and
+`store/products/<Key>.png` are uploaded with the items if those files exist;
+you can also add pictures later on the Creator Dashboard. Badges are not
+created by the tool: Roblox makes only 5 a day free.
+
+**By hand instead:**
+
 1. Creator Dashboard → your game → **Monetization → Passes**: create these 5
    passes. **Developer Products**: create these 5 products. You can upload any
    square picture as an image.
@@ -321,6 +363,8 @@ tools/build.sh                     # build SlimeFactoryTycoon.rbxl and run every
 SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
 lune run tests/pacing.luau         # minutes for each rebirth, for each kind of player
+lune run tools/create_store_items.luau <universeId> [--dry-run]   # create the passes and products on Roblox, write their IDs into Config (key in ROBLOX_API_KEY)
+lune run tests/store_items.luau    # that tool's tests, against a fake Roblox API on this machine
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
 python3 tools/render/shop_icons.py --fonts .cache/fonts   # only the pass and product icons (Pillow, no Blender)
 
