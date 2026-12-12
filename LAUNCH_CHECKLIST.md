@@ -119,6 +119,10 @@ allowance) and lets Roblox translate everything else.
        whoever keeps the project on GitHub. Until then the IDs exist only on
        your computer, and every build from GitHub still has `Id = 0`.
 
+    6. Check that the Creator Dashboard now shows exactly 5 passes and 5
+       products, each name once. (The tool warns at the end if a name
+       exists twice: take the copy that isn't in Config off sale.)
+
     Running it twice is safe: items that already exist are reused. You can
     delete the API key afterwards.
   - **By hand:** create each item on the Creator Dashboard, paste each ID

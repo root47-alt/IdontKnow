@@ -31,7 +31,14 @@ end
 -- The fake API
 ---------------------------------------------------------------------------
 
-type Stored = { id: number, name: string, fields: { [string]: string }, forSale: boolean, price: number }
+type Stored = {
+	id: number,
+	name: string,
+	fields: { [string]: string },
+	forSale: boolean,
+	price: number,
+	visibleAt: number?, -- os.clock() from when lists show it (see ListLag)
+}
 type Recorded = {
 	Method: string,
 	Path: string,
@@ -56,6 +63,8 @@ local api = {
 	CreatedButLost = {} :: { [string]: { Name: string, Answer: string } },
 	-- "POST passes" -> answer 500 to the next such request, creating nothing.
 	FailOnce = {} :: { [string]: boolean },
+	-- Seconds a newly created item takes to show up in the lists.
+	ListLag = 0,
 }
 
 local function reset()
@@ -63,6 +72,7 @@ local function reset()
 	api.NextId = 1000
 	api.Refuse, api.TooManyOnce = {}, {}
 	api.CreatedButLost, api.FailOnce = {}, {}
+	api.ListLag, api.PageSize = 0, 2
 end
 
 local function addExisting(list: { Stored }, id: number, name: string, forSale: boolean?, price: number?)
@@ -158,6 +168,13 @@ local function handle(request: any): any
 	if request.method == "GET" and rest == "/creator" then
 		local from = tonumber(recorded.Query.pageToken) or 1
 		local page = {}
+		local all = list
+		list = {}
+		for _, stored in all do
+			if not stored.visibleAt or os.clock() >= stored.visibleAt then
+				table.insert(list, stored)
+			end
+		end
 		for i = from, math.min(#list, from + api.PageSize - 1) do
 			local stored = list[i]
 			table.insert(page, {
@@ -192,6 +209,7 @@ local function handle(request: any): any
 		table.insert(list, {
 			id = api.NextId,
 			name = parts.name.Value,
+			visibleAt = if api.ListLag > 0 then os.clock() + api.ListLag else nil,
 			fields = fields,
 			forSale = fields.isForSale == "true",
 			price = tonumber(fields.price) or 0,
@@ -253,7 +271,11 @@ local function run(options: { Key: string?, DryRun: boolean?, Universe: string? 
 	if options.DryRun then
 		table.insert(args, "--dry-run")
 	end
-	local result = process.exec("lune", args, { env = { ROBLOX_API_KEY = options.Key or "" } })
+	local result = process.exec("lune", args, {
+		-- (The waits before each look for an item whose creation may have
+		-- worked are 2, 5, 10 and 20 s for real: shortened here.)
+		env = { ROBLOX_API_KEY = options.Key or "", STORE_TOOL_RECHECK_WAITS = "0.3,0.6,1,2" },
+	})
 	return { Code = result.code, Out = result.stdout .. result.stderr }
 end
 
@@ -314,8 +336,10 @@ expect(allKeyed, "every request carries the key in the x-api-key header")
 
 local passLists = requestsOf("GET", "/game-passes/creator")
 local productLists = requestsOf("GET", "/developer-products/creator")
+-- (Two pages each at the start; the check for duplicates at the end lists
+-- them again.)
 expect(
-	#passLists == 2 and #productLists == 2,
+	#passLists >= 2 and #productLists >= 2,
 	string.format("existing items are listed page by page (%d and %d requests)", #passLists, #productLists)
 )
 expect(
@@ -447,8 +471,10 @@ expect(
 	"a second run with the IDs in Config creates nothing"
 )
 expect(
-	#api.Requests == requestsBefore and fs.readFile(configCopy) == table.concat(after, "\n"),
-	"and neither asks Roblox anything nor touches Config"
+	#api.Requests > requestsBefore
+		and #requestsOf("GET", "/creator") == #api.Requests - #requestsOf("POST", "/")
+		and fs.readFile(configCopy) == table.concat(after, "\n"),
+	"it only lists the items (to check that none exists twice) and doesn't touch Config"
 )
 -- From a Config without the IDs (a fresh checkout, say): everything is found
 -- on Roblox by name.
@@ -591,9 +617,9 @@ expect(
 		#requestsOf("POST", "/developer-products")
 	)
 )
--- One list at the start, then two looks after each failed try.
+-- One list at the start, then four looks after each failed try.
 expect(
-	#requestsOf("GET", "/developer-products/creator") == 7,
+	#requestsOf("GET", "/developer-products/creator") == 13,
 	string.format(
 		"(the products are listed again after each failed try: %d lists)",
 		#requestsOf("GET", "/developer-products/creator")
@@ -651,6 +677,7 @@ end
 -- only then sends the create again.
 reset()
 freshConfig()
+api.PageSize = 50
 api.FailOnce["POST passes"] = true
 api.FailOnce["POST products"] = true
 local hiccup = run({ Key = KEY })
@@ -659,8 +686,117 @@ expect(
 		and #api.Passes == passCount
 		and #api.Products == productCount
 		and #requestsOf("POST", "/game-passes") == passCount + 1
-		and #requestsOf("GET", "/game-passes/creator") == 3,
-	"a server error that created nothing is tried again, after looking for the item first"
+		and #requestsOf("GET", "/game-passes/creator") == 6,
+	"a server error that created nothing is tried again, after looking for the item (four times) first"
+)
+
+-- Roblox's list is slow: a new item only shows up in it 2.5 seconds later
+-- (for real, think 12 seconds against waits of 2, 5, 10 and 20). The answers
+-- to creating VIP and the Vault are lost. The tool keeps looking long enough
+-- to find them, and doesn't create them again.
+reset()
+freshConfig()
+api.ListLag = 2.5
+api.CreatedButLost["POST passes"] = { Name = real.GamePasses.VIP.Name, Answer = "502" }
+api.CreatedButLost["POST products"] = { Name = real.Products.CashLarge.Name, Answer = "502" }
+local lagging = run({ Key = KEY })
+local lagged = loadConfig(configCopy)
+local laggedVip = storedByName(api.Passes, real.GamePasses.VIP.Name)
+expect(
+	lagging.Code == 0,
+	string.format("with a list that lags, the tool still finishes (exit %d)\n%s", lagging.Code, lagging.Out)
+)
+expect(
+	countNamed(api.Passes, real.GamePasses.VIP.Name) == 1
+		and countNamed(api.Products, real.Products.CashLarge.Name) == 1
+		and #api.Passes == passCount
+		and #api.Products == productCount
+		and #requestsOf("POST", "/game-passes") == passCount,
+	string.format(
+		"an item whose answer was lost and that Roblox's list shows late is still not created twice (%d passes, %d products)",
+		#api.Passes,
+		#api.Products
+	)
+)
+expect(laggedVip ~= nil and lagged.GamePasses.VIP.Id == laggedVip.id, "and its ID goes into Config")
+
+---------------------------------------------------------------------------
+print("Store items tool: an item that exists twice on Roblox is pointed out")
+-- VIP and the Vault each exist twice before the tool runs (made by hand as
+-- well, or left by an earlier accident).
+reset()
+freshConfig()
+api.PageSize = 50
+addExisting(api.Passes, 777, "VIP")
+addExisting(api.Passes, 503, "VIP")
+addExisting(api.Products, 801, real.Products.CashLarge.Name)
+addExisting(api.Products, 802, real.Products.CashLarge.Name)
+local twice = run({ Key = KEY })
+local twiceConfig = loadConfig(configCopy)
+expect(twice.Code ~= 0, "the tool ends with an error code when an item exists twice, so it can't be missed")
+expect(
+	twiceConfig.GamePasses.VIP.Id == 503 and twiceConfig.Products.CashLarge.Id == 801,
+	"it uses the oldest copy (the one players most likely own)"
+)
+expect(
+	string.find(
+		twice.Out,
+		'Roblox already has 2 game passes named "VIP" (IDs 503, 777). Using the oldest, 503',
+		1,
+		true
+	) ~= nil,
+	"and says so when it picks it"
+)
+expect(
+	string.find(twice.Out, "SOME ITEMS EXIST MORE THAN ONCE", 1, true) ~= nil
+		and string.find(twice.Out, '2 game passes are named "VIP": IDs 503, 777.', 1, true) ~= nil
+		and string.find(twice.Out, "The game uses Id 503 (Config.GamePasses.VIP)", 1, true) ~= nil
+		and string.find(twice.Out, "Take 777 off sale", 1, true) ~= nil
+		and string.find(
+			twice.Out,
+			'2 developer products are named "' .. real.Products.CashLarge.Name .. '": IDs 801, 802.',
+			1,
+			true
+		) ~= nil
+		and string.find(twice.Out, "Take 802 off sale", 1, true) ~= nil,
+	"the warning at the end names each item, every copy's ID, the one in Config and the one to take off sale"
+)
+local untouched = #api.Passes == passCount + 1 and #api.Products == productCount + 1
+for _, request in api.Requests do
+	untouched = untouched and (request.Method == "GET" or request.Method == "POST")
+end
+expect(
+	untouched
+		and #requestsOf("POST", "/game-passes") == passCount - 1
+		and #requestsOf("POST", "/developer-products") == productCount - 1,
+	"the copies themselves are left alone, and the other items are still created"
+)
+-- The check runs on every real run, also when every ID is already in Config.
+local twiceAgain = run({ Key = KEY })
+expect(
+	twiceAgain.Code ~= 0 and string.find(twiceAgain.Out, "Take 777 off sale", 1, true) ~= nil,
+	"a later run with every ID in Config still warns about the copies"
+)
+-- Once the extra copies are gone (deleted on the dashboard), all is well.
+for _, list in { api.Passes, api.Products } do
+	for i = #list, 1, -1 do
+		if list[i].id == 777 or list[i].id == 802 then
+			table.remove(list, i)
+		end
+	end
+end
+local cleaned = run({ Key = KEY })
+expect(
+	cleaned.Code == 0 and not string.find(cleaned.Out, "MORE THAN ONCE", 1, true),
+	"once the extra copies are gone the tool is content"
+)
+-- A dry run points out the copies too, but its exit code stays 0.
+freshConfig()
+addExisting(api.Passes, 777, "VIP")
+local twiceDry = run({ Key = KEY, DryRun = true })
+expect(
+	twiceDry.Code == 0 and string.find(twiceDry.Out, "Using the oldest, 503", 1, true) ~= nil,
+	"a dry run says which copy it would use"
 )
 
 reset()

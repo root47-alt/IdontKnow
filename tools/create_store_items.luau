@@ -81,7 +81,23 @@ local MAX_IMAGE_BYTES = 5 * 1024 * 1024
 -- How often an item's creation is tried, and how long to wait before each
 -- look for it in Roblox's list after a try that may or may not have worked.
 local CREATE_TRIES = 3
-local CREATE_CHECK_WAITS = { 2, 5 }
+local CREATE_CHECK_WAITS = { 2, 5, 10, 20 }
+-- (Tests shorten those waits: seconds, separated by commas.)
+do
+	local override = process.env.STORE_TOOL_RECHECK_WAITS
+	if override and override ~= "" then
+		local waits: { number } = {}
+		for part in string.gmatch(override, "[^,]+") do
+			local seconds = tonumber(part)
+			if seconds and seconds >= 0 then
+				table.insert(waits, seconds)
+			end
+		end
+		if #waits > 0 then
+			CREATE_CHECK_WAITS = waits
+		end
+	end
+end
 local KEY_PAGE = "https://create.roblox.com/dashboard/credentials"
 
 -- Stops with a message. (Errors here are for the person running the tool:
@@ -329,9 +345,11 @@ local function call(
 	)
 end
 
--- Every item of this kind the experience already has, by name.
-local function existingItems(kind: Kind): { [string]: any }
-	local byName: { [string]: any } = {}
+-- Every item of this kind the experience already has, by name: a list for
+-- each name, oldest (lowest ID) first. More than one is trouble: see
+-- reportDuplicates.
+local function existingItems(kind: Kind): { [string]: { any } }
+	local byName: { [string]: { any } } = {}
 	local token: string? = nil
 	for _ = 1, 200 do
 		local url = urlFor(kind, "/creator?pageSize=50")
@@ -345,9 +363,10 @@ local function existingItems(kind: Kind): { [string]: any }
 		end
 		for _, entry in decoded[kind.ListField] or {} do
 			local name, id = entry.name, entry[kind.IdField]
-			-- (The first one with a name wins, like the dashboard's order.)
-			if type(name) == "string" and type(id) == "number" and byName[name] == nil then
-				byName[name] = entry
+			if type(name) == "string" and type(id) == "number" then
+				local copies = byName[name] or {}
+				byName[name] = copies
+				table.insert(copies, entry)
 			end
 		end
 		token = decoded.nextPageToken
@@ -356,7 +375,20 @@ local function existingItems(kind: Kind): { [string]: any }
 		end
 		task.wait(0.15)
 	end
+	for _, copies in byName do
+		table.sort(copies, function(a, b)
+			return a[kind.IdField] < b[kind.IdField]
+		end)
+	end
 	return byName
+end
+
+local function idList(kind: Kind, copies: { any }): string
+	local ids: { string } = {}
+	for _, copy in copies do
+		table.insert(ids, string.format("%d", copy[kind.IdField]))
+	end
+	return table.concat(ids, ", ")
 end
 
 local function imagePath(item: Item): string?
@@ -435,14 +467,17 @@ local function create(item: Item): number
 		-- The item may exist now. Two items with one name would be a trap: the
 		-- game only knows the ID in Config, so a player who bought the other
 		-- one would pay and get nothing. So look for it before trying again
-		-- (twice: a new item can take a moment to show up in the list).
-		print(string.format("    (%s while %s: checking whether it was created...)", why, doing))
+		-- (several times, over about half a minute: Roblox's list can be well
+		-- behind).
+		print(
+			string.format("    (%s while %s: checking whether it was created; this can take a minute...)", why, doing)
+		)
 		for _, wait in CREATE_CHECK_WAITS do
 			task.wait(wait)
 			local found = existingItems(kind)[item.Name]
 			if found then
 				print("    (yes, it was: using it)")
-				return found[kind.IdField]
+				return found[1][kind.IdField]
 			end
 		end
 		if attempt < CREATE_TRIES then
@@ -569,7 +604,7 @@ for _, kind in { PASSES, PRODUCTS } do
 	end
 	print("")
 	print(string.upper(string.sub(kind.Plural, 1, 1)) .. string.sub(kind.Plural, 2))
-	local existing: { [string]: any } = if todo and apiKey then existingItems(kind) else {}
+	local existing: { [string]: { any } } = if todo and apiKey then existingItems(kind) else {}
 	for _, item in items do
 		if item.Kind ~= kind then
 			continue
@@ -581,7 +616,23 @@ for _, kind in { PASSES, PRODUCTS } do
 			print(label .. "already in Config (Id " .. string.format("%d", item.Id) .. "), left alone")
 			continue
 		end
-		local found = existing[item.Name]
+		local copies = existing[item.Name]
+		local found = copies and copies[1]
+		if copies and #copies > 1 then
+			-- Which one to use can't be known for sure. The oldest is the one
+			-- players are most likely to own already.
+			print(
+				string.format(
+					'  WARNING: Roblox already has %d %s named "%s" (IDs %s). Using the oldest, %d:',
+					#copies,
+					kind.Plural,
+					item.Name,
+					idList(kind, copies),
+					found[kind.IdField]
+				)
+			)
+			print("           it is the one players are most likely to own already. See the end of this run.")
+		end
 		if found then
 			reused += 1
 			item.Id = found[kind.IdField]
@@ -634,9 +685,55 @@ if dryRun then
 	process.exit(0)
 end
 
+-- Two items on Roblox with one of the game's names is a trap: the game only
+-- knows the ID in Config, so a player who buys the other copy pays and gets
+-- nothing. It can happen when Roblox's list was far behind after a create
+-- whose answer was lost, or when an item was also made by hand. Nothing is
+-- changed here (the other copy may be one the owner wants): the owner is told.
+-- Returns how many names have more than one copy.
+local function reportDuplicates(): number
+	local count = 0
+	for _, kind in { PASSES, PRODUCTS } do
+		local existing = existingItems(kind)
+		for _, item in items do
+			local copies = existing[item.Name]
+			if item.Kind ~= kind or not copies or #copies < 2 then
+				continue
+			end
+			if count == 0 then
+				print("")
+				print("WARNING: SOME ITEMS EXIST MORE THAN ONCE ON ROBLOX")
+			end
+			count += 1
+			print(
+				string.format('  %d %s are named "%s": IDs %s.', #copies, kind.Plural, item.Name, idList(kind, copies))
+			)
+			print(string.format("    The game uses Id %d (Config.%s.%s).", item.Id, kind.Section, item.Key))
+			for _, copy in copies do
+				if copy[kind.IdField] ~= item.Id then
+					print(
+						string.format(
+							"    Take %d off sale on the Creator Dashboard: a player who buys that copy pays and gets nothing.",
+							copy[kind.IdField]
+						)
+					)
+				end
+			end
+		end
+	end
+	if count > 0 then
+		print("  The tool changed none of them. (If players already own the other copy, put ITS Id in Config instead,")
+		print("  and take this one off sale.)")
+	end
+	return count
+end
+
 print(string.format("Done: %d created, %d already on Roblox, %d already in Config.", created, reused, kept))
 if created + reused == 0 then
 	print("Every Id in " .. configPath .. " was set already: nothing to do.")
+	if reportDuplicates() > 0 then
+		process.exit(1)
+	end
 	process.exit(0)
 end
 if #notWritten == 0 then
@@ -671,3 +768,7 @@ print("     or give the lines above to whoever keeps the project on GitHub. They
 print("  3. From now on, never publish a build whose Config still says `Id = 0` for these items:")
 print('     the shop would show "Soon" again and players would lose the passes they paid for.')
 print("     tools/build.sh warns when IDs are missing.")
+print("  4. Look at the Creator Dashboard once: it should show each of these " .. #items .. " names exactly once.")
+if reportDuplicates() > 0 then
+	process.exit(1)
+end

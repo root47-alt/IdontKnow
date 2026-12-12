@@ -111,11 +111,18 @@ and writes their IDs into `src/shared/Config.luau`:
    them, run the tool again: it finds the items on Roblox by name and writes
    the same IDs back, creating nothing.
 
+7. Afterwards, look at the Creator Dashboard once: it should show exactly
+   5 passes and 5 products, each name once. The tool checks this itself at
+   the end of every run and warns (naming the IDs) if a name exists twice;
+   take the copy that isn't in Config off sale, because a player who buys
+   it gets nothing.
+
 The key is only read from `ROBLOX_API_KEY`; the tool never prints or saves it.
 An item that already exists under the same name is reused, so it is safe to
 run again (after an error, say). If Roblox's answer to a create gets lost
 (a server error, a dropped connection), the tool looks for the item in
-Roblox's list before it tries again, so an item is never made twice. Pictures in `store/passes/<Key>.png` and
+Roblox's list for about half a minute before it tries again, so an item is
+not made twice unless that list is very far behind. Pictures in `store/passes/<Key>.png` and
 `store/products/<Key>.png` are uploaded with the items if those files exist;
 you can also add pictures later on the Creator Dashboard. Badges are not
 created by the tool: Roblox makes only 5 a day free.
