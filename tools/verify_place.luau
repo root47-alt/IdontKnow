@@ -266,47 +266,98 @@ check(spawns >= 1, "the map needs at least one SpawnLocation")
 
 ---------------------------------------------------------------------------
 -- How it looks: mistakes that only show in Roblox itself (tools/lib/Visuals).
--- The whole map, plus every item standing where it is built on plot 1.
+-- Checked as players see it, because one part can hide a mistake between two
+-- others (the Tile Floor buries what flickers at the gate of a bare plot):
+-- the map on its own, then every plot with the map around it while nobody
+-- owns it, as a new player gets it, and fully built. Plot 1 is also checked
+-- after each purchase in Catalog order.
 ---------------------------------------------------------------------------
 
-local visualEntries: { any } = {}
-local function addEntries(root: any, owner: string, transform: any?)
+local function entriesOf(root: any, owner: string, transform: any?): { any }
+	local list = {}
 	for _, d in root:GetDescendants() do
 		if d:IsA("BasePart") then
-			table.insert(visualEntries, {
+			table.insert(list, {
 				Part = d,
 				CFrame = if transform then transform * d.CFrame else d.CFrame,
 				Owner = owner,
 			})
 		end
 	end
+	return list
 end
-if map then
-	addEntries(map, "Map")
-end
-local plot1 = plots and plots:FindFirstChild("Plot1")
-local plot1Origin = plot1 and plot1:FindFirstChild("Origin")
-if plot1 and plot1Origin and templates then
-	addEntries(plot1, "Plot1")
-	for _, item in Catalog.Items do
-		local template = templates:FindFirstChild(item.Id)
-		if template then
-			addEntries(template, item.Id, plot1Origin.CFrame)
+
+local seenLooks: { [string]: boolean } = {}
+local lookStates = 0
+local lookParts = 0
+local function checkLooks(state: string, entries: { any })
+	lookStates += 1
+	lookParts = math.max(lookParts, #entries)
+	for _, list in {
+		Visuals.HiddenInGlass(entries),
+		Visuals.CoveredSigns(entries),
+		Visuals.CoplanarFaces(entries),
+	} do
+		for _, problem in list do
+			-- (The same mistake shows in many states: report it once.)
+			if not seenLooks[problem] then
+				seenLooks[problem] = true
+				check(false, problem .. " [" .. state .. "]")
+			end
 		end
 	end
 end
-check(#visualEntries >= 500, "the look checks found too few parts (" .. #visualEntries .. ")")
-local visualProblems = 0
-for _, list in {
-	Visuals.HiddenInGlass(visualEntries),
-	Visuals.CoveredSigns(visualEntries),
-	Visuals.CoplanarFaces(visualEntries),
-} do
-	for _, problem in list do
-		visualProblems += 1
-		check(false, problem)
+
+local mapEntries = if map then entriesOf(map, "Map") else {}
+checkLooks("the map alone", mapEntries)
+local plotReach = math.max(Catalog.PlotSize.X, Catalog.PlotSize.Z)
+for i = 1, 8 do
+	local plot = plots and plots:FindFirstChild("Plot" .. i)
+	local origin = plot and plot:FindFirstChild("Origin")
+	if plot and origin and templates then
+		local name = "Plot" .. i
+		-- The plot and the part of the map that reaches it (paths, lawn).
+		local base = entriesOf(plot, name)
+		for _, entry in mapEntries do
+			local size = entry.Part.Size
+			local reach = plotReach + math.max(size.X, size.Y, size.Z)
+			if (entry.CFrame.Position - origin.CFrame.Position).Magnitude < reach then
+				table.insert(base, entry)
+			end
+		end
+		local function withItems(owned: { [string]: boolean }): { any }
+			local entries = table.clone(base)
+			for _, item in Catalog.Items do
+				local template = templates:FindFirstChild(item.Id)
+				if template and owned[item.Id] then
+					for _, entry in entriesOf(template, item.Id, origin.CFrame) do
+						table.insert(entries, entry)
+					end
+				end
+			end
+			return entries
+		end
+		local owned: { [string]: boolean } = {}
+		checkLooks(name .. ", not owned", withItems(owned))
+		for _, item in Catalog.Items do
+			owned[item.Id] = item.DefaultOwned == true
+		end
+		checkLooks(name .. ", a new player's", withItems(owned))
+		for _, item in Catalog.Items do
+			if not owned[item.Id] then
+				owned[item.Id] = true
+				if i == 1 then
+					checkLooks(name .. ", after buying " .. item.Id, withItems(owned))
+				end
+			end
+		end
+		checkLooks(name .. ", fully built", withItems(owned))
 	end
 end
+check(lookStates >= 8 * 3 + 20, "the look checks ran on too few states (" .. lookStates .. ")")
+check(lookParts >= 500, "the look checks found too few parts (" .. lookParts .. ")")
+local plot1 = plots and plots:FindFirstChild("Plot1")
+local plot1Origin = plot1 and plot1:FindFirstChild("Origin")
 
 -- The Neon Sign hangs on the back wall: its text must face into the factory
 -- (towards the gate), where players stand.

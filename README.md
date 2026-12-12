@@ -261,7 +261,10 @@ doesn't run on the machine I work on. Every build:
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them, no slime is hidden inside glass, no sign's text is
-  covered and no two faces of different colours meet flush and flicker);
+  covered and no two flat faces of different colours meet flush and flicker.
+  The look checks run on the map and on every plot as players see it: not
+  owned, new, fully built, and plot 1 after each purchase. Buy buttons, which
+  the server makes while the game runs, are not covered);
 - runs 59 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores (outages, a save lost while loading,

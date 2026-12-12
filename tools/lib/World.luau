@@ -87,7 +87,10 @@ local function buildPlot(parent: any, i: number): any
 	B.box(m, at(half - 0.5, 0.25, 0), Vector3.new(1, 0.5, sizeZ), P.StoneDark, { Name = "Curb" })
 	B.box(m, at(0, 0.25, -sizeZ / 2 + 0.5), Vector3.new(sizeX, 0.5, 1), P.StoneDark, { Name = "Curb" })
 	for _, side in { -1, 1 } do
-		local xa, xb = side * gap, side * half
+		-- The front curbs start at the outer sides of the arch pillars, which
+		-- stand on the first two studs: run under them, the curb's end was
+		-- flush with the pillar's side and flickered at its foot.
+		local xa, xb = side * (gap + 2), side * half
 		B.box(m, at((xa + xb) / 2, 0.25, sizeZ / 2 - 0.5), Vector3.new(math.abs(xb - xa), 0.5, 1), P.StoneDark, {
 			Name = "Curb",
 		})
@@ -401,7 +404,10 @@ function World.BuildMap(): any
 		local mid = (pathStart + pathEnd) / 2
 		local pos = Vector3.new(math.sin(angle) * mid, 0.15, math.cos(angle) * mid)
 		local frame = CFrame.lookAt(pos, Vector3.new(0, 0.15, 0))
-		B.box(paths, frame, Vector3.new(14, 0.3, length), P.Stone, { Name = "Path" })
+		-- The path runs one stud onto the plot so no gap shows at the gate.
+		-- Its top is a hair under the plot's (0.28 against 0.3), or that
+		-- stud would flicker between stone and grass.
+		B.box(paths, frame * CFrame.new(0, -0.01, 0), Vector3.new(14, 0.28, length), P.Stone, { Name = "Path" })
 		for _, side in { -1, 1 } do
 			B.box(paths, frame * CFrame.new(side * 7.4, 0.05, 0), Vector3.new(0.8, 0.4, length), P.StoneDark, {
 				Name = "PathEdge",
