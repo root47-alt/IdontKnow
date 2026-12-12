@@ -384,7 +384,10 @@ simulated phones, tablets and laptops. It found problems the stand-in can't
 show (tablets getting the phone layout, Roblox's jump button over the shop,
 clicks going through windows, two blank symbols, tanks that looked empty, a
 hidden sign, standing on the pad not collecting); they are fixed and tested
-here, and the next Studio run will confirm the fixes.
+here, and the next Studio run will confirm the fixes. It also fixed two
+itself and tested them there on five screens: prices hidden behind the
+player's own name tag and the top HUD, and a camera that could start out
+facing away from the factory.
 
 What only Studio or real players can confirm: how it *feels* (movement,
 camera, sounds), how the interface looks on real phones and tablets, real

@@ -481,10 +481,14 @@ local function buildBackWall(item: any): any
 	B.box(m, at(0, h - 1.5, z), Vector3.new(100, 3, 2), P.White, { Name = "Wall" })
 	B.box(m, at(0, h + 0.4, z), Vector3.new(100.6, 0.8, 2.6), P.Purple, { Name = "WallTop" })
 	B.box(m, at(0, 0.6, z), Vector3.new(100.4, 1.2, 2.4), P.Dark, { Name = "WallBase" })
-	-- Columns between windows.
+	-- Columns between windows, from the lower wall to the upper one. Not
+	-- through them: Roblox draws the overlap fine (it's all white), but in the
+	-- store pictures faces that overlap in one plane come out as black stripes.
 	local columns = { -49, -30, -10, 10, 30, 49 }
+	local bandBottom, bandTop = 4, h - 3
 	for _, x in columns do
-		B.box(m, at(x, h / 2, z), Vector3.new(2, h, 2), P.White, { Name = "Column" })
+		local size = Vector3.new(2, bandTop - bandBottom, 2)
+		B.box(m, at(x, (bandBottom + bandTop) / 2, z), size, P.White, { Name = "Column" })
 	end
 	for i = 1, #columns - 1 do
 		local xa, xb = columns[i] + 1, columns[i + 1] - 1
