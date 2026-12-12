@@ -296,6 +296,10 @@ export type PopupExtra = {
 -- hold it). Either button closes the pop-up.
 -- Pop-ups on screen now, and a signal for when the last one closes: a window
 -- that opens by itself (the daily reward) waits for that.
+-- Set by the Menus controller (which requires this one): called right before
+-- "Welcome back!" shows.
+Notify.BeforeWelcome = nil :: (() -> ())?
+
 local popups: { Frame } = {}
 local popupClosed = Instance.new("BindableEvent")
 Notify.PopupClosed = popupClosed.Event
@@ -337,6 +341,18 @@ function Notify.Popup(title: string, body: string, buttonText: string?, extra: P
 	Components.Corner(frame, 22)
 	Components.Stroke(frame, 4)
 	Components.AutoScale(frame, { Fit = Vector2.new(width, 300 + more) })
+	-- A click on the pop-up must not reach a button behind it (the goals
+	-- strip, the menu): an invisible button under its content takes it, as
+	-- in a window (see Components.Panel).
+	local sink = Instance.new("TextButton")
+	sink.Name = "Sink"
+	sink.Text = ""
+	sink.AutoButtonColor = false
+	sink.Selectable = false
+	sink.BackgroundTransparency = 1
+	sink.Size = UDim2.fromScale(1, 1)
+	sink.ZIndex = 40
+	sink.Parent = frame
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 70)
 	header.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -540,8 +556,12 @@ function Notify.Start()
 			}
 		end
 		-- Not over a window that opened by itself (the daily reward, as the
-		-- save loaded): that one comes back when this is closed.
-		Components.CloseAll()
+		-- save loaded): its controller closes that one here, and brings it
+		-- back when this is closed. A window the player opened stays.
+		local before = Notify.BeforeWelcome
+		if before then
+			before()
+		end
 		Notify.Popup("Welcome back!", body, "Let's go!", extra)
 	end)
 	Net.Event("Rebirthed").OnClientEvent:Connect(function(who: Player, rebirths: number)

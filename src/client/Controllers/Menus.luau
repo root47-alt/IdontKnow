@@ -626,27 +626,52 @@ local function buildDaily(screen: ScreenGui)
 		end
 	end)
 
+	-- The window opens by itself when a reward becomes ready: as the save
+	-- loads, or later in the session. Never over another window: then the "!"
+	-- on the menu button is enough. Nor under a pop-up: then it opens when
+	-- that is closed.
+	local autoOpened = false -- open now because it opened by itself
+	local owedAfterPopup = false -- a pop-up kept it from opening, or took its place
+	local function openIfFree()
+		if player:GetAttribute("DailyReady") ~= true or Components.AnyOpen() then
+			return
+		end
+		if Notify.PopupShowing() then
+			owedAfterPopup = true
+			return
+		end
+		panel.Open()
+		autoOpened = true
+	end
 	Hud.AddMenuButton("Daily", "📅", "Daily", Theme.Colors.Green, 3, function()
+		autoOpened = false -- (the player's own doing from here on)
 		Components.Toggle(panel)
 	end)
 	refresh()
-
-	-- The window opens by itself when a reward becomes ready: as the save
-	-- loads, or later in the session. Never over another window: then the "!"
-	-- on the menu button is enough.
-	local function openIfFree()
-		if player:GetAttribute("DailyReady") == true and not Components.AnyOpen() and not Notify.PopupShowing() then
-			panel.Open()
+	-- (Closed by the player, or replaced by another window: no longer "opened
+	-- by itself".)
+	Components.PanelChanged:Connect(function()
+		if not panel.IsOpen() then
+			autoOpened = false
+		end
+	end)
+	-- "Welcome back!" takes the place of a daily reward that opened by
+	-- itself, never of a window the player opened.
+	Notify.BeforeWelcome = function()
+		if autoOpened and panel.IsOpen() then
+			owedAfterPopup = true
+			panel.Close()
 		end
 	end
 	-- A brand-new player (nothing earned yet) first gets to look around and
 	-- build their free dropper: for them it opens right after that.
 	local waitingForBuild = false
-	-- (Not under a pop-up either, such as "Welcome back!": it opens when
-	-- that is closed.)
 	Notify.PopupClosed:Connect(function()
-		if not waitingForBuild then
-			openIfFree()
+		if owedAfterPopup then
+			owedAfterPopup = false
+			if not waitingForBuild then
+				openIfFree()
+			end
 		end
 	end)
 	Net.Event("ItemBuilt").OnClientEvent:Connect(function()

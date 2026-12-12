@@ -703,6 +703,7 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	sink.Name = "Sink"
 	sink.Text = ""
 	sink.AutoButtonColor = false
+	sink.Selectable = false -- (not a stop for gamepad or keyboard navigation)
 	sink.BackgroundTransparency = 1
 	sink.Size = UDim2.fromScale(1, 1)
 	sink.ZIndex = 20

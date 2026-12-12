@@ -9495,6 +9495,35 @@ scenario("studio_screen", function()
 	Runtime.Advance(0.6)
 	local shop = panel(pad, "Shop")
 	expect(shop.Visible and not daily.Visible and Runtime.CoreGuiOff.PlayerList == true, "and stays hidden when another window takes its place")
+	-- "Welcome back!" leaves a window the player opened alone, and no daily
+	-- reward takes its place afterwards (one is still ready here).
+	Runtime.Await(function()
+		game.ReplicatedStorage.Remotes.OfflineEarnings:FireClient(pad, 12_345, 3 * 3600)
+	end, 5)
+	Runtime.Advance(0.6)
+	popup = notices:FindFirstChild("Popup")
+	expect(popup ~= nil and shop.Visible, "Welcome back! does not close a window the player opened")
+	-- (The pop-up takes the clicks on it, like a window.)
+	local backing = popup and popup:FindFirstChild("Sink")
+	expect(
+		backing ~= nil
+			and backing:IsA("TextButton")
+			and backing.Text == ""
+			and backing.BackgroundTransparency == 1
+			and not backing.AutoButtonColor
+			and not backing.Selectable
+			and backing.Size == roblox.UDim2.fromScale(1, 1)
+			and backing.ZIndex <= popup.ZIndex,
+		"a pop-up has an invisible button under its content, so clicks on it do not reach the HUD behind"
+	)
+	if popup then
+		Runtime.Click(findText(popup, "Let's go!", "TextButton"))
+	end
+	Runtime.Advance(0.6)
+	expect(
+		notices:FindFirstChild("Popup") == nil and shop.Visible and not daily.Visible and pad:GetAttribute("DailyReady") == true,
+		"and when it is closed that window is still open, not the daily reward"
+	)
 	Runtime.Click(shop.Header.Close)
 	Runtime.Advance(0.6)
 	expect(not shop.Visible and Runtime.CoreGuiOff.PlayerList == nil, "and is back when the window closes")
@@ -9545,6 +9574,7 @@ scenario("studio_screen", function()
 					and sink.Text == ""
 					and sink.BackgroundTransparency == 1
 					and not sink.AutoButtonColor
+					and not sink.Selectable
 					and sink.Size == roblox.UDim2.fromScale(1, 1)
 					and sink.ZIndex >= child.ZIndex
 					and header
@@ -10748,7 +10778,7 @@ scenario("phone_windows", function()
 		local small = smallControls(notices)
 		expect(popup ~= nil and #small == 0, string.format("%s a pop-up's button is at least %d px (%s)", label, MIN_TAP, table.concat(small, ", ")))
 		if popup then
-			Runtime.Click(popup:FindFirstChildWhichIsA("GuiButton"))
+			Runtime.Click(findText(popup, "OK", "TextButton")) -- (not the invisible button under its content)
 			Runtime.Advance(0.3)
 		end
 
@@ -10952,6 +10982,28 @@ scenario("ui_fixes", function()
 		end
 	end
 	expect(wrongPlot ~= nil and wrongPlot.Args[3] == false, "the toast that names a factory's owner is sent as not to be translated")
+
+	-- The invisible buttons that keep clicks on a window or a pop-up from
+	-- reaching the HUD behind it are no stop for gamepad or keyboard
+	-- navigation.
+	Runtime.Await(function()
+		TycoonService.Notify(rita, "Something to read.", "alert")
+	end, 5)
+	Runtime.Advance(0.6)
+	local sinks, selectable = 0, {}
+	for _, d in gui(rita):GetDescendants() do
+		if d:IsA("TextButton") and d.Name == "Sink" then
+			sinks += 1
+			if d.Selectable then
+				table.insert(selectable, d.Parent.Name)
+			end
+		end
+	end
+	local alert = gui(rita).Notifications:FindFirstChild("Popup")
+	expect(
+		sinks >= 8 and #selectable == 0 and alert ~= nil and alert:FindFirstChild("Sink") ~= nil,
+		string.format("no invisible click-catching button can be selected (%d of them; selectable: %s)", sinks, table.concat(selectable, ", "))
+	)
 	noUnexpectedWarnings("ui_fixes")
 	report("ui_fixes")
 end)
