@@ -238,9 +238,12 @@ game is published and people play; the charts can take a day to fill in.
   step: joined, built a dropper, collected cash, bought an item, bought an
   upgrader, opened conveyor 2, could afford a rebirth, rebirthed (on any
   visit: a player who comes back carries on from the step they reached).
-  The steps always arrive in this order: a new player who buys machines with
-  their first daily reward is only counted for those once they have also
-  collected cash. Where the numbers drop most is the step to make easier.
+  The steps after "collected cash" wait for it: a new player who buys
+  machines with their first daily reward is only counted for those once they
+  have also collected cash. Later steps can still arrive out of order (a
+  player who buys a big cash pack can afford a rebirth before opening
+  conveyor 2), and Roblox counts every earlier step as done when a later one
+  arrives. Where the numbers drop most is the step to make easier.
 - **Economy**: where the cash comes from (factory income, daily rewards, free
   gifts, codes, cash packs and the Starter Pack, video ads, Factory Orders as
   `Order` and `DailyOrder`, and the Slime Lab's Head Start as `HeadStart`)

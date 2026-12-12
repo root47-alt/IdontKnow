@@ -86,6 +86,12 @@ local passChecksDone: { [Player]: boolean } = {}
 -- again in the background until it does.
 local unknownPasses: { [Player]: { [string]: number } } = {}
 local topUps: { [Player]: { TopUp } } = {}
+-- Players whose owed top-ups have been read back from their save. Until
+-- then the save's list is the only record of them, so nothing may write it.
+local restored: { [Player]: boolean } = {}
+-- Reads them back, the first time anything touches the player's top-ups
+-- (defined further down).
+local restoreOnce: (player: Player) -> ()
 -- Purchases whose buyer was told they are on their way (so a repeat delivery
 -- of the same purchase doesn't say it again), by buyer.
 local toldOnTheWay: { [Player]: { [string]: boolean } } = {}
@@ -263,6 +269,7 @@ local function announceTopUp(player: Player, t: TopUp, extra: number)
 end
 
 local function settleTopUps(player: Player, answers: { [string]: boolean })
+	restoreOnce(player)
 	local list = topUps[player]
 	if not list or next(answers) == nil then
 		return
@@ -670,6 +677,11 @@ end
 -- one is being confirmed, the player is paid the difference once it says they
 -- do (or the purchase is confirmed).
 function MarketService.TopUpLater(player: Player, request: TopUpRequest)
+	-- A reward can be paid while the save's load callbacks are still running
+	-- (a late daily order, offline earnings), before this service's own has.
+	-- What the last visit left owed is read back first: recording this reward
+	-- would otherwise write the save's list without it.
+	restoreOnce(player)
 	local unknown = unknownPasses[player]
 	local buying = confirming[player]
 	if not unknown and not buying then
@@ -792,6 +804,32 @@ local function restoreTopUps(player: Player, data: Logic.PlayerData)
 	else
 		saveTopUps(player)
 	end
+end
+
+-- The pass checks start the moment the player joins, or when their save is
+-- first used if that comes first (handlers run in no set order, and a load
+-- need not wait): whichever it is, once for each player.
+local function startPassChecks(player: Player)
+	if not unknownPasses[player] and player.Parent == Players then
+		checkPasses(player)
+	end
+end
+
+-- The checks must have started before the owed top-ups are read back: a
+-- pass nobody has asked Roblox about would count as "not owned", and
+-- everything owed for it would be dropped.
+function restoreOnce(player: Player)
+	if restored[player] then
+		return
+	end
+	local data = DataService.Get(player)
+	if not data then
+		return
+	end
+	restored[player] = true
+	-- (checkPasses notes which passes are unanswered before it first waits.)
+	task.spawn(startPassChecks, player)
+	restoreTopUps(player, data)
 end
 
 -- Grants a product. Cash packs are worked out from `basis` (the
@@ -1145,20 +1183,10 @@ function MarketService.Start()
 		thankFor(player, key, true)
 	end)
 
-	-- The pass checks start the moment the player joins, or when their save
-	-- loads if that comes first (handlers run in no set order, and a load
-	-- need not wait): whichever it is, once for each player.
-	local function startPassChecks(player: Player)
-		if not unknownPasses[player] and player.Parent == Players then
-			checkPasses(player)
-		end
-	end
-	-- What a previous visit left owed. The checks must have started first:
-	-- a pass nobody has asked Roblox about would count as "not owned", and
-	-- everything owed for it would be dropped.
-	DataService.OnLoaded(function(player, data)
-		task.spawn(startPassChecks, player)
-		restoreTopUps(player, data)
+	-- What a previous visit left owed, unless a reward paid by an earlier
+	-- load callback has had it read back already.
+	DataService.OnLoaded(function(player)
+		restoreOnce(player)
 	end)
 
 	Players.PlayerAdded:Connect(startPassChecks)
@@ -1198,6 +1226,7 @@ function MarketService.Start()
 			passChecksDone[player] = nil
 			unknownPasses[player] = nil
 			topUps[player] = nil
+			restored[player] = nil
 			thanked[player] = nil
 			reported[player] = nil
 			watching[player] = nil

@@ -7185,6 +7185,138 @@ scenario("referral_queue_leave", function()
 	report("referral_queue_leave")
 end)
 
+scenario("top_ups_late_order", function()
+	-- A returning player with 2x Cash finished yesterday's daily Earn order
+	-- without claiming it, and is still owed a top-up from their last visit.
+	-- The late order is paid while the save's load callbacks run, before
+	-- Roblox has said which passes they own. Recording its top-up must not
+	-- wipe the one owed from before, nor be read back as a second record.
+	start({ TestIds = true })
+	local game = Runtime.Game()
+	local Logic = Runtime.Require(game.ReplicatedStorage.Shared.Logic)
+	local Catalog = Runtime.Require(game.ReplicatedStorage.Shared.Catalog)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	-- A Rebirth-1 factory earning about $150 a second: its Earn order pays
+	-- more than the order's minimum, so 2x Cash raises it.
+	local owned = {}
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= 1 then
+			owned[item.Id] = true
+			local probe = Logic.NewData(0)
+			probe.Rebirths = 1
+			probe.Owned = owned
+			if Logic.RewardIncome(probe, Logic.NewContext()) >= 140 then
+				break
+			end
+		end
+	end
+	Runtime.AddPlayer({ Name = "Bob", UserId = 9402 }) -- keeps the server alive
+	for i, mode in { "slow pass answer", "load finishes first", "load first, handlers reversed" } do
+		local userId = 9410 + i
+		local today = math.floor((Runtime.Epoch + Runtime.Now()) / 86400)
+		stores[SAVE_STORE]["Player_" .. userId] = {
+			Data = {
+				Cash = 0,
+				Rebirths = 1,
+				Owned = table.clone(owned),
+				Stats = { PlayTime = 3600, Joins = 3 },
+				-- Owed from the last visit: a daily reward paid while Roblox
+				-- could not check passes ($1,000 paid, $2,000 with 2x Cash).
+				PendingTopUps = {
+					{
+						Passes = { "DoubleCash" },
+						Amounts = { 2000 },
+						Paid = 1000,
+						Label = "your daily reward",
+						ToBank = false,
+						Transaction = "TimedReward",
+						Sku = "DailyReward",
+					},
+				},
+				Orders = {
+					Index = 1,
+					Collects = 0,
+					Gifts = 0,
+					Income = 1000,
+					Day = today - 1,
+					Picks = { "Earn", "Build", "Play" },
+					Base = { 0, 0, 0 },
+					Goal = { 10, 1000, 100000 },
+					Claimed = { false, false, false },
+					Bonus = false,
+				},
+			},
+		}
+		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true }
+		-- Roblox answers about the pass 5 s late: slow, not an outage.
+		Runtime.PassHangUntil[TEST_IDS.DoubleCash] = Runtime.Now() + 5
+		if i > 1 then
+			Runtime.DataStores.Latency = 0 -- the save loads inside PlayerAdded
+		end
+		Runtime.ReverseHandlers = i == 3
+		local pia = Runtime.AddPlayer({ Name = "Pia", UserId = userId })
+		Runtime.ReverseHandlers = false
+		Runtime.DataStores.Latency = 0.15
+		Runtime.AdvanceUntil(function()
+			return pia:GetAttribute("DataLoaded") == true
+		end, 30, 0.1)
+		Runtime.Advance(2)
+		local orderPaid = cash(pia)
+		local labels = {}
+		for _, t in DataService.Get(pia).PendingTopUps do
+			table.insert(labels, t.Label)
+		end
+		table.sort(labels)
+		expect(orderPaid > 2000 and pia:GetAttribute("Pass_DoubleCash") ~= true, mode .. ": (the late order is paid before Roblox answers: $" .. orderPaid .. ")")
+		expect(
+			table.concat(labels, ", ") == "your daily reward, your order reward",
+			mode .. ": both top-ups are owed after the load, once each (" .. table.concat(labels, ", ") .. ")"
+		)
+		Runtime.AdvanceUntil(function()
+			return pia:GetAttribute("Pass_DoubleCash") == true
+		end, 60, 0.5)
+		Runtime.Advance(3)
+		expect(
+			notified(pia, "for your daily reward") == 1 and notified(pia, "for your order reward") == 1,
+			string.format(
+				"%s: each top-up is announced once (daily %d, order %d)",
+				mode,
+				notified(pia, "for your daily reward"),
+				notified(pia, "for your order reward")
+			)
+		)
+		-- (Rewards are whole dollars, so twice the income can be $1 more than
+		-- twice the reward.)
+		local orderFull = cash(pia) - 1000
+		expect(
+			math.abs(orderFull - 2 * orderPaid) <= 1 and #DataService.Get(pia).PendingTopUps == 0,
+			string.format("%s: and paid once: the order doubled, the old reward made up ($%d, expected $%d)", mode, cash(pia), 2 * orderPaid + 1000)
+		)
+		Runtime.RemovePlayer(pia)
+		Runtime.Advance(3)
+		local flows, earned, spent = cashFlowsOf(pia)
+		local saved = savedData(userId).Data
+		expect(
+			flows["+TimedReward/DailyReward"] == 1000 and flows["+Gameplay/DailyOrder"] == orderFull,
+			string.format(
+				"%s: analytics reports each dollar once (daily reward %s, order %s)",
+				mode,
+				tostring(flows["+TimedReward/DailyReward"]),
+				tostring(flows["+Gameplay/DailyOrder"])
+			)
+		)
+		expect(
+			math.abs(earned - spent - saved.Cash) < 1 and #saved.PendingTopUps == 0,
+			string.format("%s: every dollar adds up (%d in, %d out, %d saved)", mode, earned, spent, saved.Cash)
+		)
+	end
+	Runtime.PassHangUntil[TEST_IDS.DoubleCash] = nil
+	noUnexpectedWarnings("top_ups_late_order")
+	report("top_ups_late_order")
+end)
+
 scenario("nostore", function()
 	-- A live server where DataStoreService itself is down: nobody may play on a
 	-- blank save that won't be kept (it would look like their progress was wiped).
