@@ -1999,6 +1999,112 @@ test("Orders: daily orders, the bonus, double claims and the day rollover", func
 	end
 end)
 
+test("Orders: a daily order for free gifts is only asked while enough gifts are left", function()
+	-- Free gifts start again each visit and there are only so many. Late in
+	-- a long visit "Open 3 free gifts" could not be finished without
+	-- rejoining, so it is only picked while 3 can still be opened.
+	local gifts = #Config.Gifts
+	local asked = 0
+	for day = 0, 4 do
+		local now = (20_000 + day) * DAY
+		local plenty = Logic.NewData(0)
+		plenty.Rebirths = 1
+		Orders.Roll(plenty, now, 50, gifts)
+		local same = Logic.NewData(0)
+		same.Rebirths = 1
+		Orders.Roll(same, now, 50)
+		eq(table.concat(plenty.Orders.Picks, ","), table.concat(same.Orders.Picks, ","), "all gifts left: the usual orders")
+		if table.find(plenty.Orders.Picks, "Gifts") then
+			asked += 1
+		end
+		for left = 0, 3 do
+			local d = Logic.NewData(0)
+			d.Rebirths = 1
+			d.Orders.Gifts = gifts - left
+			Orders.Roll(d, now, 50, left)
+			eq(#d.Orders.Picks, 3, "three orders whatever is left")
+			eq(table.find(d.Orders.Picks, "Gifts") ~= nil, left >= 3 and table.find(plenty.Orders.Picks, "Gifts") ~= nil, "day " .. day .. ", " .. left .. " gifts left")
+			local seen = {}
+			for slot, id in d.Orders.Picks do
+				truthy(not seen[id], "no order twice")
+				seen[id] = true
+				truthy(d.Orders.Goal[slot] >= 1)
+			end
+		end
+	end
+	eq(asked, 3, "the gifts order comes up 3 days in 5")
+	-- With nothing left to build either, it stood in on a fourth day.
+	local full = Logic.NewData(0)
+	full.Rebirths = 1
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= 1 then
+			full.Owned[item.Id] = true
+		end
+	end
+	Orders.Roll(full, 20_000 * DAY, 50, 2)
+	eq(table.concat(full.Orders.Picks, ","), "Earn,Play,Rebirth", "neither Build nor Gifts: two others")
+	-- Logic.RollOrders passes the count on.
+	local viaLogic = Logic.NewData(0)
+	viaLogic.Rebirths = 1
+	Logic.RollOrders(viaLogic, 20_001 * DAY, 50, function(): number
+		return 50
+	end, 1)
+	eq(table.find(viaLogic.Orders.Picks, "Gifts"), nil)
+
+	-- An order picked before (an older save, an older server) that can't be
+	-- finished any more is swapped for another; the rest of the day stays.
+	local d = Logic.NewData(0)
+	d.Rebirths = 1
+	local now = 20_001 * DAY
+	Orders.Roll(d, now, 50)
+	eq(table.concat(d.Orders.Picks, ","), "Earn,Gifts,Rebirth")
+	local sized = 0
+	local function income(): number
+		sized += 1
+		return 50
+	end
+	eq(Orders.Repair(d, 8, income), false, "enough gifts left: nothing changes")
+	eq(Orders.Repair(d, 3, income), false)
+	Orders.NoteGift(d)
+	eq(Orders.Repair(d, 2, income), false, "one opened, two to go, two left")
+	eq(table.concat(d.Orders.Picks, ","), "Earn,Gifts,Rebirth")
+	d.Stats.PlayTime = 5000
+	eq(Orders.Repair(d, 1, income), true, "two to go with one left: impossible")
+	eq(table.concat(d.Orders.Picks, ","), "Earn,Play,Rebirth", "Play stands in, the others stay")
+	eq(d.Orders.Goal[2], 600)
+	eq((Orders.DailyProgress(d, 2)), 0, "and starts from zero now")
+	eq(sized, 0, "(no income needed for Play)")
+	eq(Orders.Repair(d, 0, income), false, "nothing more to swap")
+	eq(Orders.Focus(Orders.View(d)).Key ~= "Gifts", true)
+	-- A finished or claimed gifts order is left alone, with no gifts left.
+	local done = Logic.NewData(0)
+	done.Rebirths = 1
+	Orders.Roll(done, now, 50)
+	done.Orders.Gifts += 3
+	eq(Orders.Repair(done, 0, income), false, "finished: it only waits to be claimed")
+	truthy(Logic.ClaimOrder(done, 2, now, 50))
+	eq(Orders.Repair(done, 0, income), false)
+	eq(done.Orders.Picks[2], "Gifts")
+	-- When Play is already there, the next spare: Earn (sized from the income) or Rebirth.
+	local other = Logic.NewData(0)
+	other.Rebirths = 1
+	Orders.Roll(other, 20_002 * DAY, 50)
+	eq(table.concat(other.Orders.Picks, ","), "Build,Play,Gifts")
+	eq(Orders.Repair(other, 2, income), true)
+	eq(table.concat(other.Orders.Picks, ","), "Build,Play,Earn")
+	eq(other.Orders.Goal[3], 30_000)
+	eq(sized, 1)
+	local last = Logic.NewData(0)
+	last.Rebirths = 1
+	Orders.Roll(last, 20_004 * DAY, 50)
+	eq(table.concat(last.Orders.Picks, ","), "Build,Gifts,Earn")
+	last.Orders.Picks[1], last.Orders.Goal[1], last.Orders.Base[1] = "Play", 600, 0
+	eq(Orders.Repair(last, 0, income), true)
+	eq(table.concat(last.Orders.Picks, ","), "Play,Rebirth,Earn")
+	-- No daily orders yet: nothing to repair.
+	eq(Orders.Repair(Logic.NewData(0), 0, income), false)
+end)
+
 test("Orders: saved, repaired and sent to the client", function()
 	local now = 20_000 * DAY
 	local d = Logic.NewData(now)

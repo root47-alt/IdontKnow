@@ -78,7 +78,7 @@ local function roll(player: Player, data: Logic.PlayerData): boolean
 	local income = Logic.RewardIncome(basis, ctx)
 	local late = Logic.RollOrders(data, os.time(), income, function(): number
 		return income
-	end)
+	end, RewardsService.GiftsLeft(player))
 	if #late == 0 then
 		return false
 	end
@@ -101,6 +101,11 @@ local function publish(player: Player, data: Logic.PlayerData)
 		TycoonService.Refresh(player)
 		return
 	end
+	-- A daily order that can't be finished in this visit any more (free
+	-- gifts run out) makes way for another, so the strip never sticks on it.
+	Orders.Repair(data, RewardsService.GiftsLeft(player), function(): number
+		return Logic.RewardIncome(Logic.ReturnBasis(data), MarketService.RewardContext(player))
+	end)
 	local text = Orders.Encode(Orders.View(data))
 	if player:GetAttribute("Orders") ~= text then
 		player:SetAttribute("Orders", text)

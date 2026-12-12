@@ -1119,12 +1119,20 @@ export type LateOrder = { Reward: Reward, Label: string }
 -- orders that were finished but never claimed are paid now, at `income`,
 -- and returned (see Orders.Roll). `goalIncome` sizes the new "Earn" order:
 -- it is only called when new orders are picked (pass Logic.ReturnIncome).
-function Logic.RollOrders(data: PlayerData, now: number, income: number, goalIncome: () -> number): { LateOrder }
+-- `giftsLeft`: the free gifts the player can still open this visit (see
+-- Orders.Roll; all of them when left out).
+function Logic.RollOrders(
+	data: PlayerData,
+	now: number,
+	income: number,
+	goalIncome: () -> number,
+	giftsLeft: number?
+): { LateOrder }
 	local paid: { LateOrder } = {}
 	if not Orders.NeedsRoll(data, now) then
 		return paid
 	end
-	local _, late = Orders.Roll(data, now, goalIncome())
+	local _, late = Orders.Roll(data, now, goalIncome(), giftsLeft)
 	for _, order in late do
 		table.insert(paid, { Reward = payOrder(data, order.Reward, income), Label = order.Label })
 	end

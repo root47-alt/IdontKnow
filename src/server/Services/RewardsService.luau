@@ -180,6 +180,19 @@ local function updateGiftAttributes(player: Player)
 	player:SetAttribute("GiftsClaimed", table.concat(claimed, ","))
 end
 
+-- How many free gifts the player can still open this visit (opened or not
+-- yet open). All of them before their visit's gifts have started.
+function RewardsService.GiftsLeft(player: Player): number
+	local session = gifts[player]
+	local left = 0
+	for index in Config.Gifts do
+		if not (session and session.Claimed[index]) then
+			left += 1
+		end
+	end
+	return left
+end
+
 local function onClaimGift(player: Player, index: unknown): (boolean, string)
 	if not rateLimit(player, "Gift", 0.3) then
 		return false, "Slow down!"

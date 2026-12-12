@@ -348,8 +348,12 @@ local function roundDown(n: number): number
 end
 
 -- How far a daily order asks the player to go, or nil if it can't be done
--- today (nothing much left to build).
-local function dailyGoal(data: Data, id: string, income: number): number?
+-- today (nothing much left to build, too few free gifts left to open).
+-- `giftsLeft`: the free gifts the player can still open this visit. Free
+-- gifts start again with each visit and there are only so many, so late in
+-- a long visit (or after midnight, or at a first rebirth) "open 3" could be
+-- asked of a player with two left.
+local function dailyGoal(data: Data, id: string, income: number, giftsLeft: number): number?
 	if id == "Earn" then
 		return roundDown(math.max(EARN_MINIMUM, math.max(0, income) * EARN_MINUTES * 60))
 	elseif id == "Build" then
@@ -363,7 +367,7 @@ local function dailyGoal(data: Data, id: string, income: number): number?
 	elseif id == "Play" then
 		return PLAY_SECONDS
 	elseif id == "Gifts" then
-		return GIFTS_GOAL
+		return if giftsLeft >= GIFTS_GOAL then GIFTS_GOAL else nil
 	elseif id == "Rebirth" then
 		return 1
 	end
@@ -391,7 +395,9 @@ export type Late = { Reward: Reward, Label: string }
 -- finished but never claimed (with the bonus, if all three were): they are
 -- marked claimed, and the caller pays them, so a claim that comes a moment
 -- after midnight loses nothing.
-function Orders.Roll(data: Data, now: number, income: number): (boolean, { Late })
+-- `giftsLeft`: the free gifts the player can still open this visit (all of
+-- them when left out); with too few, another order stands in for "Gifts".
+function Orders.Roll(data: Data, now: number, income: number, giftsLeft: number?): (boolean, { Late })
 	local late: { Late } = {}
 	if not Orders.NeedsRoll(data, now) then
 		return false, late
@@ -418,7 +424,7 @@ function Orders.Roll(data: Data, now: number, income: number): (boolean, { Late 
 		if #picks >= Orders.DAILY_SLOTS or used[id] then
 			return
 		end
-		local goal = dailyGoal(data, id, income)
+		local goal = dailyGoal(data, id, income, giftsLeft or math.huge)
 		if goal then
 			used[id] = true
 			table.insert(picks, id)
@@ -442,6 +448,47 @@ function Orders.Roll(data: Data, now: number, income: number): (boolean, { Late 
 	end
 	state.Bonus = false
 	return true, late
+end
+
+-- Swaps out a daily order that can no longer be finished in this visit: an
+-- unfinished "Gifts" order that needs more free gifts than are left to open
+-- (`giftsLeft`). Another order takes its slot, starting from zero now; the
+-- rest of the day's orders stay as they are. Orders.Roll never picks such
+-- an order, so this is for orders picked before it knew better, and a
+-- guarantee that the goals strip can't sit on something impossible.
+-- `income` sizes an "Earn" order and is only called if one comes in.
+-- Returns whether anything changed.
+function Orders.Repair(data: Data, giftsLeft: number, income: () -> number): boolean
+	local state = data.Orders
+	if data.Rebirths < 1 or #state.Picks ~= Orders.DAILY_SLOTS then
+		return false
+	end
+	local changed = false
+	for slot, id in state.Picks do
+		if id == "Gifts" and not state.Claimed[slot] then
+			local progress, goal = Orders.DailyProgress(data, slot)
+			if goal - progress > giftsLeft then
+				local used: { [string]: boolean } = {}
+				for _, other in state.Picks do
+					used[other] = true
+				end
+				for _, spare in SPARES do
+					local spareGoal = if used[spare] then nil else dailyGoal(data, spare, 0, giftsLeft)
+					if spareGoal then
+						if spare == "Earn" then
+							spareGoal = dailyGoal(data, spare, income(), giftsLeft) :: number
+						end
+						state.Picks[slot] = spare
+						state.Goal[slot] = spareGoal
+						state.Base[slot] = counter(data, Orders.Daily[spare].Kind, nil)
+						changed = true
+						break
+					end
+				end
+			end
+		end
+	end
+	return changed
 end
 
 ---------------------------------------------------------------------------

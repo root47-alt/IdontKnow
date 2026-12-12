@@ -1655,6 +1655,156 @@ scenario("orders", function()
 	report("orders")
 end)
 
+scenario("orders_gifts", function()
+	-- Free gifts start again each visit, and there are eight. A daily order
+	-- that asks for three must never come up, or stay, when fewer are left
+	-- to open: it could not be finished without rejoining.
+	start({ FrameTime = 0.5 })
+	local game = Runtime.Game()
+	local services = game.ServerScriptService.Server.Services
+	local DataService = Runtime.Require(services.DataService)
+	local TycoonService = Runtime.Require(services.TycoonService)
+	local RewardsService = Runtime.Require(services.RewardsService)
+	local Orders = Runtime.Require(game.ReplicatedStorage.Shared.Orders)
+	local Config = Runtime.Require(game.ReplicatedStorage.Shared.Config)
+	local remotes = game.ReplicatedStorage.Remotes
+	local function view(player: any): { any }
+		return Orders.Decode(player:GetAttribute("Orders"))
+	end
+	local function keys(player: any): string
+		local list = {}
+		for _, entry in view(player) do
+			table.insert(list, entry.Key)
+		end
+		return table.concat(list, ",")
+	end
+	local function onServer(player: any, change: (any) -> ())
+		Runtime.Await(function()
+			local data = DataService.Get(player)
+			change(data)
+			TycoonService.Refresh(player)
+		end, 5)
+		Runtime.Advance(1)
+	end
+	local function openGift(player: any, index: number): boolean
+		local ok = Runtime.Await(function()
+			return remotes.ClaimGift.OnServerInvoke(player, index)
+		end, 5)
+		Runtime.Advance(0.5)
+		return ok == true
+	end
+	-- A daily "Gifts" order as an older server would have picked it, whatever
+	-- the day: in slot 1, nothing opened for it yet.
+	local function giveGiftsOrder(data: any)
+		for slot, id in data.Orders.Picks do
+			if id == "Gifts" then
+				data.Orders.Picks[slot] = if slot == 1 then data.Orders.Picks[2] else data.Orders.Picks[1]
+			end
+		end
+		local spare = nil
+		for _, id in { "Earn", "Play", "Rebirth", "Build" } do
+			if not table.find(data.Orders.Picks, id) then
+				spare = id
+			end
+		end
+		-- (Slots 2 and 3 must stay two different orders that aren't Gifts.)
+		if data.Orders.Picks[2] == data.Orders.Picks[3] or data.Orders.Picks[2] == data.Orders.Picks[1] then
+			data.Orders.Picks[2] = spare
+			data.Orders.Goal[2] = 600
+			data.Orders.Base[2] = 0
+		end
+		data.Orders.Picks[1] = "Gifts"
+		data.Orders.Goal[1] = 3
+		data.Orders.Base[1] = data.Orders.Gifts
+		data.Orders.Claimed[1] = false
+	end
+
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(3)
+	touchButton(alice, "A_Dropper1")
+	Runtime.Advance(1)
+	expect(RewardsService.GiftsLeft(alice) == #Config.Gifts, "a visit starts with every free gift still to open")
+	-- She plays for half an hour and opens the six gifts that come up.
+	local opened = 0
+	for index = 1, 6 do
+		Runtime.AdvanceUntil(function()
+			return (alice:GetAttribute("GiftsPlayed") or 0) >= 0 and openGift(alice, index)
+		end, Config.Gifts[index].Minutes * 60 + 30)
+		opened += 1
+	end
+	expect(opened == 6 and RewardsService.GiftsLeft(alice) == 2, "after half an hour two free gifts are left this visit: " .. RewardsService.GiftsLeft(alice))
+	-- Her first rebirth starts the daily orders now, mid-visit.
+	onServer(alice, function(data)
+		data.Rebirths = 1
+	end)
+	expect(#view(alice) == 5, "the daily orders start: " .. keys(alice))
+	expect(not string.find(keys(alice), "Gifts", 1, true), "with two gifts left, none of them asks for three: " .. keys(alice))
+	-- An order from before (an older server's pick) that can't be finished
+	-- is swapped out; the other two stay.
+	local others = ""
+	onServer(alice, function(data)
+		giveGiftsOrder(data)
+		others = data.Orders.Picks[2] .. "," .. data.Orders.Picks[3]
+	end)
+	local entries = view(alice)
+	expect(
+		#entries == 5 and entries[2].Key ~= "Gifts" and entries[2].Progress < 0.05 * entries[2].Goal and not entries[2].Claimed,
+		"an impossible gifts order makes way for another, from zero: " .. keys(alice)
+	)
+	expect(entries[3].Key .. "," .. entries[4].Key == others, "the day's other orders stay as they were: " .. keys(alice) .. " (" .. others .. ")")
+	local seen = {}
+	local distinct = true
+	for slot = 1, 3 do
+		distinct = distinct and not seen[entries[slot + 1].Key]
+		seen[entries[slot + 1].Key] = true
+	end
+	expect(distinct, "and no order is there twice")
+	-- The strip never names it, now or a little later.
+	local stuck = false
+	for _ = 1, 20 do
+		Runtime.Advance(0.5)
+		local _, _, text = goalsStrip(alice)
+		stuck = stuck or string.find(text, "free gift", 1, true) ~= nil
+	end
+	expect(not stuck, "the goals strip never shows an order for free gifts that can't be opened")
+	Runtime.RemovePlayer(alice)
+	Runtime.Advance(3)
+	local oldBeam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
+	if oldBeam then
+		oldBeam:Destroy()
+	end
+
+	-- She comes back: a new visit has all its gifts, so a gifts order is
+	-- kept, and can be finished.
+	local back = Runtime.AddPlayer({ Name = "Alice", UserId = alice.UserId, Client = true })
+	Runtime.AdvanceUntil(function()
+		return back:GetAttribute("DataLoaded") == true
+	end, 60)
+	Runtime.Advance(2)
+	onServer(back, function(data)
+		giveGiftsOrder(data)
+	end)
+	expect(view(back)[2].Key == "Gifts" and view(back)[2].Goal == 3, "in a new visit a gifts order stays: " .. keys(back))
+	for index = 1, 2 do
+		Runtime.AdvanceUntil(function()
+			return openGift(back, index)
+		end, Config.Gifts[index].Minutes * 60 + 30)
+	end
+	expect(view(back)[2].Key == "Gifts" and view(back)[2].Progress == 2, "and counts the gifts she opens: " .. tostring(back:GetAttribute("Orders")))
+	Runtime.AdvanceUntil(function()
+		return openGift(back, 3)
+	end, Config.Gifts[3].Minutes * 60 + 30)
+	local ok = Runtime.Await(function()
+		return remotes.ClaimOrder.OnServerInvoke(back, 1)
+	end, 5)
+	expect(ok == true and view(back)[2].Claimed, "three gifts finish it, and it is claimed")
+	-- The rest of the gifts go: the claimed order stays as it is.
+	Runtime.Advance(1)
+	expect(view(back)[2].Key == "Gifts" and view(back)[2].Claimed, "a claimed gifts order is left alone")
+	noUnexpectedWarnings("orders_gifts")
+	report("orders_gifts")
+end)
+
 scenario("progression", function()
 	-- A full playthrough to Rebirth 3 using nothing but buttons and the UI.
 	start({ FrameTime = 0.25 })
