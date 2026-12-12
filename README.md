@@ -79,7 +79,7 @@ until you create it on Roblox and paste its ID into the game's settings file.
 | Starter Pack (once per player) | Cash for a whole rebirth, 1 hour of 2x cash and a "Founder" name tag to keep | 99 R$ |
 | Bucket of Cash | Cash worth 20% of the next rebirth | 25 R$ |
 | Barrel of Cash | Cash for a whole rebirth, plus 45 minutes of 2x cash | 99 R$ |
-| Vault of Cash | 5 times the cash for the next rebirth, plus 4 hours of 2x cash | 399 R$ |
+| Vault of Cash | 5 times the cash for the next rebirth (a rebirth turns spare cash into extra Goo), plus 4 hours of 2x cash | 399 R$ |
 | 2x Boost (30 min) | Double cash for 30 minutes | 49 R$ |
 
 The cash packs and the boost can be bought again and again. The Starter Pack
@@ -238,22 +238,32 @@ I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
 - checks formatting, lint and strict types on all game code;
-- runs 26 unit tests (economy, saving, purchases, codes, daily streaks,
-  offline earnings, plus a simulated player who plays to rebirth 4);
+- runs 67 unit tests (economy and prices, saving and repairing damaged
+  saves, purchases and receipts, codes, daily streaks, offline earnings, the
+  Slime Lab, Factory Orders, cash packs, events, referrals, plus a simulated
+  player who plays to rebirth 6);
 - runs a pacing simulation (`tests/pacing.luau`): bots play 30 rebirths,
   spending their Goo well, never, in turns, on comfort first or on the
-  marked row only, and with 2x Cash. The build fails if a rebirth takes
-  under 10 or over 25 minutes for the one who spends well, if the one who
-  never opens the Lab gets slower than 45 minutes (or slower than the game
-  was before the Lab), if any of the others passes 35 minutes, if buying
-  machines fills under 40% of a rebirth, if 2x Cash stops being worth it,
-  or if a rebirth's new machines aren't worth buying;
+  marked row only, and with 2x Cash. The build fails if the first rebirth
+  takes under 15 or over 25 minutes (also for a player who claims every free
+  reward, which must never slow it down), if a later one takes under 10 or
+  over 25 minutes for the one who spends well, if the one who never opens the
+  Lab gets slower than 45 minutes (or slower than the game was before the
+  Lab), if any of the others passes 35 minutes, if buying machines fills
+  under 40% of a rebirth, if 2x Cash stops being worth it, if a rebirth's new
+  machines aren't worth buying, or if a shop purchase stops being worth its
+  Robux (a bigger cash pack must save more minutes for each Robux, and the
+  Starter Pack must be the best deal of all);
 - verifies the place file (every script compiles, every module and remote
   exists, every machine model is complete and its attachment points are where
   the scripts expect them);
-- runs 13 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 49 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
-  failing or unavailable DataStores, purchases (also while Roblox's game-pass
+  failing or unavailable DataStores (outages, a save lost while loading,
+  server shutdowns with saves still being written, players hopping to another
+  server before the old one saved, damaged, hostile and randomly scrambled
+  saves), Factory Orders, the Slime Lab, scheduled events and their shop,
+  referrals and friends playing together, purchases (also while Roblox's game-pass
   check is down, for seconds or for many minutes, with a pass bought while it
   is down, with Roblox slow to show a purchase or reporting it twice, with a
   faked purchase report from a cheating player, with two purchase windows
@@ -265,7 +275,7 @@ doesn't run on the machine I work on. Every build:
   iPhone SE up to a large iPhone, also with a 2x boost running; tablets with
   and without a keyboard; a computer's game window resized while messages are
   on screen). Every playtest also checks the analytics the game reports
-  against Roblox's rules and limits, and eight of them check that every
+  against Roblox's rules and limits, and 11 of them check that every
   dollar a player gets or spends is reported: also cash paid as a player
   leaves (whatever order Roblox runs its leave handlers in, and with its
   deferred events), offline earnings, everyone at a busy server's shutdown,
