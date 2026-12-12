@@ -109,8 +109,10 @@ function Format.RebirthCover(amount: number, rebirthPrice: number): string
 	if rebirthPrice <= 0 or amount ~= amount or amount <= 0 then
 		return ""
 	end
-	local percent = amount / rebirthPrice * 100
-	if percent > 100 then
+	-- (A whisker more, so a pack worth 20% of an odd price, rounded down to
+	-- whole cash, still reads "20%" and not "15%".)
+	local percent = amount / rebirthPrice * 100 + 1e-6
+	if amount > rebirthPrice then
 		return "More than your next rebirth"
 	elseif percent < 1 then
 		return "Less than 1% of your next rebirth"

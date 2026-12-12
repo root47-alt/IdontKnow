@@ -1409,6 +1409,19 @@ test("Cash packs say how far they go towards the next rebirth", function()
 	eq(Format.RebirthCover(299999, 300000), "Covers 95% of your next rebirth", "never rounded up to a whole rebirth")
 	eq(Format.RebirthCover(300000, 300000), "Covers 100% of your next rebirth")
 	eq(Format.RebirthCover(300001, 300000), "More than your next rebirth")
+	-- A pack's cash is rounded down to whole cash; its card still says its share.
+	eq(Logic.RebirthPrice(10), 86_063_999)
+	eq(Format.RebirthCover(Logic.CashPackAmount(Config.Products.CashSmall, 1e12, 10), Logic.RebirthPrice(10)), "Covers 20% of your next rebirth")
+	for rebirths = 0, 100 do
+		local price = Logic.RebirthPrice(rebirths)
+		local function card(key: string): string
+			return Format.RebirthCover(Logic.CashPackAmount(Config.Products[key], 1e15, rebirths), price)
+		end
+		eq(card("CashSmall"), "Covers 20% of your next rebirth", "Bucket at Rebirth " .. rebirths)
+		eq(card("CashMedium"), "Covers 100% of your next rebirth", "Barrel at Rebirth " .. rebirths)
+		eq(card("StarterPack"), "Covers 100% of your next rebirth", "Starter Pack at Rebirth " .. rebirths)
+		eq(card("CashLarge"), "More than your next rebirth", "Vault at Rebirth " .. rebirths)
+	end
 	eq(Format.RebirthCover(0, 300000), "")
 	eq(Format.RebirthCover(1000, 0), "", "no rebirth price known yet")
 	eq(Format.RebirthCover(0 / 0, 300000), "")
@@ -1424,6 +1437,34 @@ test("The Starter Pack is offered late, once, and survives a bad save", function
 	local barrel, boost = Config.Products.CashMedium, Config.Products.Boost30
 	truthy(pack.SuggestedPrice <= barrel.SuggestedPrice, "it costs no more than a Barrel")
 	truthy(pack.CapShare >= barrel.CapShare and pack.FloorShare >= barrel.FloorShare, "holds as much cash")
+	-- It can be bought only once, so it keeps its promise ("Cash for a whole
+	-- rebirth") whenever it is bought: with no income, a broken income, a
+	-- huge one, and right after a very early rebirth with a tiny factory.
+	truthy(string.find(pack.Description, "Cash for a whole rebirth", 1, true) ~= nil, "what it promises")
+	for _, rebirths in { 0, 1, 2, 5, 10, 30, 100 } do
+		local price = math.floor(Logic.RebirthPrice(rebirths))
+		for _, income in { 0, 1, 50, 1e12, 0 / 0, math.huge, -5 } do
+			eq(Logic.CashPackAmount(pack, income, rebirths), price, "a whole rebirth at Rebirth " .. rebirths)
+		end
+		eq(Format.RebirthCover(Logic.CashPackAmount(pack, 0, rebirths), Logic.RebirthPrice(rebirths)), "Covers 100% of your next rebirth")
+	end
+	local early = Logic.NewData(0)
+	early.Owned.A_Dropper1 = true
+	early.Cash = Logic.RebirthPrice(0)
+	truthy(Logic.Rebirth(early, ctx()))
+	eq(Logic.CashPackAmount(pack, Logic.ReturnIncome(early, ctx()), early.Rebirths), math.floor(Logic.RebirthPrice(1)), "after an early rebirth")
+	truthy(
+		Logic.CashPackAmount(barrel, Logic.ReturnIncome(early, ctx()), early.Rebirths) < Logic.RebirthPrice(1) / 2,
+		"(where a Barrel is still small: it only promises 'up to')"
+	)
+	-- The packs that can be bought again say "up to" their share, and no
+	-- description is longer than the Starter Pack's (the phone's card fits
+	-- the text to its box).
+	for _, key in { "CashSmall", "CashMedium", "CashLarge" } do
+		local info = Config.Products[key]
+		truthy(string.find(string.lower(info.Description), "up to", 1, true) ~= nil, key .. " says 'up to'")
+		truthy(#info.Description <= #pack.Description, key .. "'s description fits")
+	end
 	truthy(pack.BoostSeconds > barrel.BoostSeconds, "and more 2x time")
 	truthy(pack.BoostSeconds >= 2 * boost.BoostSeconds and pack.SuggestedPrice <= 2 * boost.SuggestedPrice + 1, "as much 2x as two Boosts")
 	for key, info in Config.Products do

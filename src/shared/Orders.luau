@@ -161,11 +161,13 @@ local ROTATION = {
 local SPARES = { "Play", "Gifts", "Earn", "Rebirth" }
 
 -- An order's cash is at most this share of the price of the player's next
--- rebirth. Order cash is sized from the player's best factory (the one from
--- before their last rebirth counts), so an order finished before a rebirth
--- and claimed after it is not lost. Cash is worth most right after a
--- rebirth, though, so the share is as small as the first free gift's: an
--- order stays a goal with a thank-you.
+-- rebirth, or the order's own small minimum when that is more (a few chain
+-- orders: up to $5K before the first rebirth, $20K and $50K at Rebirths 2
+-- and 3, at most 1.7% of the rebirth). Order cash is sized from the
+-- player's best factory (the one from before their last rebirth counts),
+-- so an order finished before a rebirth and claimed after it is not lost.
+-- Cash is worth most right after a rebirth, though, so the share is as
+-- small as the first free gift's: an order stays a goal with a thank-you.
 Orders.CASH_CAP_SHARE = 0.002
 
 -- For finishing all three daily orders.

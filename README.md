@@ -77,9 +77,9 @@ until you create it on Roblox and paste its ID into the game's settings file.
 | Developer product | What it gives | Suggested price |
 | --- | --- | --- |
 | Starter Pack (once per player) | Cash for a whole rebirth, 1 hour of 2x cash and a "Founder" name tag to keep | 99 R$ |
-| Bucket of Cash | Cash worth 20% of the next rebirth | 25 R$ |
-| Barrel of Cash | Cash for a whole rebirth, plus 45 minutes of 2x cash | 99 R$ |
-| Vault of Cash | 5 times the cash for the next rebirth (a rebirth turns spare cash into extra Goo), plus 4 hours of 2x cash | 399 R$ |
+| Bucket of Cash | Cash worth up to 20% of the next rebirth | 25 R$ |
+| Barrel of Cash | Cash for up to a whole rebirth, plus 45 minutes of 2x cash | 99 R$ |
+| Vault of Cash | Up to 5 times the cash for the next rebirth (a rebirth turns spare cash into extra Goo), plus 4 hours of 2x cash | 399 R$ |
 | 2x Boost (30 min) | Double cash for 30 minutes | 49 R$ |
 
 The cash packs and the boost can be bought again and again. The Starter Pack
@@ -88,8 +88,11 @@ goes away once they buy it. It has no countdown and no made-up discount.
 
 Cash packs are sized to the price of the player's next rebirth, so they stay
 worth buying all game long, also right after a rebirth when the factory is
-empty. (A new player's first few minutes are the exception: there a pack is
-minutes of income, with a minimum.) A rebirth
+empty. The Bucket, Barrel and Vault are worth less than their share until
+the factory earns enough: about the first half of the first rebirth, and
+for a while after a very early rebirth. There a pack is minutes of income,
+with a minimum, and its card always shows the real amount and how far it
+goes. The one-time Starter Pack is always cash for a whole rebirth. A rebirth
 takes the cash a player has left, so each pack's card says how far it goes
 ("Covers 20% of your next rebirth"), and the bigger packs add 2x cash time,
 which a rebirth doesn't take. The bigger the pack, the more play it saves
@@ -192,7 +195,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   change every day (UTC), with a bonus for finishing all three; orders
   finished but not claimed by midnight are paid when the new ones arrive.
   The rewards are small on purpose (a few seconds of the income of the
-  player's best factory and at most 0.2% of the next rebirth, or a short
+  player's best factory and at most 0.2% of the next rebirth, or the order's
+  small minimum when that is more, or a short
   2x boost: under 9 minutes of 2x in the whole chain, at most
   2.5 minutes a day from daily orders), so claiming everything shortens a
   rebirth only a little and the 2x boost in the shop keeps its worth.

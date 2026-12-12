@@ -5879,13 +5879,14 @@ scenario("shop_offers", function()
 	Runtime.Advance(2)
 
 	-- Buying the Starter Pack: cash, an hour of 2x cash and the Founder tag.
-	-- (Nia has built nothing: its cash is its minimum.)
-	local starterCash = Config.Products.StarterPack.Minimum
+	-- (Nia has built nothing, but it can be bought only once: its cash is
+	-- always a whole rebirth.)
+	local starterCash = math.floor(Logic.RebirthPrice(nia:GetAttribute("Rebirths") or 0))
 	local before = cash(nia)
 	expect(receipt(5001, TEST_IDS.StarterPack, "starter-1") == Enum.ProductPurchaseDecision.PurchaseGranted, "the Starter Pack is granted")
 	Runtime.Advance(1)
 	local pack = Config.Products.StarterPack
-	expect(cash(nia) - before == starterCash and starterCash >= 10_000, "it pays its cash (" .. cash(nia) - before .. ")")
+	expect(cash(nia) - before == starterCash and starterCash >= 300_000, "it pays its cash (" .. cash(nia) - before .. ")")
 	expect(math.abs(niaData.BoostSeconds - 60 * 60) < 5, "and an hour of 2x cash")
 	expect(niaData.StarterPack == true and nia:GetAttribute("Founder") == true, "and marks the player a Founder")
 	local tag = nia.Character and nia.Character:FindFirstChild("NameTag", true)

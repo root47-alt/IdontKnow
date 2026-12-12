@@ -199,15 +199,25 @@ Config.GamePasses = {
 -- rebirth counts, so a pack is never small just after a rebirth), kept
 -- between FloorShare and CapShare of the price of their next rebirth.
 --
--- A built factory earns a rebirth's price in a minute or two, so from the
--- first rebirth on every pack is worth its CapShare: the Bucket 20% of the
--- next rebirth, the Barrel all of it, the Vault 5 times it. Only in a new
--- player's first minutes is a pack worth less: its minutes of income, and
--- at least FloorShare of the rebirth and Minimum (the shop card always
--- says the amount). The floor is low so that a video ad's Bucket doesn't
--- carry a brand-new player through the first rebirth. Cash is spent by the next rebirth, and cash past its
--- price only adds Goo, so cash alone can't be worth much more than one
--- rebirth: the bigger packs also give 2x cash time, which is never wasted.
+-- A built factory earns a rebirth's price in a minute or two, so a player
+-- whose factory is (or was) built gets a pack's CapShare: the Bucket 20% of
+-- the next rebirth, the Barrel all of it, the Vault 5 times it. A pack is
+-- worth less until the factory earns enough (about the first half of the
+-- first rebirth, and for a while after a very early rebirth): then it is
+-- its minutes of income, and at least FloorShare of the rebirth and
+-- Minimum. That is why the descriptions say "up to", and the shop card
+-- always says the real amount and how far it goes. The floor is low so
+-- that a video ad's Bucket doesn't carry a brand-new player through the
+-- first rebirth.
+--
+-- The Starter Pack is different: it can be bought only once, so a buyer at
+-- a bad moment could never make up for it. Its two shares are the same, and
+-- it is always cash for a whole rebirth. (It isn't offered at the very
+-- start: see Config.Offers.)
+--
+-- Cash is spent by the next rebirth, and cash past its price only adds Goo,
+-- so cash alone can't be worth much more than one rebirth: the bigger packs
+-- also give 2x cash time, which is never wasted.
 -- tests/pacing.luau checks that a bigger pack saves more minutes of play for
 -- each Robux than a smaller one, and that the Starter Pack beats them all.
 Config.Products = {
@@ -221,16 +231,15 @@ Config.Products = {
 		SuggestedPrice = 99,
 		Order = 0,
 		IncomeMinutes = 60,
-		FloorShare = 0.03,
+		FloorShare = 1,
 		CapShare = 1,
-		Minimum = 10_000,
 		BoostSeconds = 60 * 60,
 		OneTime = true,
 	} :: ProductInfo,
 	CashSmall = {
 		Id = 0,
 		Name = "Bucket of Cash",
-		Description = "A quick start: cash worth 20% of your next rebirth!",
+		Description = "A quick start: cash worth up to 20% of your next rebirth!",
 		Icon = "🪣",
 		SuggestedPrice = 25,
 		Order = 1,
@@ -242,7 +251,7 @@ Config.Products = {
 	CashMedium = {
 		Id = 0,
 		Name = "Barrel of Cash",
-		Description = "Cash for a whole rebirth, plus 45 min of 2x cash!",
+		Description = "Cash for up to a whole rebirth, plus 45 min of 2x cash!",
 		Icon = "🛢️",
 		SuggestedPrice = 99,
 		Order = 2,
@@ -255,7 +264,7 @@ Config.Products = {
 	CashLarge = {
 		Id = 0,
 		Name = "Vault of Cash",
-		Description = "5x the cash for your next rebirth, plus 4 hours of 2x cash!",
+		Description = "Up to 5x the cash for your next rebirth, plus 4 hours of 2x cash!",
 		Icon = "🏦",
 		SuggestedPrice = 399,
 		Order = 3,
@@ -290,9 +299,12 @@ Config.Ads = {
 	Reward = "CashSmall",
 	-- How long a player waits between ad rewards. Roblox's rules say an ad's
 	-- reward must not inflate the game's currency or unbalance its economy:
-	-- a Bucket is a fifth of a rebirth's price, and in 30 minutes a player
-	-- earns two rebirths or more. A shorter wait gets close to a free 2x
-	-- Cash pass.
+	-- a Bucket is up to a fifth of a rebirth's price, and it is worth most
+	-- right after a rebirth. Measured in tests/pacing.luau's model, a player
+	-- who never uses the Slime Lab and watches every video rebirths about
+	-- 25% to 43% faster; most players watch far fewer. This wait is the knob:
+	-- make it longer for less generous videos. A shorter one gets close to a
+	-- free 2x Cash pass.
 	CooldownSeconds = 30 * 60,
 	-- Optional: a Placement ID from Monetization → Ads → Placements, to see
 	-- this button's results on their own in the Creator Dashboard.
