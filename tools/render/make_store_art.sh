@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Renders the store icon, thumbnails and badge pictures from the game's own 3D models.
+# Renders the store icon, thumbnails and badge pictures from the game's own 3D models,
+# and draws the game pass and developer product icons.
 # Needs: lune, Blender 4.2+ (set BLENDER=/path/to/blender if it is not on PATH),
 # Python 3 with Pillow. Fetches the free Lilita One font (SIL OFL) on first run.
 #     tools/render/make_store_art.sh        (SAMPLES=32 for a quick draft)
@@ -39,5 +40,8 @@ render mascot 1024x1024
 
 python3 tools/render/overlay.py --fonts "$FONTS" --renders build/renders --out store --tiles build/tiles
 python3 tools/render/badges.py --fonts "$FONTS" --renders build/renders --out store/badges
-echo "Done: store/icon.png, store/thumbnail_*.png and store/badges/*.png"
+# Game pass and developer product icons: drawn, not rendered, so this line
+# also works on its own, without Blender.
+python3 tools/render/shop_icons.py --fonts "$FONTS" --out store --sheet build/shop_icons_sheet.png
+echo "Done: store/icon.png, store/thumbnail_*.png, store/badges/*.png, store/passes/*.png and store/products/*.png"
 echo "Check build/tiles/*.png: the same pictures at the sizes Roblox shows them."

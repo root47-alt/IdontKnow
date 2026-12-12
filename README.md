@@ -15,7 +15,7 @@ server, and friends playing together earn more.
 | File | What it is |
 | --- | --- |
 | `SlimeFactoryTycoon.rbxl` | **The whole game.** Open it in Roblox Studio. |
-| `store/` | Game icon and thumbnails for your game page, rendered from the game's own models. |
+| `store/` | Game icon and thumbnails for your game page, rendered from the game's own models. `store/badges/`, `store/passes/` and `store/products/` hold one picture for each badge, game pass and developer product, named after its key in Config (`store/passes/VIP.png`, `store/products/CashLarge.png`): upload each as that item's image, or Roblox shows a grey default. |
 | `LAUNCH_CHECKLIST.md` | Step by step: publish, set up payments, get players. |
 | `src/`, `tools/`, `tests/`, `assets/` | The source code and build tools. You only need these to change the game with code. |
 
@@ -322,6 +322,7 @@ SKIP_PLAYTESTS=1 tools/build.sh    # same, without the slower playtests
 lune run tests/playtest.luau basic -v   # one playtest scenario, verbose
 lune run tests/pacing.luau         # minutes for each rebirth, for each kind of player
 tools/render/make_store_art.sh     # re-render store/ and store/badges (needs Blender 4.2+ and Pillow)
+python3 tools/render/shop_icons.py --fonts .cache/fonts   # only the pass and product icons (Pillow, no Blender)
 
 # Interface layout previews without Studio (also screens_narrow, ui_small,
 # screens_ads_pc, screens_ads_phone, screens_lab_pc and screens_lab_phone). The
