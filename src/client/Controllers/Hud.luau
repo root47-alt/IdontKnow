@@ -290,9 +290,11 @@ function Hud.Start()
 	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Parent = player:WaitForChild("PlayerGui")
 	Hud.Screen = screen
-	-- Windows are sized for the screen when they are built, so give Roblox a
-	-- few frames to size the new ScreenGui if it hasn't yet.
-	for _ = 1, 10 do
+	-- The interface is built for the screen (compact or not, the menu's
+	-- place), so wait until Roblox has sized the new ScreenGui: nothing could
+	-- be shown before that anyway. Not for ever, though: after 10 seconds it
+	-- is built with what is known, and compact windows are resized later.
+	for _ = 1, 600 do
 		if screen.AbsoluteSize.X > 1 and screen.AbsoluteSize.Y > 1 then
 			break
 		end

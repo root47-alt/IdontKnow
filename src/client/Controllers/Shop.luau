@@ -388,10 +388,11 @@ function Shop.Start()
 		grid.SortOrder = Enum.SortOrder.LayoutOrder
 		grid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 		grid.Parent = s
-		local pad = Instance.new("UIPadding")
-		pad.PaddingTop = UDim.new(0, 6)
-		pad.PaddingBottom = UDim.new(0, 6)
-		pad.Parent = s
+		local pad = s:FindFirstChildOfClass("UIPadding")
+		if pad then
+			pad.PaddingTop = UDim.new(0, 6)
+			pad.PaddingBottom = UDim.new(0, 6)
+		end
 		return s
 	end
 

@@ -140,7 +140,7 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 	local rowStep = rowHeight + ROW_GAP
 	local rowCount = 1 + Orders.BONUS_SLOT
 	local needed = rowCount * rowStep + HEADER_HEIGHT
-	local size = Components.WindowSize(Vector2.new(700, 452), Vector2.new(900, Components.PanelChrome().Y + needed))
+	local size = Components.WindowSize(Vector2.new(700, 452), Vector2.new(900, Components.PanelChrome().Y + needed + 2 * Components.ScrollerInset))
 	local panel = Components.Panel(screen, "📋 Factory Orders", Theme.Colors.Blue, size)
 	local c: GuiObject = panel.Content
 	local rowWidth = UDim.new(1, 0)

@@ -9270,6 +9270,7 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 		table.insert(keys, 1, "Video")
 	end
 	local window
+	local opened = {}
 	for _, key in keys do
 		if key == "Products" then
 			Runtime.Click(findText(panel(player, "Shop"), "Cash & Boosts", "TextButton"))
@@ -9308,8 +9309,161 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 			end
 		end
 		expect(#small == 0, string.format("%s: the %s window's buttons are at least %d px (%s)", label, key, MIN_TAP, table.concat(small, ", ")))
+		opened[window] = true
 	end
+	-- Any other window there is (one added later, say) is measured as well,
+	-- without opening it: it must fit, with buttons a finger can hit.
+	local others = {}
+	for _, child in hud:GetChildren() do
+		if child:IsA("Frame") and string.sub(child.Name, -5) == "Panel" and not opened[child] then
+			table.insert(others, child)
+		end
+	end
+	local bad = {}
+	for _, other in others do
+		local w, h, k = guiBox(other)
+		if not (w <= sw * 0.96 + 0.5 and h <= sh * 0.94 + 0.5 and k >= 0.6) then
+			table.insert(bad, string.format("%s %.0fx%.0f at scale %.2f", other.Name, w, h, k))
+		end
+		for _, name in smallControls(other) do
+			table.insert(bad, other.Name .. ": " .. name)
+		end
+	end
+	expect(
+		#others == (if withVideo then 0 else 1) and #bad == 0,
+		string.format("%s: every other window fits too, with buttons of at least %d px (%d more; %s)", label, MIN_TAP, #others, table.concat(bad, ", "))
+	)
+	-- A scrolling list cuts off what is outside it: its rows are kept far
+	-- enough inside it for their outlines (3 units, drawn outside a row).
+	local lists, cut = 0, {}
+	for _, d in hud:GetDescendants() do
+		if d:IsA("ScrollingFrame") then
+			lists += 1
+			local pad = d:FindFirstChildOfClass("UIPadding")
+			local least = if pad then math.min(pad.PaddingTop.Offset, pad.PaddingBottom.Offset, pad.PaddingLeft.Offset, pad.PaddingRight.Offset) else 0
+			if least < 3 then
+				table.insert(cut, string.format("%s in %s (%d)", d.Name, d.Parent.Parent.Name, least))
+			end
+		end
+	end
+	expect(lists >= 3 and #cut == 0, string.format("%s: scrolling lists keep room for their rows' outlines (%d lists; %s)", label, lists, table.concat(cut, ", ")))
 	return window
+end
+
+-- The texts showing under `root` that do not fit their label or button, at
+-- the TextSize they have now. (Not those whose box grows with the text.)
+local function overflowingTexts(root: any): { string }
+	local textService = Runtime.Game():GetService("TextService")
+	local found = {}
+	local function visit(inst: any)
+		for _, child in inst:GetChildren() do
+			if child:IsA("GuiObject") and child.Visible then
+				if (child:IsA("TextLabel") or child:IsA("TextButton")) and child.Text ~= "" and child.AutomaticSize == Enum.AutomaticSize.None then
+					local w, h, k = Runtime.GuiSize(child)
+					if w and h and k and k > 0 then
+						local width, height = w / k, h / k
+						local frame = roblox.Vector2.new(if child.TextWrapped then math.max(width, 1) else 100000, 100000)
+						local bounds = textService:GetTextSize(child.Text, child.TextSize, child.Font, frame)
+						if bounds.X > width + 2 or bounds.Y > height + 2 then -- (sizes on screen are whole pixels)
+							table.insert(
+								found,
+								string.format("%s '%s' %.0fx%.0f in %.0fx%.0f at size %d", child.Name, string.sub(child.Text, 1, 24), bounds.X, bounds.Y, width, height, child.TextSize)
+							)
+						end
+					end
+				end
+				visit(child)
+			end
+		end
+	end
+	visit(root)
+	return found
+end
+
+-- With Roblox's Text Size setting at its largest, every text still fits its
+-- label or button: in the HUD, in toasts and announcements, and in each window
+-- (shown one at a time, as they are when open). Back at the default setting
+-- every text has the size it had before.
+local function checkLargeText(player: any, label: string)
+	local hud = gui(player).HUD
+	local notices = gui(player).Notifications
+	local windows = {}
+	for _, child in hud:GetChildren() do
+		if child:IsA("Frame") and string.sub(child.Name, -5) == "Panel" then
+			child.Visible = false
+			table.insert(windows, child)
+		end
+	end
+	local function texts(): { [any]: number }
+		local sizes = {}
+		for _, d in gui(player):GetDescendants() do
+			if d:IsA("TextLabel") or d:IsA("TextButton") then
+				sizes[d] = d.TextSize
+			end
+		end
+		return sizes
+	end
+	local function tour(): ({ string }, number)
+		local found, count = {}, 0
+		local function look(root: any)
+			for _, name in overflowingTexts(root) do
+				table.insert(found, name)
+			end
+		end
+		look(notices)
+		look(hud)
+		for _, window in windows do
+			window.Visible = true
+			Runtime.Advance(0.2)
+			look(window)
+			window.Visible = false
+			count += 1
+		end
+		return found, count
+	end
+	Runtime.Advance(0.5)
+	local before = texts()
+	Runtime.SetPreferredTextSize(4)
+	Runtime.Advance(1)
+	local overflowing, count = tour()
+	local shrunk = 0
+	-- (A toast or a row can be gone by now.)
+	local function sizeNow(object: any): number?
+		local ok, size = pcall(function()
+			return if object:IsDescendantOf(Runtime.Game()) then object.TextSize else nil
+		end)
+		return if ok then size else nil
+	end
+	for object, size in before do
+		local now = sizeNow(object)
+		if now and now < size then
+			shrunk += 1
+		end
+	end
+	expect(
+		count >= 9 and #overflowing == 0 and shrunk > 0,
+		string.format(
+			"%s with the largest Text Size every text fits its label or button (%d windows, %d texts made smaller; %d do not fit: %s)",
+			label,
+			count,
+			shrunk,
+			#overflowing,
+			table.concat(overflowing, "; ", 1, math.min(#overflowing, 12))
+		)
+	)
+	Runtime.SetPreferredTextSize(1)
+	Runtime.Advance(1)
+	local changed = {}
+	for object, size in before do
+		local now = sizeNow(object)
+		if now and now ~= size then
+			table.insert(changed, string.format("%s '%s' %d, was %d", object.Name, string.sub(object.Text, 1, 20), now, size))
+		end
+	end
+	expect(
+		#changed == 0,
+		string.format("%s back at the default Text Size every text has the size it had (%d changed: %s)", label, #changed, table.concat(changed, "; ", 1, math.min(#changed, 8)))
+	)
 end
 
 -- Phones, from the smallest up, and one with a notch: every window fits, with
@@ -9524,6 +9678,10 @@ scenario("phone_windows", function()
 			popup:Destroy()
 		end
 
+		if W == 568 then
+			checkLargeText(phone, label)
+		end
+
 		-- With enough cash to rebirth, the bar under the cash says how a phone
 		-- player opens the window: by tapping.
 		Runtime.Await(function()
@@ -9533,6 +9691,29 @@ scenario("phone_windows", function()
 		Runtime.Advance(1)
 		expect(findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil, label .. " the rebirth bar says to tap, not click")
 		Runtime.RemovePlayer(phone)
+		Runtime.Advance(2)
+	end
+
+	-- Touch screens a little bigger than a phone (a foldable phone opened
+	-- flat, a small tablet): standard windows would fit there, but with
+	-- buttons under 44 px, so they get the compact ones too.
+	Runtime.SafeInsets = { Left = 0, Right = 0, Bottom = 0 }
+	for _, device in { { 829, 690 }, { 900, 700 }, { 1000, 620 } } do
+		local W, H = device[1], device[2]
+		local label = string.format("touch %dx%d", W, H)
+		setScreen(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium)
+		local player = Runtime.AddPlayer({ Name = "Fold" .. W, Client = true })
+		Runtime.Advance(8)
+		Runtime.Await(function()
+			local data = DataService.Get(player)
+			data.Rebirths = 1
+			data.Goo = 50
+			data.BoostSeconds = 3000
+			TycoonService.Refresh(player)
+		end, 5)
+		Runtime.Advance(2)
+		checkPhoneWindows(player, label, false)
+		Runtime.RemovePlayer(player)
 		Runtime.Advance(2)
 	end
 	noUnexpectedWarnings("phone_windows")
@@ -9564,7 +9745,16 @@ scenario("ui_fixes", function()
 	)
 	local hud = gui(rita).HUD
 	expect(findText(hud.Top, "REBIRTH READY! %(click%)", nil) ~= nil, "on a computer the rebirth bar says to click")
-	-- The badge follows the price too: it goes when the price rises past her cash.
+	-- The badge follows the price by itself: here only the price changes (on
+	-- Roblox the new price can arrive after the new rebirth count).
+	local realPrice = rita:GetAttribute("RebirthPrice")
+	rita:SetAttribute("RebirthPrice", cashBefore * 10)
+	Runtime.Advance(0.3)
+	expect(not rebirthButton.Badge.Visible, "the badge goes when only the rebirth price rises past the cash")
+	rita:SetAttribute("RebirthPrice", realPrice)
+	Runtime.Advance(0.3)
+	expect(rebirthButton.Badge.Visible, "and is back when only the price falls again")
+	-- It goes with a rebirth too, when the price rises past her cash.
 	Runtime.Await(function()
 		DataService.Get(rita).Rebirths = 3
 		TycoonService.Refresh(rita)
@@ -9622,7 +9812,9 @@ scenario("ui_fixes", function()
 	)
 	boostArrives(0)
 	expect(packs() == plain, string.format("and when it ends ('%s')", packs()))
-	-- The boost timer's text fits its pill, also at its longest.
+	-- The boost timer's text is fitted to its pill: at its longest it has the
+	-- size it was made with, and with Roblox's Text Size setting at its largest,
+	-- where that would not fit, it is made smaller until it does.
 	Runtime.Await(function()
 		DataService.Get(rita).BoostSeconds = 2 * 3600 - 1
 		TycoonService.Refresh(rita)
@@ -9631,12 +9823,28 @@ scenario("ui_fixes", function()
 	local boostPill = hud.Top.Boost
 	local boostLabel = boostPill:FindFirstChildWhichIsA("TextLabel", true)
 	local textService = game:GetService("TextService")
-	local needs = textService:GetTextSize(boostLabel.Text, boostLabel:GetAttribute("FitMaxTextSize") or 0, boostLabel.Font, roblox.Vector2.new(10000, 100)).X
-	local room = boostPill.Size.X.Offset + boostLabel.Size.X.Offset
+	local function boostText(): (number, number)
+		local w, _, k = Runtime.GuiSize(boostLabel)
+		return textService:GetTextSize(boostLabel.Text, boostLabel.TextSize, boostLabel.Font, roblox.Vector2.new(10000, 100)).X, w / k
+	end
+	local made = boostLabel:GetAttribute("FitMaxTextSize")
+	local needs, room = boostText()
 	expect(
-		boostPill.Visible and string.find(boostLabel.Text, "1h 59m", 1, true) ~= nil and needs > 0 and needs <= room,
-		string.format("the boost timer's text fits its pill ('%s' needs %d of %d)", boostLabel.Text, needs, room)
+		boostPill.Visible and string.find(boostLabel.Text, "1h 59m", 1, true) ~= nil and boostLabel.TextSize == made and needs <= room,
+		string.format("the boost timer's text fits its pill at full size ('%s' at %d needs %d of %d)", boostLabel.Text, boostLabel.TextSize, needs, room)
 	)
+	Runtime.SetPreferredTextSize(4)
+	Runtime.Advance(0.5)
+	local largeSize = boostLabel.TextSize
+	needs, room = boostText()
+	local atFullSize = textService:GetTextSize(boostLabel.Text, made, boostLabel.Font, roblox.Vector2.new(10000, 100)).X
+	expect(
+		atFullSize > room and largeSize < made and needs <= room + 1,
+		string.format("with the largest Text Size it is made smaller to fit (%d at size %d, %d at size %d, of %d)", atFullSize, made, needs, largeSize, room)
+	)
+	Runtime.SetPreferredTextSize(1)
+	Runtime.Advance(0.5)
+	expect(boostLabel.TextSize == made, "and has its size back at the default setting")
 
 	-- A toast that names a player is not translated.
 	local bob = Runtime.AddPlayer({ Name = "Bob" })
@@ -9763,9 +9971,49 @@ scenario("pc_layout", function()
 			Runtime.Click(window.Header.Close)
 		end
 		Runtime.Advance(0.3)
+		if W == 1280 then
+			checkLargeText(pat, label)
+		end
 	end
 	noUnexpectedWarnings("pc_layout")
 	report("pc_layout")
+end)
+
+-- A phone whose screen size Roblox reports late: the interface waits for it,
+-- and windows built without it are resized when it comes.
+scenario("late_screen", function()
+	start({ TestIds = true, Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	local game = Runtime.Game()
+	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
+	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
+	-- { seconds without a screen size, what that tests }
+	for _, case in { { 1, "a second" }, { 25, "25 seconds" } } do
+		local wait, label = case[1], "a screen size " .. case[2] .. " late"
+		game.Workspace.CurrentCamera.ViewportSize = roblox.Vector2.new(1, 1)
+		local player = Runtime.AddPlayer({ Name = "Late" .. wait, Client = true })
+		Runtime.Advance(wait)
+		local hud = gui(player):FindFirstChild("HUD")
+		local built = hud ~= nil and panel(player, "Shop") ~= nil
+		-- (After 10 seconds the interface is built with what is known.)
+		expect(built == (wait > 10), string.format("%s: the windows are %s yet", label, if wait > 10 then "built" else "not built"))
+		game.Workspace.CurrentCamera.ViewportSize = roblox.Vector2.new(780, 360)
+		Runtime.Advance(8)
+		Runtime.Await(function()
+			local data = DataService.Get(player)
+			data.Rebirths = 1
+			data.Goo = 50
+			data.BoostSeconds = 3000
+			TycoonService.Refresh(player)
+		end, 5)
+		Runtime.Advance(2)
+		local shop = panel(player, "Shop")
+		expect(shop ~= nil and shop.Size.X.Offset > 500 and shop.Size.Y.Offset > 300, string.format("%s: the Shop window has a real size (%s)", label, tostring(shop and shop.Size)))
+		checkPhoneWindows(player, label, false)
+		Runtime.RemovePlayer(player)
+		Runtime.Advance(2)
+	end
+	noUnexpectedWarnings("late_screen")
+	report("late_screen")
 end)
 
 -- The smallest phone (568x320, an iPhone SE 1st generation): the same tour.

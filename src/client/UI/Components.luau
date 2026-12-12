@@ -2,6 +2,7 @@
 -- Small UI toolkit: cartoon-style labels, buttons and panels.
 
 local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
@@ -80,8 +81,10 @@ end
 -- Every window, to put it beside the menu (see Components.ReserveLeft).
 local windows: { Frame } = {}
 local placeWindows: () -> ()
+local resizeWindows: () -> ()
 
 local function updateScales()
+	resizeWindows()
 	for scale, info in registered do
 		scale.Scale = scaleFor(info.Fit)
 	end
@@ -145,12 +148,17 @@ function Components.UseScreen(screen: ScreenGui): RBXScriptSignal
 	return changed
 end
 
--- Compact windows are for small touch screens (phones). A window made for a
--- computer would be shrunk to fit a phone held sideways (about 300 pixels
--- high), and its buttons with it, far below what a finger can hit. A compact
--- window is wide and short instead, with bigger controls, and is drawn at the
--- HUD's scale or more. Decided once, like the menu's place: windows are built
--- one way or the other.
+-- Compact windows are for touch screens too small for the standard ones: a
+-- window made for a computer would be shrunk to fit a phone held sideways
+-- (about 300 pixels high), and its buttons with it, far below what a finger
+-- can hit. A compact window is wide and short instead, with bigger controls,
+-- and is drawn at the HUD's scale or more. The rule is the size of a standard
+-- button (STANDARD_BUTTON units high) on this screen: under MIN_TOUCH pixels
+-- means compact. That covers phones, and also a foldable opened flat or a
+-- small tablet, where standard windows fit but their buttons are too small.
+-- Decided once, like the menu's place: windows are built one way or the other.
+local MIN_TOUCH = 44
+local STANDARD_BUTTON = 56
 local compact: boolean? = nil
 
 function Components.IsCompact(): boolean
@@ -159,21 +167,38 @@ function Components.IsCompact(): boolean
 			-- Right after joining the screen's size can still be unknown.
 			return UserInputService.TouchEnabled
 		end
-		local size = usableSize()
-		compact = UserInputService.TouchEnabled and (size.X < 700 or size.Y < 560)
+		local windowScale = math.max(Components.CurrentScale(), MIN_WINDOW_SCALE)
+		compact = UserInputService.TouchEnabled and windowScale * STANDARD_BUTTON < MIN_TOUCH
 	end
 	return compact == true
 end
 
--- The size (before scaling) of a window: `standard`, or on a compact screen
--- `small`, cut down to what fits the screen at the HUD's scale.
-function Components.WindowSize(standard: Vector2, small: Vector2): Vector2
-	if not Components.IsCompact() then
-		return standard
+-- A compact window's size (before scaling): `small`, cut down to what fits
+-- the screen at the HUD's scale.
+local function compactSize(small: Vector2): Vector2
+	if not Components.ScreenKnown() then
+		return small -- (resized once the screen's size is known)
 	end
 	local size = usableSize()
 	local s = Components.CurrentScale()
 	return Vector2.new(math.min(small.X, math.floor(size.X * 0.96 / s)), math.min(small.Y, math.floor(size.Y * 0.94 / s)))
+end
+
+-- The `small` size asked for by the last Components.WindowSize, for the
+-- window that Components.Panel builds next: it follows the screen's size.
+local pendingSmall: Vector2? = nil
+
+-- The size (before scaling) of a window: `standard`, or on a compact screen
+-- `small`, cut down to what fits the screen at the HUD's scale. Call it right
+-- before Components.Panel: a compact window is then resized when the screen's
+-- size changes (lay its content out relative to the window).
+function Components.WindowSize(standard: Vector2, small: Vector2): Vector2
+	if not Components.IsCompact() then
+		pendingSmall = nil
+		return standard
+	end
+	pendingSmall = small
+	return compactSize(small)
 end
 
 -- A button's height: `standard`, or at least a finger's worth on a compact screen.
@@ -223,13 +248,14 @@ function Components.Shade(parent: GuiObject, darkness: number)
 	g.Parent = parent
 end
 
-function Components.Padding(parent: GuiObject, px: number)
+function Components.Padding(parent: GuiObject, px: number): UIPadding
 	local p = Instance.new("UIPadding")
 	p.PaddingTop = UDim.new(0, px)
 	p.PaddingBottom = UDim.new(0, px)
 	p.PaddingLeft = UDim.new(0, px)
 	p.PaddingRight = UDim.new(0, px)
 	p.Parent = parent
+	return p
 end
 
 -- Sets a label's or button's text, and whether Roblox's automatic
@@ -241,22 +267,70 @@ end
 
 local MIN_FIT_TEXT = 10
 
--- Shrinks a label's TextSize (never past the size it was made with) until its
--- text fits the box. Measured in unscaled units, so UIScale then scales it like
--- every other label (TextScaled with a UITextSizeConstraint would not: its
--- limits are in screen pixels). The label's height must be a fixed offset.
-function Components.FitText(label: TextLabel)
-	local maxSize = label.TextSize
+-- Roblox's Text Size setting (Settings > Accessibility): 1 is the default,
+-- up to 4 for the largest. Text then needs more room than the same TextSize
+-- does by default, and TextService:GetTextSize says how much.
+local function preferredTextSize(): number
+	local ok, value = pcall(function()
+		return (GuiService :: any).PreferredTextSize.Value
+	end)
+	if not ok then
+		-- (The offline test stand-in cannot model the property: it sets an
+		-- attribute of the same name instead.)
+		value = GuiService:GetAttribute("PreferredTextSize")
+	end
+	return if type(value) == "number" then value else 1
+end
+
+-- How much bigger than its own size an object is drawn: the UIScales on it
+-- and on everything it is in.
+local function drawnScale(object: Instance): number
+	local scale = 1
+	local at: Instance? = object
+	while at and not at:IsA("LayerCollector") do
+		local own = at:FindFirstChildOfClass("UIScale")
+		if own then
+			scale *= own.Scale
+		end
+		at = at.Parent
+	end
+	return scale
+end
+
+-- Shrinks a label's or button's TextSize (never past the size it was made
+-- with) until its text fits the box. Measured in unscaled units, so UIScale
+-- then scales it like every other label (TextScaled with a UITextSizeConstraint
+-- would not: its limits are in screen pixels).
+-- With `enlargedOnly` the text is only touched while the player has asked
+-- Roblox for larger text: at the default setting it keeps the size it was
+-- made with, whether or not that fits.
+function Components.FitText(label: TextLabel | TextButton, enlargedOnly: boolean?)
+	local made = label:GetAttribute("FitMaxTextSize")
+	local maxSize: number = if type(made) == "number" then made else label.TextSize
 	label:SetAttribute("FitMaxTextSize", maxSize)
+	label:SetAttribute("FitEnlargedOnly", nil)
 	local lastKey = ""
 	local function update()
-		local height = label.Size.Y.Offset
-		local absolute = label.AbsoluteSize
-		if label.Size.Y.Scale ~= 0 or height <= 0 or absolute.X <= 0 or absolute.Y <= 0 then
+		local preferred = preferredTextSize()
+		if enlargedOnly and preferred <= 1 then
+			if lastKey ~= "" then
+				lastKey = ""
+				label.TextSize = maxSize
+			end
 			return
 		end
-		local width = math.floor(absolute.X * height / absolute.Y + 0.5)
-		local key = label.Text .. "\0" .. tostring(width)
+		local absolute = label.AbsoluteSize
+		if absolute.X <= 0 or absolute.Y <= 0 or label.AutomaticSize ~= Enum.AutomaticSize.None then
+			return
+		end
+		local scale = drawnScale(label)
+		if scale <= 0 then
+			return
+		end
+		local width = math.floor(absolute.X / scale + 0.5)
+		local fixed = label.Size.Y.Scale == 0 and label.Size.Y.Offset > 0
+		local height = if fixed then label.Size.Y.Offset else math.floor(absolute.Y / scale + 0.5)
+		local key = string.format("%s\0%d\0%d\0%d", label.Text, width, height, preferred)
 		if key == lastKey then
 			return -- e.g. a window opening animation: same box, only the scale changed
 		end
@@ -274,8 +348,44 @@ function Components.FitText(label: TextLabel)
 	end
 	label:GetPropertyChangedSignal("Text"):Connect(update)
 	label:GetPropertyChangedSignal("AbsoluteSize"):Connect(update)
+	label:GetAttributeChangedSignal("FitRefresh"):Connect(update)
 	update()
 end
+
+-- Text that is not fitted to its box at the default Text Size setting is
+-- fitted once the player asks for larger text (see refitText).
+local function fitWhenEnlarged(object: TextLabel | TextButton)
+	if preferredTextSize() > 1 then
+		Components.FitText(object, true)
+	else
+		object:SetAttribute("FitMaxTextSize", object.TextSize)
+		object:SetAttribute("FitEnlargedOnly", true)
+	end
+end
+
+-- The player changed Roblox's Text Size setting: fit every text again.
+local refits = 0
+local function refitText()
+	local playerGui = Players.LocalPlayer and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return
+	end
+	refits += 1
+	for _, object in playerGui:GetDescendants() do
+		if (object:IsA("TextLabel") or object:IsA("TextButton")) and object:GetAttribute("FitMaxTextSize") ~= nil then
+			if object:GetAttribute("FitEnlargedOnly") then
+				Components.FitText(object, true)
+			else
+				object:SetAttribute("FitRefresh", refits)
+			end
+		end
+	end
+end
+
+pcall(function()
+	GuiService:GetPropertyChangedSignal("PreferredTextSize"):Connect(refitText)
+end)
+GuiService:GetAttributeChangedSignal("PreferredTextSize"):Connect(refitText) -- (the test stand-in, see above)
 
 export type LabelProps = {
 	Parent: Instance?,
@@ -314,6 +424,8 @@ function Components.Label(props: LabelProps): TextLabel
 	l.ZIndex = props.ZIndex or 1
 	if props.Fit then
 		Components.FitText(l)
+	else
+		fitWhenEnlarged(l)
 	end
 	if props.Outline ~= false and (props.Color == nil or props.Color == Theme.Colors.Text) then
 		Components.TextStroke(l)
@@ -354,6 +466,7 @@ function Components.Button(props: ButtonProps): TextButton
 	Components.Stroke(b, 3)
 	Components.TextStroke(b, 2)
 	Components.Shade(b, 0.22)
+	fitWhenEnlarged(b)
 
 	local scale = Instance.new("UIScale")
 	scale.Name = "Press"
@@ -384,6 +497,11 @@ function Components.Button(props: ButtonProps): TextButton
 	return b
 end
 
+-- A scrolling area cuts off what is outside it, such as the outline (a
+-- UIStroke is drawn outside its object) of a row along its edge. So what is in
+-- a scroller is kept this far inside it, by a UIPadding named "Inset".
+Components.ScrollerInset = 4
+
 -- An area that scrolls up and down when what is in it is taller than it is.
 function Components.Scroller(parent: Instance, name: string): ScrollingFrame
 	local s = Instance.new("ScrollingFrame")
@@ -397,6 +515,7 @@ function Components.Scroller(parent: Instance, name: string): ScrollingFrame
 	s.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	s.CanvasSize = UDim2.new()
 	s.BorderSizePixel = 0
+	Components.Padding(s, Components.ScrollerInset).Name = "Inset"
 	s.Parent = parent
 	return s
 end
@@ -458,6 +577,25 @@ function placeWindows()
 	end
 end
 
+-- Compact windows, with the `small` size each was asked to have. Built to fit
+-- the screen, so a new screen size (the first real one after joining, a
+-- foldable phone opening) is a new window size.
+local compactWindows: { [Frame]: Vector2 } = {}
+
+function resizeWindows()
+	for holder, small in compactWindows do
+		local size = compactSize(small)
+		if holder.Size.X.Offset ~= size.X or holder.Size.Y.Offset ~= size.Y then
+			holder.Size = UDim2.fromOffset(size.X, size.Y)
+			local scale = holder:FindFirstChild("AutoScale")
+			local info = if scale and scale:IsA("UIScale") then registered[scale] else nil
+			if info then
+				info.Fit = size
+			end
+		end
+	end
+end
+
 -- Tells the windows how much of the screen's left side the menu takes.
 function Components.ReserveLeft(pixels: number)
 	if leftReserve ~= pixels then
@@ -503,6 +641,10 @@ function Components.Panel(screen: ScreenGui, title: string, color: Color3, size:
 	holder.Size = UDim2.fromOffset(size.X, size.Y)
 	placeWindow(holder)
 	table.insert(windows, holder)
+	if pendingSmall then
+		compactWindows[holder] = pendingSmall
+		pendingSmall = nil
+	end
 	holder.BackgroundColor3 = Theme.Colors.Panel
 	holder.Visible = false
 	holder.Active = true -- touches on the window must not move the camera behind it

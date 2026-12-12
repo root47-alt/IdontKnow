@@ -515,6 +515,54 @@ local function forgetSignals(w: Watcher)
 	end
 end
 
+-- The size on screen of a GUI object in a ScreenGui, and how much it is
+-- scaled: from its Size, its parent's size and padding, a grid's cell size,
+-- and the UIScales on the way. Nil when it is not in a ScreenGui. (Enough for
+-- this game's interface; no list layouts, aspect ratios or size constraints.)
+local function guiSize(inst: any): (number?, number?, number?)
+	if inst == nil then
+		return nil
+	end
+	if inst:IsA("ScreenGui") then
+		return inst.AbsoluteSize.X, inst.AbsoluteSize.Y, 1
+	end
+	if not inst:IsA("GuiObject") then
+		return nil
+	end
+	local parent = inst.Parent
+	local pw, ph, k = guiSize(parent)
+	if not (pw and ph and k) then
+		return nil
+	end
+	local pad = parent:FindFirstChildOfClass("UIPadding")
+	if pad then
+		pw -= (pad.PaddingLeft.Offset + pad.PaddingRight.Offset) * k
+		ph -= (pad.PaddingTop.Offset + pad.PaddingBottom.Offset) * k
+	end
+	local grid = parent:FindFirstChildOfClass("UIGridLayout")
+	local size = if grid then grid.CellSize else inst.Size
+	local scale = inst:FindFirstChildOfClass("UIScale")
+	local s = if scale then scale.Scale else 1
+	return (size.X.Scale * pw + size.X.Offset * k) * s, (size.Y.Scale * ph + size.Y.Offset * k) * s, k * s
+end
+Runtime.GuiSize = guiSize
+
+-- Gives a watched GUI object the AbsoluteSize Roblox would (objects nobody
+-- watches keep a placeholder size).
+local function layOut(inst: any)
+	pcall(function()
+		if inst:IsA("GuiObject") then
+			local w, h = guiSize(inst)
+			if w and h then
+				local size = Vector2.new(math.max(0, math.floor(w + 0.5)), math.max(0, math.floor(h + 0.5)))
+				if inst.AbsoluteSize ~= size then
+					inst.AbsoluteSize = size
+				end
+			end
+		end
+	end)
+end
+
 local function pollWatchers()
 	local i = 1
 	while i <= #watchers do
@@ -528,8 +576,9 @@ local function pollWatchers()
 			-- the client that was watching has left, and nobody else listens
 			forgetSignals(w)
 		elseif w.Kind == "attribute" then
-			if alive then
-				local value = w.Inst:GetAttribute(w.Key)
+			-- (A destroyed instance can still have a Parent to read.)
+			local ok, value = pcall(w.Inst.GetAttribute, w.Inst, w.Key)
+			if alive and ok then
 				if value ~= w.Last then
 					w.Last = value
 					w.Signal:Fire()
@@ -559,6 +608,9 @@ local function pollWatchers()
 			end
 		elseif w.Kind == "property" then
 			if alive then
+				if w.Key == "AbsoluteSize" then
+					layOut(w.Inst)
+				end
 				local ok, value = safeGet(w.Inst, w.Key :: string)
 				if ok and value ~= w.Last then
 					w.Last = value
@@ -642,6 +694,9 @@ local function watch(kind: string, inst: any, key: string?, signal: any, extra: 
 	elseif kind == "anyAttribute" then
 		last = inst:GetAttributes()
 	elseif kind == "property" then
+		if key == "AbsoluteSize" then
+			layOut(inst)
+		end
 		local ok, value = safeGet(inst, key :: string)
 		last = if ok then value else nil
 	elseif kind == "children" or kind == "descendants" then
@@ -2478,8 +2533,23 @@ roblox.implementMethod("GuiService", "IsTenFootInterface", function()
 	return false
 end)
 
+-- Roblox's Text Size setting, GuiService.PreferredTextSize: 1 (Medium, the
+-- default) to 4 (Largest). Lune cannot read or set that property, so the
+-- stand-in keeps it in an attribute of the same name on GuiService, which
+-- Components reads when the property fails. Roblox does not document how much
+-- bigger each step draws text; these factors are ASSUMPTIONS (Large 1.15x,
+-- Larger 1.3x, Largest 1.5x), applied to what GetTextSize measures.
+local TEXT_SIZE_FACTOR = { 1, 1.15, 1.3, 1.5 }
+Runtime.PreferredTextSize = 1
+
+function Runtime.SetPreferredTextSize(level: number)
+	Runtime.PreferredTextSize = level
+	Runtime.Game():GetService("GuiService"):SetAttribute("PreferredTextSize", if level == 1 then nil else level)
+end
+
 -- Rough text metrics (a glyph is about half as wide as the text is tall).
 roblox.implementMethod("TextService", "GetTextSize", function(_service, text: string, size: number, _font, frame)
+	size *= TEXT_SIZE_FACTOR[Runtime.PreferredTextSize] or 1
 	local width, lines = 0, 0
 	for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
 		local w = (utf8.len(line) or #line) * size * 0.5

@@ -271,7 +271,7 @@ local function buildLab(screen: ScreenGui)
 	local buyHeight = Components.ButtonHeight(56)
 	local ROW, GAP, TOP = buyHeight + 12, 6, 44
 	local height = TOP + #keys * (ROW + GAP) - GAP
-	local size = Components.WindowSize(Vector2.new(720, height + 100), Vector2.new(900, height + Components.PanelChrome().Y))
+	local size = Components.WindowSize(Vector2.new(720, height + 100), Vector2.new(900, height + Components.PanelChrome().Y + 2 * Components.ScrollerInset))
 	local panel = Components.Panel(screen, "🧪 Slime Lab", Theme.Colors.Teal, size)
 	local c = panel.Content
 	local list: GuiObject = c
@@ -708,7 +708,7 @@ local function buildGifts(screen: ScreenGui)
 	local openHeight = Components.ButtonHeight(56)
 	local columns = 4
 	local cellGap = 10
-	local cellWidth = if small then math.floor((size.X - Components.PanelChrome().X - 14 - (columns - 1) * cellGap) / columns) else 150
+	local cellWidth = if small then math.floor((size.X - Components.PanelChrome().X - 14 - 2 * Components.ScrollerInset - (columns - 1) * cellGap) / columns) else 150
 	local cellHeight = if small then openHeight + 50 else 180
 	Components.Label({
 		Parent = c,
@@ -1216,7 +1216,7 @@ local function buildSettings(screen: ScreenGui)
 	local gridRows = math.ceil(rows / 2)
 	local size = Components.WindowSize(
 		Vector2.new(540, 136 + rows * 76),
-		Vector2.new(860, Components.PanelChrome().Y + gridRows * (rowHeight + 12) - 6)
+		Vector2.new(860, Components.PanelChrome().Y + gridRows * (rowHeight + 12) - 6 + 2 * Components.ScrollerInset)
 	)
 	local panel = Components.Panel(screen, "⚙️ Settings", Theme.Colors.Gray, size)
 	local c: GuiObject = panel.Content
