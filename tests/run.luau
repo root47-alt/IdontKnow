@@ -2822,7 +2822,7 @@ test("An order finished before a rebirth and claimed after it is not lost", func
 	end
 end)
 
-test("Look checks: slime hidden in glass, covered sign text and flickering faces are caught", function()
+test("Look checks: slime in glass, covered signs, flickering faces and hidden floating text are caught", function()
 	local B = require("../tools/lib/Build")
 	local Visuals = require("../tools/lib/Visuals")
 	local V3, CF, Enum = B.Vector3, B.CFrame, B.Enum
@@ -2888,6 +2888,151 @@ test("Look checks: slime hidden in glass, covered sign text and flickering faces
 	top.Size = V3.new(3.4, 1.8, 9.6)
 	B.box(gate, CF.new(0, 9, 5.8), V3.new(4, 4, 2), B.Palette.Stone, { Name = "Cover" })
 	eq(#Visuals.CoplanarFaces(entries(gate, turned)), 0, "(buried)")
+
+	-- 4. Floating text, a 5 x 1.75 card that turns to face the camera, is
+	-- hidden by a part it starts in or rises through, or that comes within
+	-- half its width of its path, by the part's real shape. Invisible parts
+	-- don't count; see-through Glass does.
+	local rocket = B.model(nil, "Rocket")
+	B.cylinder(rocket, CF.new(0, 8, 0), 12, 4, B.Palette.White, { Name = "Body" })
+	B.box(rocket, CF.new(0, 20, 0), V3.new(1, 1, 1), B.Palette.White, { Name = "Anchor", Transparency = 1 })
+	local function blockers(x: number, y: number, z: number): { string }
+		local from = turned:PointToWorldSpace(V3.new(x, y, z))
+		return Visuals.PopupBlockers(entries(rocket, turned), from, 3.5, 2.5, 0.875)
+	end
+	local inside = blockers(0, 12, 0)
+	eq(#inside, 1)
+	truthy(string.find(inside[1], "Test.Body", 1, true), "names the part: " .. tostring(inside[1]))
+	eq(#blockers(0, -2, 0), 1, "(rises into it)")
+	eq(#blockers(4, 6, 0), 1, "(its end reaches the side)")
+	eq(#blockers(4, 6, 4), 0, "(clear beside it)")
+	eq(#blockers(3.2, 6, 3.2), 0, "(clear of the round side, inside its bounding square)")
+	eq(#blockers(0, 18, 0), 0, "(over the invisible part)")
+	local plate = B.box(rocket, CF.new(0, 30.33, 0), V3.new(1, 0.06, 1), B.Palette.Dark, { Name = "Plate" })
+	eq(#blockers(0, 28, 0), 1, "(a thin plate across its path)")
+	plate.Material = Enum.Material.Glass
+	plate.Transparency = 0.55
+	eq(#blockers(0, 28, 0), 1, "(see-through glass)")
+	plate.Transparency = 1
+	eq(#blockers(0, 28, 0), 0)
+	-- Thin parts anywhere within reach, by their real shape: a pole 2.2 studs
+	-- off at an odd angle, a post 1.35 to 1.75 studs off, a pipe lying across
+	-- (caught at 2.5 studs off, not at 3.5) and a tilted bar.
+	local thin = B.model(nil, "Thin")
+	local function thinBlockers(): number
+		local from = turned:PointToWorldSpace(V3.new(0, 50, 0))
+		return #Visuals.PopupBlockers(entries(thin, turned), from, 3.5, 2.5, 0.875)
+	end
+	local a = math.rad(11.25)
+	local pole = B.cylinder(thin, CF.new(2.2 * math.cos(a), 52, 2.2 * math.sin(a)), 8, 0.7, B.Palette.Dark, {})
+	eq(thinBlockers(), 1, "(a pole)")
+	pole.Parent = nil
+	local post = B.box(thin, CF.new(1.55, 52, 0.3), V3.new(0.4, 8, 0.4), B.Palette.Dark, {})
+	eq(thinBlockers(), 1, "(a post)")
+	post.Parent = nil
+	local wall = B.box(thin, CF.new(0, 52, 2.6), V3.new(6, 8, 0.4), B.Palette.Dark, {})
+	eq(thinBlockers(), 1, "(a wall whose middle is out of reach but its face is not)")
+	wall.CFrame = CF.new(0, 52, 2.8)
+	eq(thinBlockers(), 0, "(a wall just out of reach)")
+	wall.Parent = nil
+	local pipe = B.cylinderX(thin, CF.new(0, 53, 2.5), 6, 1, B.Palette.Dark, {})
+	eq(thinBlockers(), 1, "(a pipe lying across, 2.5 studs off)")
+	pipe.CFrame = CF.new(0, 53, 3.5)
+	eq(thinBlockers(), 0, "(a pipe lying across, 3.5 studs off)")
+	pipe.Parent = nil
+	local bar = B.box(
+		thin,
+		CF.new(1, 52, 1) * CF.Angles(math.rad(30), 0, math.rad(20)),
+		V3.new(3, 0.3, 0.3),
+		B.Palette.Dark,
+		{}
+	)
+	eq(thinBlockers(), 1, "(a tilted bar)")
+	bar.CFrame = CF.new(6, 52, 6) * CF.Angles(math.rad(30), 0, math.rad(20))
+	eq(thinBlockers(), 0, "(a tilted bar out of reach)")
+end)
+
+test("Look checks: floating text meets leaning, thin and odd-shaped parts by their real shape", function()
+	local B = require("../tools/lib/Build")
+	local Visuals = require("../tools/lib/Visuals")
+	local V3, CF, Enum = B.Vector3, B.CFrame, B.Enum
+	local model = B.model(nil, "Probe")
+	local function blockers(from: any, rise: number?): { string }
+		local list = {}
+		for _, d in model:GetDescendants() do
+			if d:IsA("BasePart") then
+				table.insert(list, { Part = d, CFrame = d.CFrame, Owner = "Probe" })
+			end
+		end
+		return Visuals.PopupBlockers(list, from, rise or 3.5, 2.5, 0.875)
+	end
+	local function clear()
+		for _, child in model:GetChildren() do
+			child.Parent = nil
+		end
+	end
+	local from = V3.new(0, 10, 0)
+
+	-- A thin rod leaning through the path, whatever its two thicknesses.
+	for _, size in { V3.new(3, 0.06, 0.06), V3.new(3, 0.06, 1), V3.new(3, 1, 0.06) } do
+		B.part(model, {
+			Name = "Rod",
+			Shape = Enum.PartType.Cylinder,
+			Size = size,
+			CFrame = CF.new(0, 11, 0) * CF.Angles(0, 0, math.rad(45)),
+		})
+		eq(#blockers(from), 1, "(a leaning rod, " .. tostring(size) .. ")")
+		clear()
+	end
+
+	-- A tall post leaning 0.8 degrees: leaning towards the path its top
+	-- comes 0.23 studs within reach; leaning away it stays 0.11 short.
+	local lean = math.rad(0.8)
+	B.box(model, CF.new(3.05, 20, 0) * CF.Angles(0, 0, lean), V3.new(1, 40, 1), B.Palette.Dark, {})
+	eq(#blockers(V3.new(0, 36, 0)), 1, "(a post leaning towards the path)")
+	clear()
+	B.box(model, CF.new(2.9, 20, 0) * CF.Angles(0, 0, -lean), V3.new(1, 40, 1), B.Palette.Dark, {})
+	eq(#blockers(V3.new(0, 36, 0)), 0, "(a post leaning away)")
+	clear()
+
+	-- A rolled block whose upright face is 0.09 studs within reach, and one
+	-- just out of it.
+	local block =
+		B.box(model, CF.new(0, 11, -3.41) * CF.Angles(0, 0, math.rad(30)), V3.new(4, 4, 2), B.Palette.Dark, {})
+	eq(#blockers(from), 1, "(a rolled block's face, 0.09 within reach)")
+	block.CFrame = CF.new(0, 11, -3.55) * CF.Angles(0, 0, math.rad(30))
+	eq(#blockers(from), 0, "(a rolled block's face, 0.05 out of reach)")
+	clear()
+
+	-- A pipe lying level 3.4 studs off reaches in only near its middle
+	-- height, 1.6 studs up from where the text starts.
+	B.cylinderX(model, CF.new(0, 12, 3.4), 6, 2, B.Palette.Dark, { Name = "Pipe" })
+	local pipe = blockers(from)
+	eq(#pipe, 1)
+	truthy(string.find(pipe[1] or "", "1.6 studs up", 1, true), "says where it reaches in: " .. tostring(pipe[1]))
+	clear()
+
+	-- Touching doesn't count, for a ball as for anything else.
+	local ball = B.ball(model, CF.new(3.4995, 11, 0), 2, B.Palette.Dark, {})
+	eq(#blockers(from), 0, "(a ball 0.0005 within reach)")
+	ball.CFrame = CF.new(3.49, 11, 0)
+	eq(#blockers(from), 1, "(a ball 0.01 within reach)")
+	clear()
+
+	-- A round Seat is measured as round, not as its box.
+	B.part(model, {
+		Class = "Seat",
+		Name = "Seat",
+		Shape = Enum.PartType.Ball,
+		Size = V3.new(4, 4, 4),
+		CFrame = CF.new(4.8 / math.sqrt(2), 11, 4.8 / math.sqrt(2)),
+	})
+	eq(#blockers(from), 0, "(a round seat 0.3 studs out of reach)")
+	clear()
+
+	-- Text that would sink instead of rise is simply not checked.
+	B.cylinderX(model, CF.new(0, 8.5, 0), 6, 2, B.Palette.Dark, {})
+	eq(#blockers(from, -3), 0)
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

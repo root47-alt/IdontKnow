@@ -152,6 +152,25 @@ local NEEDED_ATTACHMENTS = {
 	Decor = {},
 }
 
+-- A generator's "+$" (PlotVisuals' generator pop-ups) is floating text
+-- (Effects.FloatText) that rises from its CashPoint: how far, and its size.
+local function sourceOf(parent: any, name: string): string
+	local script = parent and parent:FindFirstChild(name)
+	return if script and script:IsA("LuaSourceContainer") then script.Source else ""
+end
+local popupRise =
+	tonumber(string.match(sourceOf(controllers, "Effects"), "StudsOffsetWorldSpace = Vector3%.new%(0, ([%d%.]+), 0%)"))
+local popupSize = tonumber(
+	string.match(
+		sourceOf(controllers, "PlotVisuals"),
+		"Effects%.FloatText%(point%.WorldPosition, [^\n]-, nil, ([%d%.]+)%)"
+	)
+)
+local popupShape = tonumber(string.match(sourceOf(controllers, "Effects"), "%(size or 6%) %* ([%d%.]+)%)"))
+check(popupRise and popupSize and popupShape, "can't find how the generator pop-ups float (Effects, PlotVisuals)")
+local popupHalfWidth = if popupSize then popupSize / 2 else nil
+local popupHalfHeight = if popupSize and popupShape then popupSize * popupShape / 2 else nil
+
 -- Template-space position of an attachment (templates are built around the plot origin).
 local function attachmentPoint(template: any, name: string): any
 	local a = template:FindFirstChild(name, true)
@@ -164,6 +183,7 @@ end
 local templates = child(ServerStorage, "Templates", "Folder")
 local templateParts = 0
 local attachmentChecks = 0
+local generators, signChecks = 0, 0
 for _, item in Catalog.Items do
 	local template = child(templates, item.Id, "Model")
 	if template then
@@ -216,10 +236,43 @@ for _, item in Catalog.Items do
 				)
 				attachmentChecks += 1
 			end
+		elseif item.Kind == "Generator" then
+			-- The "+$" must not run through the generator's own income sign:
+			-- it floats up below (or above) the sign's height band. (Both face
+			-- the camera, so seen along the line between them they can still
+			-- overlap; apart in height, that only happens from a few
+			-- directions.) What could hide it is checked on the built plots
+			-- below.
+			generators += 1
+			local cash = attachmentPoint(template, "CashPoint")
+			local anchor = template:FindFirstChild("SignAnchor", true)
+			local sign = anchor and anchor:FindFirstChild("IncomeGui")
+			check(sign and sign:IsA("BillboardGui"), item.Id .. " needs an IncomeGui sign")
+			if cash and sign and sign:IsA("BillboardGui") and popupRise and popupHalfHeight then
+				local centre = anchor.CFrame.Position + sign.StudsOffsetWorldSpace
+				local low, high = cash.Y - popupHalfHeight, cash.Y + popupRise + popupHalfHeight
+				local signHalfHeight = sign.Size.Y.Scale / 2
+				check(
+					high <= centre.Y - signHalfHeight or low >= centre.Y + signHalfHeight,
+					string.format(
+						'%s\'s "+$" runs through its own income sign (it floats from %.1f to %.1f studs up, the sign spans %.1f to %.1f)',
+						item.Id,
+						low,
+						high,
+						centre.Y - signHalfHeight,
+						centre.Y + signHalfHeight
+					)
+				)
+				signChecks += 1
+			end
 		end
 	end
 end
-check(attachmentChecks >= 20, "the attachment position check matched too few items")
+check(attachmentChecks >= 21, "the attachment position check matched too few items (" .. attachmentChecks .. ")")
+check(
+	generators >= 3 and signChecks == generators,
+	string.format("the generator sign check ran for %d of %d generators", signChecks, generators)
+)
 
 ---------------------------------------------------------------------------
 -- World
@@ -272,6 +325,79 @@ end
 check(spawns >= 1, "the map needs at least one SpawnLocation")
 
 ---------------------------------------------------------------------------
+-- Particles
+---------------------------------------------------------------------------
+
+-- An emitter's EmissionDirection names a face of its part, and every
+-- cylinder lies on its side (B.cylinder stands its axis up), so there Top
+-- and Bottom point sideways. Particles that float up (an upward
+-- Acceleration) must start upwards, and an emitter on a part lying on its
+-- side must point straight up or down, unless it is listed here, with why.
+local SIDEWAYS_ON_PURPOSE: { [string]: string } = {
+	["SlimeRocket.Nozzle"] = "its exhaust blows towards the middle of the plot; pointed down, it goes into the launch pad",
+}
+local FACE_AXES = {
+	Top = roblox.Vector3.new(0, 1, 0),
+	Bottom = roblox.Vector3.new(0, -1, 0),
+	Right = roblox.Vector3.new(1, 0, 0),
+	Left = roblox.Vector3.new(-1, 0, 0),
+	Back = roblox.Vector3.new(0, 0, 1),
+	Front = roblox.Vector3.new(0, 0, -1),
+}
+local emitters = 0
+local seenSideways: { [string]: boolean } = {}
+local emitterProblems: { [string]: boolean } = {}
+-- (Reported once: the Tanks have two of everything.)
+local function emitterCheck(condition: boolean, message: string)
+	if not condition and not emitterProblems[message] then
+		emitterProblems[message] = true
+		check(false, message)
+	end
+end
+local function checkEmitters(root: any, owner: string)
+	for _, d in root:GetDescendants() do
+		if d:IsA("ParticleEmitter") and d.Parent:IsA("BasePart") then
+			emitters += 1
+			local part = d.Parent
+			local name = owner .. "." .. part.Name
+			local face = d.EmissionDirection.Name
+			local direction = part.CFrame:VectorToWorldSpace(FACE_AXES[face])
+			if d.Acceleration.Y > 0 then
+				emitterCheck(
+					direction.Y > 0.99,
+					string.format(
+						"%s's particles float up but start %s (its %s face)",
+						name,
+						if direction.Y < -0.99 then "downwards" else "sideways",
+						face
+					)
+				)
+			end
+			if part.CFrame.UpVector.Y < 0.99 and math.abs(direction.Y) < 0.99 then
+				seenSideways[name] = true
+				emitterCheck(
+					SIDEWAYS_ON_PURPOSE[name] ~= nil,
+					string.format("%s lies on its side, so its particles start sideways (its %s face)", name, face)
+				)
+			end
+		end
+	end
+end
+for _, item in Catalog.Items do
+	local template = templates and templates:FindFirstChild(item.Id)
+	if template then
+		checkEmitters(template, item.Id)
+	end
+end
+if map then
+	checkEmitters(map, "Map")
+end
+check(emitters >= 8, "the particle check found too few emitters (" .. emitters .. ")")
+for name in SIDEWAYS_ON_PURPOSE do
+	check(seenSideways[name], name .. " is listed as sideways on purpose but no longer is: take it off the list")
+end
+
+---------------------------------------------------------------------------
 -- How it looks: mistakes that only show in Roblox itself (tools/lib/Visuals).
 -- Checked as players see it, because one part can hide a mistake between two
 -- others (the Tile Floor buries what flickers at the gate of a bare plot):
@@ -295,6 +421,7 @@ local function entriesOf(root: any, owner: string, transform: any?): { any }
 end
 
 local seenLooks: { [string]: boolean } = {}
+local popupChecks = 0
 local lookStates = 0
 local lookParts = 0
 local function checkLooks(state: string, entries: { any })
@@ -360,9 +487,29 @@ for i = 1, 8 do
 				end
 			end
 		end
-		checkLooks(name .. ", fully built", withItems(owned))
+		local built = withItems(owned)
+		checkLooks(name .. ", fully built", built)
+		-- Nothing on the finished plot may hide any of a generator's "+$" as
+		-- it floats up (Visuals.PopupBlockers).
+		for _, item in Catalog.Items do
+			local template = templates:FindFirstChild(item.Id)
+			local point = template and item.Kind == "Generator" and attachmentPoint(template, "CashPoint")
+			if point and popupRise and popupHalfWidth and popupHalfHeight then
+				popupChecks += 1
+				local from = origin.CFrame:PointToWorldSpace(point)
+				for _, problem in Visuals.PopupBlockers(built, from, popupRise, popupHalfWidth, popupHalfHeight) do
+					-- (Reported once per item and part, whatever the plot.)
+					local key = item.Id .. " " .. (string.match(problem, "reaches into (%S+)") or problem)
+					if not seenLooks[key] then
+						seenLooks[key] = true
+						check(false, item.Id .. '\'s "+$" ' .. problem .. " [" .. name .. "]")
+					end
+				end
+			end
+		end
 	end
 end
+check(popupChecks >= 8 * 3, "the generator pop-up check ran too few times (" .. popupChecks .. ")")
 check(lookStates >= 8 * 3 + 20, "the look checks ran on too few states (" .. lookStates .. ")")
 check(lookParts >= 500, "the look checks found too few parts (" .. lookParts .. ")")
 local plot1 = plots and plots:FindFirstChild("Plot1")

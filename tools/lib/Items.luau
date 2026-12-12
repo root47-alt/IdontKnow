@@ -189,9 +189,23 @@ local function incomeSign(m: any, part: any, item: any)
 	gui.MaxDistance = 80
 	gui.LightInfluence = 0
 	gui.Parent = part
+	-- A dark card behind the amount, as on the price signs: light green alone
+	-- is hard to read against the sky or a white wall.
+	local card = B.Instance.new("Frame")
+	card.Name = "Card"
+	card.BackgroundColor3 = B.Color3.fromRGB(24, 26, 36)
+	card.BackgroundTransparency = 0.25
+	card.BorderSizePixel = 0
+	card.Size = B.UDim2.fromScale(1, 1)
+	card.ZIndex = 1
+	local corner = B.Instance.new("UICorner")
+	corner.CornerRadius = B.UDim.new(0.25, 0)
+	corner.Parent = card
+	card.Parent = gui
 	local label = B.Instance.new("TextLabel")
 	label.Name = "Label"
 	label.BackgroundTransparency = 1
+	label.ZIndex = 2
 	label.Size = B.UDim2.fromScale(1, 1)
 	label.FontFace = B.FONT
 	label.TextScaled = true
@@ -241,7 +255,11 @@ local function buildSlimePump(item: any): any
 		CastShadow = false,
 	})
 	incomeSign(m, signPart, item)
-	B.attachment(signPart, "CashPoint", Vector3.new(px, 9, pz))
+	-- The "+$" floats up beside the pump, on the side facing the middle of the
+	-- plot, clear of its pipe, and stays below the sign. (From the dome's top
+	-- it rose through the sign; above the sign it left the top of the screen
+	-- up close.)
+	B.attachment(signPart, "CashPoint", Vector3.new(px + 8, 5.4, pz))
 	m:SetAttribute("Income", item.Income)
 	return m
 end
@@ -289,6 +307,9 @@ local function buildMegaVat(item: any): any
 		SpeedMax = 3,
 		SizeStart = 0.8,
 		Acceleration = Vector3.new(0, 3, 0),
+		-- Up. The brew is a cylinder lying on its side, so its Top face (the
+		-- default) points sideways and the bubbles drifted off to one side.
+		EmissionDirection = Enum.NormalId.Right,
 	})
 	local signPart = B.box(m, at(px, 15.5, pz), Vector3.new(1, 1, 1), P.White, {
 		Name = "SignAnchor",
@@ -298,7 +319,10 @@ local function buildMegaVat(item: any): any
 		CastShadow = false,
 	})
 	incomeSign(m, signPart, item)
-	B.attachment(signPart, "CashPoint", Vector3.new(px, 10, pz))
+	-- The "+$" floats up beside the vat, on the side facing the middle of the
+	-- plot: 7 studs out, so even the ends of its 5-stud-wide text clear the
+	-- rim. (Over the brew, the paddle and its crossbar cut through it.)
+	B.attachment(signPart, "CashPoint", Vector3.new(px - 7, 7, pz))
 	m:SetAttribute("Income", item.Income)
 	return m
 end
@@ -329,6 +353,10 @@ local function buildSlimeRocket(item: any): any
 		)
 	end
 	local nozzle = B.cylinder(m, at(px, 1.6, pz), 1.2, 2.6, P.Dark, { Name = "Nozzle" })
+	-- The nozzle lies on its side (a cylinder), so its Bottom face points
+	-- along the plot's +X: the exhaust blows out sideways, towards the middle
+	-- of the plot, where players see it. Pointed down it would go into the
+	-- launch pad: about 5% of it would show, against about a third now.
 	B.particles(nozzle, {
 		Rate = 25,
 		Color = orange,
@@ -349,7 +377,10 @@ local function buildSlimeRocket(item: any): any
 		CastShadow = false,
 	})
 	incomeSign(m, signPart, item)
-	B.attachment(signPart, "CashPoint", Vector3.new(px, 12, pz))
+	-- The "+$" floats up beside the rocket, between two fins, on the side
+	-- facing the middle of the plot and the gate. (On its axis it started
+	-- inside the rocket, which hid it.)
+	B.attachment(signPart, "CashPoint", Vector3.new(px + 4, 6, pz + 4))
 	m:SetAttribute("Income", item.Income)
 	return m
 end
@@ -503,7 +534,20 @@ local function buildTanks(item: any): any
 		})
 		B.cylinder(m, at(x, 13.2, z), 0.8, 7.4, P.Dark, { Name = "TankTop" })
 		B.light(glass, c, 18, 1.5)
-		B.particles(glass, {
+		-- Bubbles rise from just above the lid, from an invisible plate a bit
+		-- narrower than it. (From the glass they drifted out of the tank's
+		-- side: on a cylinder, which lies on its side, the default Top face
+		-- points sideways. Rising inside it, the glass would hide them, and
+		-- from the lid itself most would start hidden inside the lid.)
+		local source = B.box(m, at(x, 13.7, z), Vector3.new(5, 0.1, 5), P.White, {
+			Name = "BubbleSource",
+			Transparency = 1,
+			CanCollide = false,
+			CanQuery = false,
+			CanTouch = false,
+			CastShadow = false,
+		})
+		B.particles(source, {
 			Rate = 5,
 			Color = B.lighten(c, 0.4),
 			SpeedMin = 1,

@@ -192,7 +192,8 @@ local function notifyWrongPlot(player: Player, plot: Plot)
 	local ownerName = if plot.Owner then plot.Owner.DisplayName else "nobody"
 	local text = string.format("This factory belongs to %s!", ownerName)
 	if own then
-		text ..= " Yours is Factory #" .. tostring(own.Id) .. "."
+		-- (The gates show their owner's name, not a number.)
+		text ..= " Yours has your name over its gate."
 	end
 	-- (false: the text names a player, so it must not be translated)
 	Net.Event("Notify"):FireClient(player, text, "error", false)

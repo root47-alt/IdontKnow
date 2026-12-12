@@ -8,6 +8,7 @@
 	  that face covers the text.
 	- Two faces in the same plane that overlap flicker (z-fighting) when they
 	  don't look the same.
+	- Floating text (a generator's "+$") in or behind a part is hidden by it.
 
 	Each function takes a list of { Part = BasePart, CFrame = CFrame } (the
 	CFrame may differ from the part's own, so item templates can be checked
@@ -28,12 +29,13 @@ local function label(entry: Entry): string
 	return (entry.Owner or "?") .. "." .. entry.Part.Name
 end
 
+-- (Part subclasses such as Seat and SpawnLocation have a Shape too.)
 local function isBall(part: any): boolean
-	return part.ClassName == "Part" and part.Shape == Enum.PartType.Ball
+	return part:IsA("Part") and part.Shape == Enum.PartType.Ball
 end
 
 local function isCylinder(part: any): boolean
-	return part.ClassName == "Part" and part.Shape == Enum.PartType.Cylinder
+	return part:IsA("Part") and part.Shape == Enum.PartType.Cylinder
 end
 
 local function isBlock(part: any): boolean
@@ -334,6 +336,196 @@ function Visuals.CoplanarFaces(entries: { Entry }, minOverlap: number?): { strin
 						end
 					end
 				end
+			end
+		end
+	end
+	return problems
+end
+
+---------------------------------------------------------------------------
+-- Floating text
+---------------------------------------------------------------------------
+
+-- Parts that hide floating text: anything mostly opaque, and see-through
+-- Glass, which hides see-through things behind it.
+local function hidesText(part: any): boolean
+	return part.Transparency < 0.5 or (part.Material == Enum.Material.Glass and part.Transparency < 1)
+end
+
+-- How far apart, across the ground, the point (px, pz) and a rectangle with
+-- centre (cx, cz), unit axes u and v and half sizes hu and hv are.
+local function rectangleGap(
+	px: number,
+	pz: number,
+	cx: number,
+	cz: number,
+	u: any,
+	hu: number,
+	v: any,
+	hv: number
+): number
+	local dx, dz = px - cx, pz - cz
+	local a = math.max(math.abs(dx * u.X + dz * u.Z) - hu, 0)
+	local b = math.max(math.abs(dx * v.X + dz * v.Z) - hv, 0)
+	return math.sqrt(a * a + b * b)
+end
+
+-- How far apart, across the ground, the point (px, pz) and the segment from
+-- (ax, az) to (bx, bz) are.
+local function segmentGap(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number
+	local dx, dz = bx - ax, bz - az
+	local length2 = dx * dx + dz * dz
+	local t = if length2 > 0 then math.clamp(((px - ax) * dx + (pz - az) * dz) / length2, 0, 1) else 0
+	local ex, ez = ax + dx * t - px, az + dz * t - pz
+	return math.sqrt(ex * ex + ez * ez)
+end
+
+-- Overlaps thinner than this don't count (parts that only touch).
+local GRAZE = 1e-3
+-- An axis counts as upright (or as level) only to within rounding: a part
+-- that leans at all is sampled.
+local LEVEL = 1e-9
+
+-- The lowest height in [low, high] at which the part comes closer than
+-- `reach` (across the ground) to the upright line through `from`, or nil.
+-- Exact for balls, for cylinders standing up or lying level, and for other
+-- parts with an upright axis (a wedge counts as its box). A part that leans
+-- any other way is sampled, at most every 0.1 stud (finer across a thinner
+-- part), which can miss an overlap shallower than that.
+local function reachHeight(entry: Entry, from: any, reach: number, low: number, high: number): number?
+	if high < low then
+		return nil
+	end
+	local part, cf = entry.Part, entry.CFrame
+	local c, s = cf.Position, part.Size / 2
+	local fx, fz = from.X, from.Z
+	local inside = reach - GRAZE
+	local function within(bottom: number, top: number, gap: number): number?
+		if gap < inside and math.min(top, high) - math.max(bottom, low) > GRAZE then
+			return math.max(bottom, low)
+		end
+		return nil
+	end
+	if isBall(part) then
+		local r = math.min(s.X, s.Y, s.Z)
+		local across = math.max(math.sqrt((c.X - fx) ^ 2 + (c.Z - fz) ^ 2) - inside, 0)
+		if across >= r then
+			return nil
+		end
+		local e = math.sqrt(r * r - across * across)
+		return within(c.Y - e, c.Y + e, 0)
+	end
+	local x, y, z = cf.XVector, cf.YVector, cf.ZVector
+	if isCylinder(part) then
+		local r = math.min(s.Y, s.Z)
+		if math.abs(x.Y) > 1 - LEVEL then
+			return within(c.Y - s.X, c.Y + s.X, math.sqrt((c.X - fx) ^ 2 + (c.Z - fz) ^ 2) - r)
+		elseif math.abs(x.Y) < LEVEL then
+			-- Lying level: walk along its axis. Each slice is an upright disc,
+			-- and at `a` studs above or below its middle the disc is a level
+			-- chord across the axis, sqrt(r^2 - a^2) long each way; the nearer
+			-- the middle, the longer. So the slice reaches in wherever |a| is
+			-- under the height of the shortest chord that does.
+			local lowest = nil
+			local steps = math.max(math.ceil(2 * s.X / 0.05), 1)
+			for i = 0, steps do
+				local t = -s.X + 2 * s.X * i / steps
+				local qx, qz = c.X + x.X * t, c.Z + x.Z * t
+				local along = math.abs((fx - qx) * x.X + (fz - qz) * x.Z)
+				if along < inside then
+					local chord = math.abs((fz - qz) * x.X - (fx - qx) * x.Z)
+						- math.sqrt(inside * inside - along * along)
+					local a = if chord <= 0 then r elseif chord < r then math.sqrt(r * r - chord * chord) else 0
+					local found = if a > 0 then within(c.Y - a, c.Y + a, 0) else nil
+					if found and (lowest == nil or found < lowest) then
+						lowest = found
+					end
+				end
+			end
+			return lowest
+		end
+	elseif math.abs(y.Y) > 1 - LEVEL then
+		return within(c.Y - s.Y, c.Y + s.Y, rectangleGap(fx, fz, c.X, c.Z, x, s.X, z, s.Z))
+	elseif math.abs(x.Y) > 1 - LEVEL then
+		return within(c.Y - s.X, c.Y + s.X, rectangleGap(fx, fz, c.X, c.Z, y, s.Y, z, s.Z))
+	elseif math.abs(z.Y) > 1 - LEVEL then
+		return within(c.Y - s.Z, c.Y + s.Z, rectangleGap(fx, fz, c.X, c.Z, x, s.X, y, s.Y))
+	end
+	-- Leaning: sample the middles of small cells of the part (of a
+	-- cylinder, only the box its round body fills), where it is near the
+	-- text's cylinder.
+	local radius = if isCylinder(part) then math.min(s.Y, s.Z) else nil
+	local hi = { s.X, radius or s.Y, radius or s.Z }
+	local nearLo, nearHi = { math.huge, math.huge, math.huge }, { -math.huge, -math.huge, -math.huge }
+	for _, dx in { -reach, reach } do
+		for _, dy in { low, high } do
+			for _, dz in { -reach, reach } do
+				local q = cf:PointToObjectSpace(Vector3.new(fx + dx, dy, fz + dz))
+				for axis, value in { q.X, q.Y, q.Z } do
+					nearLo[axis] = math.min(nearLo[axis], value)
+					nearHi[axis] = math.max(nearHi[axis], value)
+				end
+			end
+		end
+	end
+	local first, size, count = {}, {}, {}
+	for axis = 1, 3 do
+		local a, b = math.max(-hi[axis], nearLo[axis]), math.min(hi[axis], nearHi[axis])
+		if not (a < b) then
+			return nil
+		end
+		-- (At most 48 cells along an axis: a long axis is never the thin one.)
+		count[axis] = math.clamp(math.ceil((b - a) / math.min(0.1, hi[axis])), 1, 48)
+		size[axis] = (b - a) / count[axis]
+		first[axis] = a + size[axis] / 2
+	end
+	local lowest = nil
+	for i = 0, count[1] - 1 do
+		for j = 0, count[2] - 1 do
+			for k = 0, count[3] - 1 do
+				local p = cf:PointToWorldSpace(
+					Vector3.new(first[1] + size[1] * i, first[2] + size[2] * j, first[3] + size[3] * k)
+				)
+				if
+					p.Y > low
+					and p.Y < high
+					and (p.X - fx) ^ 2 + (p.Z - fz) ^ 2 < inside * inside
+					and (lowest == nil or p.Y < lowest)
+					and contains(entry, p)
+				then
+					lowest = p.Y
+				end
+			end
+		end
+	end
+	return lowest
+end
+
+-- Parts that hide some of a floating text as it rises `rise` studs straight
+-- up from `from`. The text is a card (`halfWidth` by `halfHeight`, half
+-- sizes) that turns to face the camera, so seen from one side or another it
+-- reaches anywhere within `halfWidth` of its path: an upright cylinder from
+-- `halfHeight` below the start to `halfHeight` above the end. Any part that
+-- hides things and reaches into that cylinder is reported.
+function Visuals.PopupBlockers(
+	entries: { Entry },
+	from: any,
+	rise: number,
+	halfWidth: number,
+	halfHeight: number
+): { string }
+	local problems = {}
+	local low, high = from.Y - halfHeight, from.Y + rise + halfHeight
+	local centre = Vector3.new(from.X, (low + high) / 2, from.Z)
+	local box = Vector3.new(halfWidth, (high - low) / 2, halfWidth)
+	for _, entry in entries do
+		if hidesText(entry.Part) and boxesTouch(entry.CFrame.Position, worldHalf(entry), centre, box, 0.01) then
+			local height = reachHeight(entry, from, halfWidth, low, high)
+			if height then
+				local where = if height < from.Y + 0.05
+					then "where it starts"
+					else string.format("%.1f studs up", height - from.Y)
+				table.insert(problems, string.format("reaches into %s (%s)", label(entry), where))
 			end
 		end
 	end
