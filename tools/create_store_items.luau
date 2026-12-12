@@ -17,6 +17,8 @@
 	is already set in Config are left alone.
 
 	--dry-run         say what would be created or reused; change nothing
+	--check-ids       only say which items in Config have no ID yet (no
+	                  universe ID or key needed; tools/build.sh uses it)
 	--config <path>   the Config file to read and write (for tests)
 	--store <folder>  where the item pictures are (default: store)
 	--base-url <url>  the API to talk to (for tests; default: Roblox)
@@ -31,6 +33,7 @@ local task = require("@lune/task")
 
 type Kind = {
 	Label: string, -- "game pass"
+	Plural: string, -- "game passes"
 	Section: string, -- the table in Config
 	Path: string, -- after /universes/<id>/
 	ListField: string, -- the list in a "list" answer
@@ -53,6 +56,7 @@ type Item = {
 
 local PASSES: Kind = {
 	Label = "game pass",
+	Plural = "game passes",
 	Section = "GamePasses",
 	Path = "game-passes/v1/universes/%s/game-passes",
 	ListField = "gamePasses",
@@ -63,6 +67,7 @@ local PASSES: Kind = {
 }
 local PRODUCTS: Kind = {
 	Label = "developer product",
+	Plural = "developer products",
 	Section = "Products",
 	Path = "developer-products/v2/universes/%s/developer-products",
 	ListField = "developerProducts",
@@ -73,6 +78,10 @@ local PRODUCTS: Kind = {
 }
 
 local MAX_IMAGE_BYTES = 5 * 1024 * 1024
+-- How often an item's creation is tried, and how long to wait before each
+-- look for it in Roblox's list after a try that may or may not have worked.
+local CREATE_TRIES = 3
+local CREATE_CHECK_WAITS = { 2, 5 }
 local KEY_PAGE = "https://create.roblox.com/dashboard/credentials"
 
 -- Stops with a message. (Errors here are for the person running the tool:
@@ -89,6 +98,7 @@ end
 
 local universeId: string? = nil
 local dryRun = false
+local checkIds = false
 local configPath = "src/shared/Config.luau"
 local storeFolder = "store"
 local baseUrl = "https://apis.roblox.com"
@@ -100,6 +110,8 @@ do
 		local arg = args[i]
 		if arg == "--dry-run" then
 			dryRun = true
+		elseif arg == "--check-ids" then
+			checkIds = true
 		elseif arg == "--config" or arg == "--store" or arg == "--base-url" then
 			local value = args[i + 1]
 			if not value then
@@ -126,7 +138,7 @@ do
 	end
 end
 
-if not universeId then
+if not universeId and not checkIds then
 	fail(
 		"Which experience? Give its universe ID:\n"
 			.. "    lune run tools/create_store_items.luau <universeId> [--dry-run]\n"
@@ -145,7 +157,7 @@ if apiKey then
 	apiKey = (string.gsub(apiKey, "^%s+", ""))
 	apiKey = (string.gsub(apiKey :: string, "%s+$", ""))
 end
-if not apiKey and not dryRun then
+if not apiKey and not dryRun and not checkIds then
 	fail(
 		"No API key. Make one at "
 			.. KEY_PAGE
@@ -216,14 +228,18 @@ end
 
 -- One request, tried again a few times when Roblox says "too many requests"
 -- or has a hiccup. Stops with a clear message on anything else that fails.
+-- `creating`: the request creates an item, so it must never be sent again
+-- blindly: when it may have gone through although no good answer came back,
+-- this returns nil and why, and the caller looks for the item first.
 local function call(
 	kind: Kind,
 	method: string,
 	url: string,
 	doing: string,
 	headers: { [string]: string }?,
-	body: string?
-): any
+	body: string?,
+	creating: boolean?
+): (any, string?)
 	local all: { [string]: string } = { ["x-api-key"] = apiKey :: string }
 	for name, value in headers or {} do
 		all[name] = value
@@ -232,6 +248,10 @@ local function call(
 	for attempt = 1, 4 do
 		local ok, result = pcall(net.request, { url = url, method = method, headers = all, body = body })
 		if not ok then
+			if creating then
+				-- The request may have reached Roblox all the same.
+				return nil, "no answer came back (" .. shorten(tostring(result)) .. ")"
+			end
 			if attempt == 4 then
 				fail("Could not reach Roblox while " .. doing .. ": " .. shorten(tostring(result)))
 			end
@@ -242,6 +262,11 @@ local function call(
 		local status = response.statusCode
 		if status ~= 429 and status < 500 then
 			break
+		end
+		if creating and status ~= 429 then
+			-- A server error can come after the item was made. (429 can't:
+			-- Roblox turned the request away, so it is safe to send again.)
+			return nil, string.format("Roblox answered %d %s", status, shorten(response.body))
 		end
 		if attempt == 4 then
 			break
@@ -284,6 +309,9 @@ local function call(
 			)
 		)
 	elseif string.find(response.body, "DuplicateProductName", 1, true) then
+		if creating then
+			return nil, "Roblox says a product with that name already exists"
+		end
 		fail(
 			"Roblox says a product with that name already exists, while "
 				.. doing
@@ -310,10 +338,10 @@ local function existingItems(kind: Kind): { [string]: any }
 		if token then
 			url ..= "&pageToken=" .. net.urlEncode(token)
 		end
-		local response = call(kind, "GET", url, "listing the " .. kind.Label .. "es you already have")
+		local response = call(kind, "GET", url, "listing the " .. kind.Plural .. " you already have")
 		local ok, decoded = pcall(serde.decode, "json" :: "json", response.body)
 		if not ok or type(decoded) ~= "table" then
-			fail("Roblox's list of " .. kind.Label .. "es could not be read: " .. shorten(response.body))
+			fail("Roblox's list of " .. kind.Plural .. " could not be read: " .. shorten(response.body))
 		end
 		for _, entry in decoded[kind.ListField] or {} do
 			local name, id = entry.name, entry[kind.IdField]
@@ -391,21 +419,47 @@ local function create(item: Item): number
 	end
 	local body, contentType = formBody(fields, fileName, fileBytes)
 	local doing = string.format("creating the %s '%s'", kind.Label, item.Name)
-	local response = call(kind, "POST", urlFor(kind, ""), doing, { ["Content-Type"] = contentType }, body)
-	local ok, decoded = pcall(serde.decode, "json" :: "json", response.body)
-	local id = if ok and type(decoded) == "table" then decoded[kind.IdField] else nil
-	if type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then
-		fail(
-			"Roblox created the "
-				.. kind.Label
-				.. " '"
-				.. item.Name
-				.. "' but its answer has no ID: "
-				.. shorten(response.body)
-				.. "\nRun the tool again: it will find the new item by its name."
-		)
+	local why = ""
+	for attempt = 1, CREATE_TRIES do
+		local response, doubt =
+			call(kind, "POST", urlFor(kind, ""), doing, { ["Content-Type"] = contentType }, body, true)
+		if response then
+			local ok, decoded = pcall(serde.decode, "json" :: "json", response.body)
+			local id = if ok and type(decoded) == "table" then decoded[kind.IdField] else nil
+			if type(id) == "number" and id > 0 and id % 1 == 0 then
+				return id
+			end
+			doubt = "Roblox's answer has no ID (" .. shorten(response.body) .. ")"
+		end
+		why = doubt or "no answer"
+		-- The item may exist now. Two items with one name would be a trap: the
+		-- game only knows the ID in Config, so a player who bought the other
+		-- one would pay and get nothing. So look for it before trying again
+		-- (twice: a new item can take a moment to show up in the list).
+		print(string.format("    (%s while %s: checking whether it was created...)", why, doing))
+		for _, wait in CREATE_CHECK_WAITS do
+			task.wait(wait)
+			local found = existingItems(kind)[item.Name]
+			if found then
+				print("    (yes, it was: using it)")
+				return found[kind.IdField]
+			end
+		end
+		if attempt < CREATE_TRIES then
+			print("    (it was not: trying again)")
+		end
 	end
-	return id
+	return fail(
+		string.format(
+			"Could not create the %s '%s' after %d tries: %s.\n"
+				.. "Before running this again, look at the Creator Dashboard: if '%s' is there more than once, delete the extra ones.",
+			kind.Label,
+			item.Name,
+			CREATE_TRIES,
+			why,
+			item.Name
+		)
+	)
 end
 
 ---------------------------------------------------------------------------
@@ -473,6 +527,25 @@ for _, kind in { PASSES, PRODUCTS } do
 	end
 end
 
+if checkIds then
+	local missing: { string } = {}
+	for _, item in items do
+		if item.Id == 0 then
+			table.insert(missing, item.Key)
+		end
+	end
+	if #missing > 0 then
+		print(string.format("WARNING: %d of %d store items have no ID in %s (Id = 0):", #missing, #items, configPath))
+		print("    " .. table.concat(missing, ", "))
+		print('  The shop shows "Soon" for those, and their game passes give no perks.')
+		print("  That is right before the items exist on Roblox. If they DO exist, do not publish this")
+		print('  build: put the IDs back first (see "Make money from it" in README.md).')
+	else
+		print("Every store item has its ID in " .. configPath .. ".")
+	end
+	process.exit(0)
+end
+
 print(
 	string.format(
 		"Store items for universe %s%s",
@@ -495,11 +568,7 @@ for _, kind in { PASSES, PRODUCTS } do
 		end
 	end
 	print("")
-	print(
-		string.upper(string.sub(kind.Label, 1, 1))
-			.. string.sub(kind.Label, 2)
-			.. (if kind == PASSES then "es" else "s")
-	)
+	print(string.upper(string.sub(kind.Plural, 1, 1)) .. string.sub(kind.Plural, 2))
 	local existing: { [string]: any } = if todo and apiKey then existingItems(kind) else {}
 	for _, item in items do
 		if item.Kind ~= kind then
@@ -594,5 +663,11 @@ for _, kind in { PASSES, PRODUCTS } do
 	end
 end
 print("")
-print("Next: rebuild the place (tools/build.sh, or `rojo build default.project.json -o SlimeFactoryTycoon.rbxl`)")
-print("or paste the lines above into Studio's Config, then File > Publish to Roblox again.")
+print("Next:")
+print("  1. Rebuild the place (tools/build.sh, or `rojo build default.project.json -o SlimeFactoryTycoon.rbxl`),")
+print("     or paste the lines above into Studio's Config. Then File > Publish to Roblox again.")
+print("  2. KEEP THE IDS. Commit and push the changed " .. configPath .. " (git add, git commit, git push),")
+print("     or give the lines above to whoever keeps the project on GitHub. They exist nowhere else.")
+print("  3. From now on, never publish a build whose Config still says `Id = 0` for these items:")
+print('     the shop would show "Soon" again and players would lose the passes they paid for.')
+print("     tools/build.sh warns when IDs are missing.")

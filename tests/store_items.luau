@@ -51,12 +51,18 @@ local api = {
 	Refuse = {} :: { [string]: number }, -- "POST passes" -> status to answer with
 	TooManyOnce = {} :: { [string]: boolean }, -- answer 429 to the next such request
 	BadKey = false,
+	-- "POST passes" -> { Name, Answer }: the item with that name IS created,
+	-- but the answer is lost: a 502, or a 200 nobody can read. Once.
+	CreatedButLost = {} :: { [string]: { Name: string, Answer: string } },
+	-- "POST passes" -> answer 500 to the next such request, creating nothing.
+	FailOnce = {} :: { [string]: boolean },
 }
 
 local function reset()
 	api.Passes, api.Products, api.Requests = {}, {}, {}
 	api.NextId = 1000
 	api.Refuse, api.TooManyOnce = {}, {}
+	api.CreatedButLost, api.FailOnce = {}, {}
 end
 
 local function addExisting(list: { Stored }, id: number, name: string, forSale: boolean?, price: number?)
@@ -141,6 +147,10 @@ local function handle(request: any): any
 		api.TooManyOnce[what] = nil
 		return { status = 429, headers = { ["Retry-After"] = "1" }, body = "Too many requests" }
 	end
+	if api.FailOnce[what] then
+		api.FailOnce[what] = nil
+		return json(500, { errorCode = "InternalError", errorMessage = "Try again" })
+	end
 	if api.Refuse[what] then
 		return json(api.Refuse[what], { errorCode = "Forbidden", errorMessage = "Insufficient scope" })
 	end
@@ -186,6 +196,14 @@ local function handle(request: any): any
 			forSale = fields.isForSale == "true",
 			price = tonumber(fields.price) or 0,
 		})
+		local lost = api.CreatedButLost[what]
+		if lost and lost.Name == parts.name.Value then
+			api.CreatedButLost[what] = nil
+			if lost.Answer == "502" then
+				return { status = 502, headers = {}, body = "Bad Gateway" }
+			end
+			return { status = 200, headers = {}, body = "<html>not what you asked for</html>" }
+		end
 		return json(200, { [idField] = api.NextId, name = parts.name.Value })
 	end
 	return json(405, { errorCode = "MethodNotAllowed", errorMessage = request.method .. " " .. request.path })
@@ -217,7 +235,9 @@ fs.writeDir(temp .. "/store/products")
 fs.writeFile(temp .. "/store/passes/DoubleCash.png", PNG)
 fs.writeFile(temp .. "/store/products/CashLarge.png", PNG)
 local configCopy = temp .. "/Config.luau"
-local original = fs.readFile(CONFIG)
+-- (Windows checkouts have CRLF line endings. The tests work on an LF copy,
+-- and try a CRLF one too, whichever the real file has.)
+local original = (string.gsub(fs.readFile(CONFIG), "\r\n", "\n"))
 
 local function freshConfig()
 	fs.writeFile(configCopy, original)
@@ -563,11 +583,84 @@ local broken = run({ Key = KEY })
 expect(
 	broken.Code ~= 0
 		and string.find(broken.Out, "500", 1, true) ~= nil
-		and #requestsOf("POST", "/developer-products") == 4,
+		and string.find(broken.Out, "delete the extra ones", 1, true) ~= nil
+		and #requestsOf("POST", "/developer-products") == 3
+		and #api.Products == 0,
 	string.format(
-		"a server error is tried again a few times, then stops the tool (%d tries)",
+		"a server error that keeps coming back stops the tool after 3 tries (%d), each only after checking the list",
 		#requestsOf("POST", "/developer-products")
 	)
+)
+-- One list at the start, then two looks after each failed try.
+expect(
+	#requestsOf("GET", "/developer-products/creator") == 7,
+	string.format(
+		"(the products are listed again after each failed try: %d lists)",
+		#requestsOf("GET", "/developer-products/creator")
+	)
+)
+
+---------------------------------------------------------------------------
+print("Store items tool: a create whose answer is lost never makes a second item")
+local function countNamed(list: { Stored }, name: string): number
+	local count = 0
+	for _, stored in list do
+		if stored.name == name then
+			count += 1
+		end
+	end
+	return count
+end
+for _, answer in { "502", "unreadable" } do
+	reset()
+	freshConfig()
+	-- Roblox creates VIP and the Vault, but the tool never hears so.
+	api.CreatedButLost["POST passes"] = { Name = real.GamePasses.VIP.Name, Answer = answer }
+	api.CreatedButLost["POST products"] = { Name = real.Products.CashLarge.Name, Answer = answer }
+	local lost = run({ Key = KEY })
+	local kept = loadConfig(configCopy)
+	local vip = storedByName(api.Passes, real.GamePasses.VIP.Name)
+	local vault = storedByName(api.Products, real.Products.CashLarge.Name)
+	expect(
+		lost.Code == 0,
+		string.format("(%s answer) the tool still finishes (exit %d)\n%s", answer, lost.Code, lost.Out)
+	)
+	expect(
+		#api.Passes == passCount
+			and countNamed(api.Passes, real.GamePasses.VIP.Name) == 1
+			and #requestsOf("POST", "/game-passes") == passCount,
+		string.format(
+			"(%s answer) a pass that was created although the answer was lost is not created twice (%d passes)",
+			answer,
+			#api.Passes
+		)
+	)
+	expect(
+		#api.Products == productCount
+			and countNamed(api.Products, real.Products.CashLarge.Name) == 1
+			and #requestsOf("POST", "/developer-products") == productCount,
+		string.format("(%s answer) nor is a product (%d products)", answer, #api.Products)
+	)
+	expect(
+		vip ~= nil and vault ~= nil and kept.GamePasses.VIP.Id == vip.id and kept.Products.CashLarge.Id == vault.id,
+		string.format("(%s answer) the item found in Roblox's list is the one whose ID goes into Config", answer)
+	)
+end
+
+-- A server error that created nothing: the tool looks, finds nothing, and
+-- only then sends the create again.
+reset()
+freshConfig()
+api.FailOnce["POST passes"] = true
+api.FailOnce["POST products"] = true
+local hiccup = run({ Key = KEY })
+expect(
+	hiccup.Code == 0
+		and #api.Passes == passCount
+		and #api.Products == productCount
+		and #requestsOf("POST", "/game-passes") == passCount + 1
+		and #requestsOf("GET", "/game-passes/creator") == 3,
+	"a server error that created nothing is tried again, after looking for the item first"
 )
 
 reset()

@@ -114,10 +114,21 @@ allowance) and lets Roblox translate everything else.
        **ReplicatedStorage → Shared → Config** (or, if you have Rojo,
        rebuild the place with `tools/build.sh`). Publish again.
 
+    5. **Keep the IDs:** commit and push the changed
+       `src/shared/Config.luau`, or give the printed `Id = …,` lines to
+       whoever keeps the project on GitHub. Until then the IDs exist only on
+       your computer, and every build from GitHub still has `Id = 0`.
+
     Running it twice is safe: items that already exist are reused. You can
     delete the API key afterwards.
   - **By hand:** create each item on the Creator Dashboard, paste each ID
     into Config, then publish again.
+- [ ] **Once the items exist, never publish a build whose Config still says
+      `Id = 0` for them.** The shop would show "Soon" again and players would
+      lose the perks of passes they paid for until the IDs are back.
+      `tools/build.sh` ends with a warning that names the items without an
+      ID. (Lost them? Run the tool again: it finds the items by name and
+      writes the same IDs back.)
 - [ ] Leave **Free Trials** off for these passes for now (it is a switch on
       each pass, off by default for new passes). When a trial starts, Roblox
       tells the game the pass was bought and that the player owns it, so the

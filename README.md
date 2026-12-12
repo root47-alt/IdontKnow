@@ -97,9 +97,25 @@ and writes their IDs into `src/shared/Config.luau`:
    **ReplicatedStorage → Shared → Config**. Then **File → Publish to Roblox**
    again.
 
+5. **Keep the IDs.** They now exist in only one place: the
+   `src/shared/Config.luau` the tool changed (or the Config you pasted into
+   in Studio). The copy of the project on GitHub still says `Id = 0`. Commit
+   and push the changed `src/shared/Config.luau` (`git add
+   src/shared/Config.luau`, `git commit -m "Add store item IDs"`, `git
+   push`), or give the lines the tool printed to whoever keeps the project
+   on GitHub (a Claude cloud session, say) so they are saved there.
+6. **From then on, never publish a build whose Config still says `Id = 0`
+   for these items.** The shop would show **Soon** again and players would
+   lose the passes they paid for until the IDs are back. `tools/build.sh`
+   ends with a warning that names every item without an ID. If you do lose
+   them, run the tool again: it finds the items on Roblox by name and writes
+   the same IDs back, creating nothing.
+
 The key is only read from `ROBLOX_API_KEY`; the tool never prints or saves it.
 An item that already exists under the same name is reused, so it is safe to
-run again (after an error, say). Pictures in `store/passes/<Key>.png` and
+run again (after an error, say). If Roblox's answer to a create gets lost
+(a server error, a dropped connection), the tool looks for the item in
+Roblox's list before it tries again, so an item is never made twice. Pictures in `store/passes/<Key>.png` and
 `store/products/<Key>.png` are uploaded with the items if those files exist;
 you can also add pictures later on the Creator Dashboard. Badges are not
 created by the tool: Roblox makes only 5 a day free.

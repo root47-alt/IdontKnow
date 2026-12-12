@@ -79,3 +79,7 @@ fi
 
 cp "$PLACE" SlimeFactoryTycoon.rbxl
 step "Done: SlimeFactoryTycoon.rbxl is ready to open in Roblox Studio"
+
+# A warning, not a failure: IDs are 0 until the items exist on Roblox.
+echo
+lune run tools/create_store_items.luau --check-ids
