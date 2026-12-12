@@ -2947,10 +2947,10 @@ function Runtime.Load(placePath: string)
 	if Runtime.DisplaySize then
 		game:GetService("GuiService").ViewportDisplaySize = Runtime.DisplaySize
 	end
-	syncTree(workspace)
 	for _, d in game:GetDescendants() do
 		prime(d)
 	end
+	syncTree(workspace) -- (after prime, which puts an Attachment's WorldPosition at zero)
 	return game
 end
 

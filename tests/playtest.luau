@@ -1142,7 +1142,22 @@ scenario("first_minute", function()
 	end
 	Runtime.Advance(1)
 	expect(hasItem(alice, "A_Upgrader2"), "following the guide she owns the Glitter Infuser within minutes")
-	expect(rebirthBar.Visible, "then the rebirth bar comes back")
+	-- The rebirth bar would cover the signs ahead of her, so it waits until a
+	-- rebirth is close. Until then the Rebirth button says what one costs.
+	local services = Runtime.Game().ServerScriptService.Server.Services
+	local Format = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Format)
+	local rebirthPrice = alice:GetAttribute("RebirthPrice")
+	local caption = menuButton(alice, "Rebirth").Caption
+	expect(
+		not rebirthBar.Visible and caption.Text == Format.Money(rebirthPrice) and caption.AutoLocalize == false,
+		"then the Rebirth button shows what a rebirth costs (" .. caption.Text .. ")"
+	)
+	Runtime.Await(function()
+		Runtime.Require(services.DataService).Get(alice).Cash = math.floor(rebirthPrice * 0.9)
+		Runtime.Require(services.TycoonService).Refresh(alice)
+	end, 5)
+	Runtime.Advance(1)
+	expect(rebirthBar.Visible and caption.Text == "Rebirth", "and the rebirth bar shows when she has most of the price")
 	local strip, showing, text = goalsStrip(alice)
 	expect(
 		showing == "Order" or showing == "Claim",
@@ -9045,6 +9060,36 @@ scenario("sign_points", function()
 	-- Alice's own plot has buy buttons: at least one turned plot is covered
 	-- by the collect pads, and her buttons by the button check.
 	expect(plotOf(alice):FindFirstChild("Buttons") ~= nil, "Alice's plot has its buy buttons")
+	-- Alice walks over a pad and on, the camera 12.5 studs behind her. The sign
+	-- is drawn over her while she is near it, so her own head doesn't hide the
+	-- price (not on the gold pad: the cash is hers then), and is hidden while
+	-- the camera goes past it.
+	Runtime.CameraFollowsPlayer = false
+	local function walk(pad: any, past: number): string
+		local sign = pad:FindFirstChildOfClass("BillboardGui")
+		local at = pad.CFrame.Position + roblox.Vector3.new(0, 3, -past) -- (she walks and looks to -Z)
+		alice.Character:PivotTo(roblox.CFrame.new(at))
+		game.Workspace.CurrentCamera.CFrame = roblox.CFrame.new(at + roblox.Vector3.new(0, 4.7, 12))
+		Runtime.Advance(0.1)
+		return if not sign.Enabled then "hidden" elseif sign.AlwaysOnTop then "on top" else "normal"
+	end
+	for name, case in
+		{
+			["a button's sign"] = { Pad = button(alice, "A_Dropper1").Pad, Standing = "on top" },
+			["the gold pad's sign"] = { Pad = plotOf(alice).CollectPad, Standing = "normal" },
+		}
+	do
+		local seen = {}
+		for _, past in { -40, -10, 0, 8, 40 } do
+			table.insert(seen, walk(case.Pad, past))
+		end
+		local want = string.format("normal, on top, %s, hidden, normal", case.Standing)
+		expect(
+			table.concat(seen, ", ") == want,
+			string.format("walking over a pad and on, %s is %s (%s)", name, want, table.concat(seen, ", "))
+		)
+	end
+	Runtime.CameraFollowsPlayer = true
 	noUnexpectedWarnings("sign_points")
 	report("sign_points")
 end)
@@ -11582,12 +11627,13 @@ scenario("phone", function()
 			string.format("at %dx%d a new player sees the first instruction and no rebirth bar", W, H)
 		)
 		checkLayout(7)
-		-- From here on a player past the intro: the rebirth bar is back and the
-		-- strip shows an order.
+		-- From here on a player past the intro, close to the next rebirth: the
+		-- rebirth bar shows, and the strip shows an order.
 		Runtime.Await(function()
 			local data = DataService.Get(phone)
 			if data then
 				data.Rebirths = 1
+				data.Cash = 2_250_000 -- (90% of the next rebirth)
 				TycoonService.Refresh(phone)
 			end
 		end, 5)
@@ -11596,7 +11642,7 @@ scenario("phone", function()
 		expect(
 			orderShowing == "Order" and gui(phone).HUD.Top.RebirthProgress.Visible,
 			string.format(
-				"at %dx%d a player past the intro sees an order and the rebirth bar (%s)",
+				"at %dx%d a player past the intro, close to a rebirth, sees an order and the rebirth bar (%s)",
 				W,
 				H,
 				tostring(orderShowing)
@@ -12466,11 +12512,13 @@ scenario("phone_windows", function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
 		end, 90)
-		-- A player one rebirth in, with a boost running: the Lab button, the
-		-- Starter Pack, daily orders, the rebirth bar and the boost timer all show.
+		-- A player one rebirth in and close to the next, with a boost running:
+		-- the Lab button, the Starter Pack, daily orders, the rebirth bar and the
+		-- boost timer all show.
 		Runtime.Await(function()
 			local data = DataService.Get(phone)
 			data.Rebirths = 1
+			data.Cash = 2_250_000 -- (90% of the next rebirth)
 			data.Goo = 50
 			data.BoostSeconds = 3000
 			TycoonService.Refresh(phone)
@@ -12701,7 +12749,7 @@ scenario("phone_windows", function()
 		end, 5)
 		Runtime.Advance(1)
 		expect(
-			findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil,
+			hud.Top.RebirthProgress.Visible and findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil,
 			label .. " the rebirth bar says to tap, not click"
 		)
 		Runtime.RemovePlayer(phone)
@@ -12721,6 +12769,7 @@ scenario("phone_windows", function()
 		Runtime.Await(function()
 			local data = DataService.Get(player)
 			data.Rebirths = 1
+			data.Cash = 2_250_000 -- (90% of the next rebirth: the rebirth bar shows)
 			data.Goo = 50
 			data.BoostSeconds = 3000
 			TycoonService.Refresh(player)
@@ -12763,6 +12812,7 @@ scenario("ui_fixes", function()
 	)
 	local hud = gui(rita).HUD
 	expect(findText(hud.Top, "REBIRTH READY! %(click%)", nil) ~= nil, "on a computer the rebirth bar says to click")
+	expect(not hud.Top.RebirthProgress.Visible, "(it is out of the way while she is new, even with enough cash)")
 	-- The badge follows the price by itself: here only the price changes (on
 	-- Roblox the new price can arrive after the new rebirth count).
 	local realPrice = rita:GetAttribute("RebirthPrice")
@@ -12962,6 +13012,7 @@ scenario("pc_layout", function()
 	Runtime.Await(function()
 		local data = DataService.Get(pat)
 		data.Rebirths = 1
+		data.Cash = 2_250_000 -- (90% of the next rebirth: the rebirth bar shows)
 		data.Goo = 50
 		data.BoostSeconds = 3000
 		TycoonService.Refresh(pat)
@@ -12995,12 +13046,12 @@ scenario("pc_layout", function()
 				sh
 			)
 		)
-		-- The top HUD (with the boost timer and the goals strip under it) ends above the menu.
+		-- The top HUD (with the boost timer, the rebirth bar and the goals strip under it) ends above the menu.
 		local strip = hud.Goals
 		local _, stripHeight = guiBox(strip)
 		local stripBottom = strip.Position.Y.Offset + stripHeight
 		expect(
-			strip.Visible and hud.Top.Boost.Visible and stripBottom <= menu[2],
+			strip.Visible and hud.Top.Boost.Visible and hud.Top.RebirthProgress.Visible and stripBottom <= menu[2],
 			string.format(
 				"%s the top HUD and the goals strip end above the menu (%.0f, menu from %.0f)",
 				label,
@@ -13140,6 +13191,7 @@ scenario("late_screen", function()
 		Runtime.Await(function()
 			local data = DataService.Get(player)
 			data.Rebirths = 1
+			data.Cash = 2_250_000 -- (90% of the next rebirth: the rebirth bar shows)
 			data.Goo = 50
 			data.BoostSeconds = 3000
 			TycoonService.Refresh(player)

@@ -290,11 +290,13 @@ local function makeButton(plot: Plot, item: Catalog.Item, price: number)
 	gui.Parent = pad
 
 	-- A dark card behind the words: light text alone is hard to read over the
-	-- bright factory floor.
+	-- bright factory floor. Nearly solid: drawn on top (near the player, see
+	-- PlotVisuals) it shows more of the white floor, and a red price needs the
+	-- contrast.
 	local card = Instance.new("Frame")
 	card.Name = "Card"
 	card.BackgroundColor3 = SIGN_CARD_COLOR
-	card.BackgroundTransparency = 0.25
+	card.BackgroundTransparency = 0.1
 	card.BorderSizePixel = 0
 	card.Size = UDim2.fromScale(1, 1)
 	card.ZIndex = 1

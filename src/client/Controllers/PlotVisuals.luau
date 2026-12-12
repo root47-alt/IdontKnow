@@ -4,12 +4,15 @@
 	  * collector / cash register read-outs on every plot
 	  * build animation when an item is bought
 	  * own buy buttons turn red when unaffordable
+	  * own signs near the player are drawn over them, and don't sweep over the
+	    screen when they walk away
 	  * the guide beam pointing at the next thing to do
 	  * floating "+$" over generators
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -216,6 +219,50 @@ local function colorButtonsSoon()
 	end)
 end
 
+-- The signs on the player's own plot, every frame:
+--   * One near the player is drawn over everything else. They walk straight at
+--     a pad with the camera behind them, so their own head and name tag are
+--     between the camera and the price, and still are when they stand on it.
+--   * One they have walked past is not, and is hidden while it is close to the
+--     camera: leaving a pad they lead the camera right past its sign, and the
+--     card would sweep over the screen in front of them.
+local SIGN_ON_TOP = 25 -- studs from the player
+local ON_GOLD_PAD = 5 -- studs from its sign: the cash is collected, so nothing to read
+local SIGN_PASSED = 3 -- studs behind the player (on the pad they haven't passed it)
+local SIGN_IN_THE_WAY = 0.75 -- of the distance from the camera to the player...
+local SIGN_IN_THE_WAY_MAX = 12 -- ...and no more studs than this (zoomed out, it isn't in the way)
+
+local function updateSigns()
+	local plot = ownPlot()
+	local camera = Workspace.CurrentCamera
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not plot or not camera or not root or not root:IsA("BasePart") then
+		return
+	end
+	local eye, here, facing = camera.CFrame.Position, root.CFrame.Position, root.CFrame.LookVector
+	local inTheWay = math.min((here - eye).Magnitude * SIGN_IN_THE_WAY, SIGN_IN_THE_WAY_MAX)
+	-- (nearest: on top only from this many studs on.)
+	local function update(pad: Instance?, name: string, nearest: number)
+		local gui = pad and pad:FindFirstChild(name)
+		local point = pad and pad:FindFirstChild("SignPoint")
+		if gui and gui:IsA("BillboardGui") and point and point:IsA("Attachment") then
+			local at = point.WorldPosition
+			local away = (at - here).Magnitude
+			local passed = (at - here):Dot(facing) < -SIGN_PASSED
+			gui.AlwaysOnTop = not passed and away >= nearest and away < SIGN_ON_TOP
+			gui.Enabled = not passed or (at - eye).Magnitude >= inTheWay
+		end
+	end
+	update(plot:FindFirstChild("CollectPad"), "CollectGui", ON_GOLD_PAD)
+	local buttons = plot:FindFirstChild("Buttons")
+	if buttons then
+		for _, button in buttons:GetChildren() do
+			update(button:FindFirstChild("Pad"), "Label", 0)
+		end
+	end
+end
+
 local beam: Beam? = nil
 local fromAttachment: Attachment? = nil
 
@@ -394,6 +441,7 @@ function PlotVisuals.Start()
 	end
 	player:GetAttributeChangedSignal("PlotId"):Connect(hookButtons)
 	task.spawn(hookButtons)
+	RunService.RenderStepped:Connect(updateSigns)
 
 	Net.Event("ItemBuilt").OnClientEvent:Connect(function()
 		Sound.Play("Purchase", 1 + math.random() * 0.15)

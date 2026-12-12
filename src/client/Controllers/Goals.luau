@@ -12,10 +12,10 @@
 	    the window with every order.
 
 	Where it sits: under the rebirth bar, or in the bar's place while that is
-	hidden (a new player has no use for "Next rebirth 0%"). On phones, where
-	the menu is top right and Roblox's chat starts closed, it goes top left
-	beside the cash counter instead: the middle of a short screen is for the
-	game, and a taller top HUD would leave no room for notices. (Not on a
+	hidden (until the next rebirth is close: see REBIRTH_BAR_FROM). On phones,
+	where the menu is top right and Roblox's chat starts closed, it goes top
+	left beside the cash counter instead: the middle of a short screen is for
+	the game, and a taller top HUD would leave no room for notices. (Not on a
 	tablet: the chat window is open there, top left, and takes the taps.)
 ]]
 
@@ -55,6 +55,13 @@ local BADGE_WIDTH = 78 -- the intro's "Claim" badge, at the strip's right
 -- The intro (words instead of orders) ends with this item: the second
 -- upgrader, the sixth machine, a few minutes in.
 local INTRO_ITEM = "A_Upgrader2"
+
+-- The rebirth bar shows once the player has this share of the price, or has
+-- nothing left to buy. Before that it would only hide the game: a player walks
+-- straight at the buy buttons, and with the bar there the top HUD reaches down
+-- over the signs ahead, prices and all. Until it shows, the Rebirth button in
+-- the menu says what a rebirth costs.
+local REBIRTH_BAR_FROM = 0.8
 
 -- The window's rows: a title and a bar, then the reward, then the button.
 local ROW_HEIGHT = 60
@@ -104,7 +111,7 @@ local function claim(slot: number)
 end
 
 -- A new player: no rebirth and no Glitter Infuser yet. (Also until the save has
--- loaded, so the rebirth bar doesn't flash up first.)
+-- loaded, so a player who can rebirth doesn't see the bar flash up first.)
 local function inIntro(): boolean
 	if player:GetAttribute("DataLoaded") ~= true then
 		return true
@@ -599,12 +606,16 @@ function Goals.Start()
 			visible = false
 		end
 
-		-- The rebirth bar means nothing to a new player: it comes back when
-		-- the intro ends.
+		-- The rebirth bar, or the price on the Rebirth button (neither in the
+		-- intro: rebirths mean nothing to a new player yet).
+		local price = num("RebirthPrice")
+		local close = price > 0 and num("Cash") >= price * REBIRTH_BAR_FROM
+		local showBar = not intro and (close or player:GetAttribute("OwnsEverything") == true)
+		Hud.SetCaption("Rebirth", if intro or showBar or price <= 0 then "Rebirth" else Format.Money(price))
 		local bar = Hud.RebirthButton
 		local moved = false
-		if bar and bar.Visible == intro then
-			bar.Visible = not intro
+		if bar and bar.Visible ~= showBar then
+			bar.Visible = showBar
 			moved = true
 		end
 		if strip.Visible ~= visible then
