@@ -150,7 +150,14 @@ function B.box(parent: any, frame: any, size: any, color: { number }, extra: Par
 end
 
 -- Vertical cylinder (Roblox cylinders lie along X, so we stand them up).
-function B.cylinder(parent: any, frame: any, height: number, diameter: number, color: { number }, extra: PartProps?): any
+function B.cylinder(
+	parent: any,
+	frame: any,
+	height: number,
+	diameter: number,
+	color: { number },
+	extra: PartProps?
+): any
 	local props: any = extra or {}
 	props.Shape = Enum.PartType.Cylinder
 	props.Size = Vector3.new(height, diameter, diameter)
@@ -160,7 +167,14 @@ function B.cylinder(parent: any, frame: any, height: number, diameter: number, c
 end
 
 -- Horizontal cylinder along the frame's X axis.
-function B.cylinderX(parent: any, frame: any, length: number, diameter: number, color: { number }, extra: PartProps?): any
+function B.cylinderX(
+	parent: any,
+	frame: any,
+	length: number,
+	diameter: number,
+	color: { number },
+	extra: PartProps?
+): any
 	local props: any = extra or {}
 	props.Shape = Enum.PartType.Cylinder
 	props.Size = Vector3.new(length, diameter, diameter)

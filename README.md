@@ -283,11 +283,16 @@ through the orders). LAUNCH_CHECKLIST.md
 I build and test the game with code tools, not inside Roblox Studio, which
 doesn't run on the machine I work on. Every build:
 
-- checks formatting, lint and strict types on all game code;
+- checks formatting, lint and strict types on all game code (the formatting
+  check needs a StyLua that reads Luau, like the official releases; with one
+  that can't, the build says it skipped it);
 - runs 70 unit tests (economy and prices, saving and repairing damaged
   saves, purchases and receipts, codes (also a broken one), daily streaks,
   offline earnings, the Slime Lab, Factory Orders, cash packs, events,
   referrals, plus a simulated player who plays to rebirth 6);
+- runs the store items tool (`tools/create_store_items.luau`) against a fake
+  Roblox API on the build machine (`tests/store_items.luau`): what it sends,
+  that it reuses items that exist, and that only the item IDs change in Config;
 - runs a pacing simulation (`tests/pacing.luau`): bots play 30 rebirths,
   spending their Goo well, never, in turns, on comfort first or on the
   marked row only, and with 2x Cash. The build fails if the first rebirth

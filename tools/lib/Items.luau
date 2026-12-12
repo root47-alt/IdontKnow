@@ -318,9 +318,15 @@ local function buildSlimeRocket(item: any): any
 	for i = 0, 3 do
 		local a = i * 90
 		local frame = at(px, 3.4, pz) * CFrame.Angles(0, math.rad(a), 0)
-		B.wedge(m, frame * CFrame.new(0, 0, 2.6) * CFrame.Angles(0, math.rad(180), 0), Vector3.new(0.5, 4, 2.4), orange, {
-			Name = "Fin",
-		})
+		B.wedge(
+			m,
+			frame * CFrame.new(0, 0, 2.6) * CFrame.Angles(0, math.rad(180), 0),
+			Vector3.new(0.5, 4, 2.4),
+			orange,
+			{
+				Name = "Fin",
+			}
+		)
 	end
 	local nozzle = B.cylinder(m, at(px, 1.6, pz), 1.2, 2.6, P.Dark, { Name = "Nozzle" })
 	B.particles(nozzle, {

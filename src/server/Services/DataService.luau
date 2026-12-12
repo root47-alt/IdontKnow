@@ -274,7 +274,9 @@ local function loadAsync(player: Player, key: string, session: string): (PlayerD
 			return loaded, true, lastSeen, false
 		end
 		if ok and tooNew then
-			warn("[DataService] " .. player.Name .. "'s save is from a newer version of the game. It was left untouched.")
+			warn(
+				"[DataService] " .. player.Name .. "'s save is from a newer version of the game. It was left untouched."
+			)
 			return nil, false, 0, true
 		end
 		if not ok then

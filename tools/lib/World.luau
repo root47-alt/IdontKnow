@@ -61,7 +61,13 @@ local function buildPlot(parent: any, i: number): any
 	m:SetAttribute("Rebirths", 0)
 
 	local sizeX, sizeZ = Catalog.PlotSize.X, Catalog.PlotSize.Z
-	B.box(m, at(0, -0.5, 0), Vector3.new(sizeX, 1, sizeZ), P.PlotGrass, { Name = "Base", Material = Enum.Material.Grass })
+	B.box(
+		m,
+		at(0, -0.5, 0),
+		Vector3.new(sizeX, 1, sizeZ),
+		P.PlotGrass,
+		{ Name = "Base", Material = Enum.Material.Grass }
+	)
 	B.box(m, at(0, 0, 0), Vector3.new(1, 1, 1), P.White, {
 		Name = "Origin",
 		Transparency = 1,
@@ -185,7 +191,13 @@ local function tree(parent: any, x: number, z: number, scale: number)
 	local trunkH = 6 * scale
 	B.cylinder(m, CFrame.new(x, trunkH / 2, z), trunkH, 1.6 * scale, P.Wood, { Name = "Trunk" })
 	local leaf = if rand() > 0.5 then P.Leaf else P.Leaf2
-	B.ball(m, CFrame.new(x, trunkH + 2.4 * scale, z), 7 * scale, leaf, { Name = "Leaves", Material = Enum.Material.Grass })
+	B.ball(
+		m,
+		CFrame.new(x, trunkH + 2.4 * scale, z),
+		7 * scale,
+		leaf,
+		{ Name = "Leaves", Material = Enum.Material.Grass }
+	)
 	B.ball(m, CFrame.new(x + 2 * scale, trunkH + 1.2 * scale, z + 1 * scale), 4.6 * scale, B.lighten(leaf, 0.1), {
 		Name = "Leaves",
 		Material = Enum.Material.Grass,
@@ -299,9 +311,21 @@ local function mascot(parent: any)
 	local m = B.model(parent, "Gloopy")
 	-- Pedestal with the game title on all four sides.
 	local pedestal = B.box(m, CFrame.new(0, 2.5, 0), Vector3.new(20, 5, 20), P.Purple, { Name = "Pedestal" })
-	B.box(m, CFrame.new(0, 5.2, 0), Vector3.new(21, 0.6, 21), P.Slime, { Name = "PedestalTop", Material = Enum.Material.Neon })
+	B.box(
+		m,
+		CFrame.new(0, 5.2, 0),
+		Vector3.new(21, 0.6, 21),
+		P.Slime,
+		{ Name = "PedestalTop", Material = Enum.Material.Neon }
+	)
 	for _, face in { Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right } do
-		B.surfaceText(pedestal, face, "SLIME FACTORY TYCOON", P.White, { PixelsPerStud = 30, Padding = 0.15, Stroke = 0.5 })
+		B.surfaceText(
+			pedestal,
+			face,
+			"SLIME FACTORY TYCOON",
+			P.White,
+			{ PixelsPerStud = 30, Padding = 0.15, Stroke = 0.5 }
+		)
 	end
 	local green = { 110, 240, 80 }
 	local body = B.ball(m, CFrame.new(0, 11.5, 0), 14, green, { Name = "Body", Reflectance = 0.05 })
@@ -333,9 +357,15 @@ local function mascot(parent: any)
 		local normal = (pos - Vector3.new(0, center, 0)).Unit
 		-- lookAt turns the segment to face outwards (which mirrors its X axis,
 		-- hence the negative tilt).
-		B.box(m, CFrame.lookAt(pos, pos + normal) * CFrame.Angles(0, 0, math.rad(-i * 14)), Vector3.new(0.8, 0.35, 0.3), P.Darker, {
-			Name = "Smile",
-		})
+		B.box(
+			m,
+			CFrame.lookAt(pos, pos + normal) * CFrame.Angles(0, 0, math.rad(-i * 14)),
+			Vector3.new(0.8, 0.35, 0.3),
+			P.Darker,
+			{
+				Name = "Smile",
+			}
+		)
 	end
 	B.light(body, green, 30, 1)
 	B.particles(body, { Rate = 4, Color = P.Slime, SizeStart = 0.8, SpeedMin = 1, SpeedMax = 2, Spread = 180 })
@@ -384,7 +414,13 @@ function World.BuildMap(): any
 			B.box(hub, frame, Vector3.new(7, 0.6, 2.2), P.Wood, { Name = "Bench" })
 			B.box(hub, frame * CFrame.new(0, 1.3, 1), Vector3.new(7, 2, 0.5), P.Wood, { Name = "BenchBack" })
 			for _, side in { -1, 1 } do
-				B.box(hub, frame * CFrame.new(side * 3, -0.8, 0), Vector3.new(0.6, 1.6, 2), P.Dark, { Name = "BenchLeg" })
+				B.box(
+					hub,
+					frame * CFrame.new(side * 3, -0.8, 0),
+					Vector3.new(0.6, 1.6, 2),
+					P.Dark,
+					{ Name = "BenchLeg" }
+				)
 			end
 		end
 	end

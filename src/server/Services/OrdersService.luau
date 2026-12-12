@@ -48,7 +48,13 @@ end
 -- arranges its top-up: cash worked out from the income is topped up if
 -- Roblox says later that the player owns a pass that raises it (as for the
 -- other rewards). `basis`: the Logic.ReturnBasis it was worked out from.
-local function paid(player: Player, data: Logic.PlayerData, basis: Logic.PlayerData, reward: Logic.Reward, label: string)
+local function paid(
+	player: Player,
+	data: Logic.PlayerData,
+	basis: Logic.PlayerData,
+	reward: Logic.Reward,
+	label: string
+)
 	Analytics.OrderClaimed(player, data, label, reward.Cash)
 	local size = reward.Size
 	if size and size.IncomeMinutes and reward.Cash > 0 then
@@ -61,7 +67,10 @@ local function paid(player: Player, data: Logic.PlayerData, basis: Logic.PlayerD
 				return Logic.ReturnReward(size, rate, rebirths)
 			end,
 			Label = "your order reward",
-			Report = { Transaction = "Gameplay", Sku = if string.sub(label, 1, 5) == "Daily" then "DailyOrder" else "Order" },
+			Report = {
+				Transaction = "Gameplay",
+				Sku = if string.sub(label, 1, 5) == "Daily" then "DailyOrder" else "Order",
+			},
 		})
 	end
 end
@@ -88,7 +97,11 @@ local function roll(player: Player, data: Logic.PlayerData): boolean
 		total.Cash += order.Reward.Cash
 		total.BoostSeconds += order.Reward.BoostSeconds
 	end
-	TycoonService.Notify(player, "New daily orders are here! Yesterday's finished orders paid " .. describe(total) .. ".", "reward")
+	TycoonService.Notify(
+		player,
+		"New daily orders are here! Yesterday's finished orders paid " .. describe(total) .. ".",
+		"reward"
+	)
 	return true
 end
 

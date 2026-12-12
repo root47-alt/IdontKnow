@@ -74,11 +74,7 @@ end
 -- Roblox calls small that is mainly used by touch (or a gamepad).
 local function isSmallTouchScreen(): boolean
 	local camera = Workspace.CurrentCamera
-	if
-		UserInputService.TouchEnabled
-		and camera
-		and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500)
-	then
+	if UserInputService.TouchEnabled and camera and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 500) then
 		return true
 	end
 	local ok, small = pcall(function()
@@ -127,10 +123,13 @@ local function sizeMenu()
 		menuColumns = if chatBottom(height) + tall <= bottom then 2 else 3
 	end
 	local rows = math.max(1, math.ceil(shown / menuColumns))
-	menu.Size = UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
+	menu.Size =
+		UDim2.fromOffset(menuColumns * (MENU_CELL + MENU_GAP) - MENU_GAP, rows * (MENU_CELL + MENU_GAP) - MENU_GAP)
 	menuLayout.FillDirectionMaxCells = menuColumns
 	-- Windows open beside a menu on the left, not over it.
-	Components.ReserveLeft(if menuTopRight then 0 else menu.Position.X.Offset + menu.Size.X.Offset * Components.CurrentScale())
+	Components.ReserveLeft(
+		if menuTopRight then 0 else menu.Position.X.Offset + menu.Size.X.Offset * Components.CurrentScale()
+	)
 	layoutChanged:Fire()
 end
 

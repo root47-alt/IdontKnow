@@ -194,7 +194,9 @@ local function colorButtons()
 			end
 			local priceLabel = button:FindFirstChild("Price", true)
 			if priceLabel and priceLabel:IsA("TextLabel") then
-				priceLabel.TextColor3 = if affordable then Color3.fromRGB(120, 255, 140) else Color3.fromRGB(255, 120, 120)
+				priceLabel.TextColor3 = if affordable
+					then Color3.fromRGB(120, 255, 140)
+					else Color3.fromRGB(255, 120, 120)
 			end
 		end
 	end

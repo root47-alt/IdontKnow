@@ -530,45 +530,46 @@ function Notify.Start()
 	end)
 	-- The Night Shift line shows at most once a visit.
 	local nightShiftOffered = false
-	Net.Event("OfflineEarnings").OnClientEvent:Connect(function(amount: number, seconds: number, withNightShift: number?)
-		local where = if player:GetAttribute("Pass_AutoCollect")
-			then "It's already in your wallet!"
-			else "It's waiting for you at your collector!"
-		local body = string.format(
-			"Your factory made %s while you were away (%s).\n%s",
-			Format.Money(amount),
-			Format.Time(seconds),
-			where
-		)
-		-- The server sends what Night Shift would have paid only for players
-		-- who don't own it and are past their first minutes in the game.
-		local extra: PopupExtra? = nil
-		local openShop = Hud.OpenShop
-		if
-			not nightShiftOffered
-			and openShop
-			and type(withNightShift) == "number"
-			and withNightShift > amount
-			and player:GetAttribute("Pass_NightShift") ~= true
-		then
-			nightShiftOffered = true
-			body ..= "\nWith Night Shift this would have been " .. Format.Money(withNightShift) .. "."
-			extra = {
-				Text = "🌙 See Night Shift",
-				OnClick = function()
-					openShop("NightShift")
-				end,
-			}
-		end
-		-- Not over a window that opened by itself (the daily reward, as the
-		-- save loaded): its controller closes that one here, and brings it
-		-- back when this is closed. A window the player opened stays.
-		local before = Notify.BeforeWelcome
-		if before then
-			before()
-		end
-		Notify.Popup("Welcome back!", body, "Let's go!", extra)
-	end)
+	Net.Event("OfflineEarnings").OnClientEvent
+		:Connect(function(amount: number, seconds: number, withNightShift: number?)
+			local where = if player:GetAttribute("Pass_AutoCollect")
+				then "It's already in your wallet!"
+				else "It's waiting for you at your collector!"
+			local body = string.format(
+				"Your factory made %s while you were away (%s).\n%s",
+				Format.Money(amount),
+				Format.Time(seconds),
+				where
+			)
+			-- The server sends what Night Shift would have paid only for players
+			-- who don't own it and are past their first minutes in the game.
+			local extra: PopupExtra? = nil
+			local openShop = Hud.OpenShop
+			if
+				not nightShiftOffered
+				and openShop
+				and type(withNightShift) == "number"
+				and withNightShift > amount
+				and player:GetAttribute("Pass_NightShift") ~= true
+			then
+				nightShiftOffered = true
+				body ..= "\nWith Night Shift this would have been " .. Format.Money(withNightShift) .. "."
+				extra = {
+					Text = "🌙 See Night Shift",
+					OnClick = function()
+						openShop("NightShift")
+					end,
+				}
+			end
+			-- Not over a window that opened by itself (the daily reward, as the
+			-- save loaded): its controller closes that one here, and brings it
+			-- back when this is closed. A window the player opened stays.
+			local before = Notify.BeforeWelcome
+			if before then
+				before()
+			end
+			Notify.Popup("Welcome back!", body, "Let's go!", extra)
+		end)
 	Net.Event("Rebirthed").OnClientEvent:Connect(function(who: Player, rebirths: number)
 		if who == player then
 			Notify.Celebrate("REBIRTH " .. tostring(rebirths) .. "!", "Your factory earns more cash forever!")

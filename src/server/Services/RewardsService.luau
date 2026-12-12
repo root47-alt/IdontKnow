@@ -27,7 +27,7 @@ do
 		warn(
 			"[RewardsService] ServerScriptService > Server > Codes has a mistake in it, so NO codes work until it is fixed (the rest of the game is fine): "
 				.. tostring(list)
-				.. "  Tip: a code that starts with a digit is written with brackets and quotes, like [\"1000VISITS\"] = { ... }."
+				.. '  Tip: a code that starts with a digit is written with brackets and quotes, like ["1000VISITS"] = { ... }.'
 		)
 	else
 		local problems

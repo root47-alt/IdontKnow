@@ -191,7 +191,9 @@ end
 
 local function findText(root: any, pattern: string, className: string?): any
 	for _, d in root:GetDescendants() do
-		if (className == nil or d:IsA(className)) and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then
+		if
+			(className == nil or d:IsA(className)) and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox"))
+		then
 			if string.find(d.Text, pattern) then
 				return d
 			end
@@ -360,7 +362,8 @@ local function report(name: string)
 	expect(#errors == 0, name .. ": scripts raised " .. #errors .. " error(s)")
 	-- Analytics stays inside what Roblox takes and shows: past the limits it
 	-- drops events, or lumps them together as "Other".
-	local seen: { [string]: { [string]: boolean } } = { Currency = {}, Transaction = {}, Sku = {}, Event = {}, Field = {} }
+	local seen: { [string]: { [string]: boolean } } =
+		{ Currency = {}, Transaction = {}, Sku = {}, Event = {}, Field = {} }
 	local counts: { [string]: number } = { Currency = 0, Transaction = 0, Sku = 0, Event = 0, Field = 0 }
 	local function note(kind: string, value: any)
 		if value ~= nil and not seen[kind][value] then
@@ -384,9 +387,16 @@ local function report(name: string)
 	end
 	expect(Runtime.AnalyticsOverLimit == 0, name .. ": analytics keeps under 120 + 20 x players events a minute")
 	-- (Roblox takes events while a player leaves, but doesn't say it does after.)
-	expect(afterLeaving == 0, name .. ": analytics sends nothing after a player has left (" .. afterLeaving .. " events)")
 	expect(
-		counts.Currency <= 5 and counts.Transaction <= 20 and counts.Sku <= 100 and counts.Event <= 100 and counts.Field <= 8000,
+		afterLeaving == 0,
+		name .. ": analytics sends nothing after a player has left (" .. afterLeaving .. " events)"
+	)
+	expect(
+		counts.Currency <= 5
+			and counts.Transaction <= 20
+			and counts.Sku <= 100
+			and counts.Event <= 100
+			and counts.Field <= 8000,
 		string.format(
 			"%s: analytics keeps to 5 currencies (%d), 20 transaction types (%d), 100 SKUs (%d), 100 custom events (%d), 8000 field values (%d)",
 			name,
@@ -429,7 +439,10 @@ scenario("basic", function()
 	expect(button(alice, "A_Dropper1") ~= nil, "free dropper button is shown")
 	expect(gui(alice):FindFirstChild("HUD") ~= nil, "HUD is created")
 	local leaderstats = alice:FindFirstChild("leaderstats")
-	expect(leaderstats and leaderstats:FindFirstChild("Cash") and leaderstats:FindFirstChild("Rebirths"), "leaderstats exist")
+	expect(
+		leaderstats and leaderstats:FindFirstChild("Cash") and leaderstats:FindFirstChild("Rebirths"),
+		"leaderstats exist"
+	)
 	local sign = plotOf(alice):FindFirstChild("OwnerLabel", true)
 	expect(sign and string.find(sign.Text, "Alice", 1, true), "plot sign shows the owner")
 	local root = alice.Character and alice.Character.PrimaryPart
@@ -474,7 +487,10 @@ scenario("basic", function()
 	translates("an item's price", pad and pad:FindFirstChild("Price", true), false)
 	translates("a name tag's name", nameTag and nameTag:FindFirstChild("PlayerName"), false)
 	translates("a name tag's title", nameTag and nameTag:FindFirstChild("Info"), true)
-	expect(#wrong == 0, "automatic translation skips names, cash amounts and times only (wrong: " .. table.concat(wrong, ", ") .. ")")
+	expect(
+		#wrong == 0,
+		"automatic translation skips names, cash amounts and times only (wrong: " .. table.concat(wrong, ", ") .. ")"
+	)
 
 	-- Income piles up on the plot until collected.
 	Runtime.Advance(20)
@@ -562,7 +578,10 @@ scenario("basic", function()
 	local firstGift = giftButton(1)
 	expect(firstGift and firstGift.Text == "OPEN!", "the first gift is open after a few minutes of play")
 	local lastGift = giftButton(#Config.Gifts)
-	expect(lastGift and string.find(lastGift.Text, "^%d+:%d%d$"), "a later gift counts down: " .. tostring(lastGift and lastGift.Text))
+	expect(
+		lastGift and string.find(lastGift.Text, "^%d+:%d%d$"),
+		"a later gift counts down: " .. tostring(lastGift and lastGift.Text)
+	)
 	-- Worth half a minute of what the factory makes, with a running 2x boost
 	-- left out. (The Income attribute includes the boost.)
 	local services = Runtime.Game().ServerScriptService.Server.Services
@@ -590,7 +609,11 @@ scenario("basic", function()
 	end, 5)
 	expect(
 		giftValue > giftFloor and math.abs(giftPaid - giftValue) <= 1,
-		string.format("opening a gift pays its share of the income, without the 2x boost (%d, expected %d)", giftPaid, giftValue)
+		string.format(
+			"opening a gift pays its share of the income, without the 2x boost (%d, expected %d)",
+			giftPaid,
+			giftValue
+		)
 	)
 	expect(
 		giftLabel and giftLabel.Text == aliceFormat.Money(giftValue) and giftLabel.AutoLocalize == false,
@@ -603,7 +626,10 @@ scenario("basic", function()
 	local okEarly, earlyMessage = claimGift.OnServerInvoke(alice, #Config.Gifts)
 	Runtime.Advance(0.5)
 	expect(okAgain == false and string.find(againMessage, "already", 1, true), "a gift can't be opened twice")
-	expect(okEarly == false and string.find(earlyMessage, "Keep playing", 1, true), "a gift can't be opened before its time")
+	expect(
+		okEarly == false and string.find(earlyMessage, "Keep playing", 1, true),
+		"a gift can't be opened before its time"
+	)
 	for _, bad in { 0, 1.5, "1", 99 } do
 		local okBad = claimGift.OnServerInvoke(alice, bad :: any)
 		Runtime.Advance(0.5)
@@ -673,14 +699,20 @@ scenario("basic", function()
 	Runtime.Advance(0.5)
 	local invite = Runtime.Prompts[#Runtime.Prompts]
 	expect(
-		invite and invite.Kind == "Invite" and invite.Player == alice and string.find(invite.Message or "", "+10% cash", 1, true),
+		invite
+			and invite.Kind == "Invite"
+			and invite.Player == alice
+			and string.find(invite.Message or "", "+10% cash", 1, true),
 		"the Invite button opens the invite prompt, with the friend bonus in its message"
 	)
 	Runtime.CanInvite = false
 	local promptCount = #Runtime.Prompts
 	Runtime.Click(menuButton(alice, "Invite"))
 	Runtime.Advance(0.5)
-	expect(#Runtime.Prompts == promptCount and toastShown(alice, "Invites aren't available"), "where invites can't be sent, the player is told")
+	expect(
+		#Runtime.Prompts == promptCount and toastShown(alice, "Invites aren't available"),
+		"where invites can't be sent, the player is told"
+	)
 	Runtime.CanInvite = true
 
 	-- Video ads need their reward product's Id, so as shipped there's no video
@@ -716,14 +748,21 @@ scenario("basic", function()
 	-- Everything she did reached Roblox's analytics.
 	local aliceFunnel = funnelOf(alice)
 	expect(
-		aliceFunnel == "1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader, 6 Opened conveyor 2",
+		aliceFunnel
+			== "1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader, 6 Opened conveyor 2",
 		"a new player's first steps are reported once each: " .. aliceFunnel
 	)
 	expect(funnelOf(bob) == "1 Joined", "and so is someone who only joins")
 	local flows, earned, spent = cashFlowsOf(alice)
 	expect(
 		math.abs(earned - spent - aliceCash) < 1,
-		string.format("every dollar in and out is reported: %d in - %d out = %d left (%d)", earned, spent, earned - spent, aliceCash)
+		string.format(
+			"every dollar in and out is reported: %d in - %d out = %d left (%d)",
+			earned,
+			spent,
+			earned - spent,
+			aliceCash
+		)
 	)
 	expect(
 		(flows["+TimedReward/DailyReward"] or 0) >= aliceLogic.DailyCash(1, 0, 0)
@@ -749,12 +788,19 @@ scenario("basic", function()
 	local again = Runtime.AddPlayer({ Name = "Alice", UserId = aliceId, Client = true })
 	Runtime.Advance(8)
 	expect(again:GetAttribute("DataLoaded") == true, "save loads again on rejoin")
-	expect(again:GetAttribute("GiftsClaimed") == "" and (again:GetAttribute("GiftsPlayed") or 99) < 10, "free gifts start again on rejoin")
+	expect(
+		again:GetAttribute("GiftsClaimed") == "" and (again:GetAttribute("GiftsPlayed") or 99) < 10,
+		"free gifts start again on rejoin"
+	)
 	expect(again:GetAttribute("Rebirths") == rebirthsBefore, "rebirths are kept")
 	expect(#plotOf(again).Items:GetChildren() == ownedCount, "the whole factory is rebuilt on rejoin")
 	expect(#remotesTo(again, "OfflineEarnings") >= 1, "offline earnings are paid after an hour away")
-	expect(findText(gui(again), "while you were away") ~= nil or findText(gui(again), "offline") ~= nil
-		or findText(gui(again), "Welcome back") ~= nil, "the player sees an offline earnings message")
+	expect(
+		findText(gui(again), "while you were away") ~= nil
+			or findText(gui(again), "offline") ~= nil
+			or findText(gui(again), "Welcome back") ~= nil,
+		"the player sees an offline earnings message"
+	)
 	-- She collects them: analytics reports them once, as she collects them
 	-- (not as they go into her factory's bank).
 	local offlinePaid = remotesTo(again, "OfflineEarnings")[1]
@@ -766,7 +812,8 @@ scenario("basic", function()
 	-- as a new player.
 	local stores = Runtime.DataStores.Stores
 	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
-	stores[SAVE_STORE]["Player_3101"] = { Data = { Cash = 100, Owned = { A_Dropper1 = true }, Funnel = 7, Stats = { Joins = 1 } } }
+	stores[SAVE_STORE]["Player_3101"] =
+		{ Data = { Cash = 100, Owned = { A_Dropper1 = true }, Funnel = 7, Stats = { Joins = 1 } } }
 	stores[SAVE_STORE]["Player_3102"] = { Data = { Cash = 100, Owned = { A_Dropper1 = true }, Stats = { Joins = 3 } } }
 	local carla = Runtime.AddPlayer({ Name = "Carla", UserId = 3101 })
 	local vera = Runtime.AddPlayer({ Name = "Vera", UserId = 3102 })
@@ -776,7 +823,11 @@ scenario("basic", function()
 	expect(hasItem(carla, "A_Dropper2") and hasItem(vera, "A_Dropper2"), "(Carla and Vera buy a dropper)")
 	expect(
 		funnelOf(carla) == "4 Bought an item" and funnelOf(vera) == "",
-		string.format("the funnel goes on from visit to visit, for new players only (%q, %q)", funnelOf(carla), funnelOf(vera))
+		string.format(
+			"the funnel goes on from visit to visit, for new players only (%q, %q)",
+			funnelOf(carla),
+			funnelOf(vera)
+		)
 	)
 
 	-- Server shutdown saves everyone.
@@ -988,12 +1039,17 @@ scenario("first_minute", function()
 				end
 				local bank = plotOf(player):GetAttribute("Bank") or 0
 				if cash(player) + bank < cheapest - 0.01 then
-					table.insert(run.PadForNothing, string.format("%.1fs $%.0f + $%.0f < $%.0f", now, cash(player), bank, cheapest))
+					table.insert(
+						run.PadForNothing,
+						string.format("%.1fs $%.0f + $%.0f < $%.0f", now, cash(player), bank, cheapest)
+					)
 				end
 			end
 			if Runtime.Now() - lastAction >= 1 then
 				local stripNow2 = gui(player).HUD:FindFirstChild("Goals")
-				if not beamOnly and (showing == "Claim" or (showing and stripNow2:GetAttribute("Claimable") == true)) then
+				if
+					not beamOnly and (showing == "Claim" or (showing and stripNow2:GetAttribute("Claimable") == true))
+				then
 					run.Claims += 1
 				end
 				if act(player, claimDaily, beamOnly) then
@@ -1031,27 +1087,42 @@ scenario("first_minute", function()
 	)
 	expect(
 		seen.Wait and string.find(seen.Wait, "^Next: [%a ]+ %$%d+ | Ready in %d+s") and #run.BadWait == 0,
-		"and, every time there is a wait, what comes next and when: " .. tostring(seen.Wait) .. " " .. table.concat(run.BadWait, "; ")
+		"and, every time there is a wait, what comes next and when: "
+			.. tostring(seen.Wait)
+			.. " "
+			.. table.concat(run.BadWait, "; ")
 	)
 	expect(
 		#run.Backwards == 0,
-		"the strip never flips back from \"collect\" to \"wait\" (" .. table.concat(run.Backwards, "; ") .. ")"
+		'the strip never flips back from "collect" to "wait" (' .. table.concat(run.Backwards, "; ") .. ")"
 	)
 	expect(
 		#run.PadForNothing == 0,
-		"she is only sent to the collect pad when that pays for what is next (" .. table.concat(run.PadForNothing, "; ") .. ")"
+		"she is only sent to the collect pad when that pays for what is next ("
+			.. table.concat(run.PadForNothing, "; ")
+			.. ")"
 	)
 	expect(
 		run.Changes <= 3 * built(alice) + 3,
-		string.format("the strip changes what it asks for about three times a build (%d changes, %d builds)", run.Changes, built(alice))
+		string.format(
+			"the strip changes what it asks for about three times a build (%d changes, %d builds)",
+			run.Changes,
+			built(alice)
+		)
 	)
 	expect(
 		run.BadgeShown and not run.ClaimHidInstruction,
 		"an order to claim shows as a badge beside the instruction, never in its place"
 	)
-	expect(#run.WrongTarget == 0, "the guide beam points at what the strip names (" .. table.concat(run.WrongTarget, "; ") .. ")")
+	expect(
+		#run.WrongTarget == 0,
+		"the guide beam points at what the strip names (" .. table.concat(run.WrongTarget, "; ") .. ")"
+	)
 	expect(run.BeamAtPad, "with nothing affordable and cash on the plot, the beam points at the collect pad")
-	expect(run.WorstGap <= 5, string.format("she is never more than 5 s without a target or an instruction (%.1fs)", run.WorstGap))
+	expect(
+		run.WorstGap <= 5,
+		string.format("she is never more than 5 s without a target or an instruction (%.1fs)", run.WorstGap)
+	)
 	expect(run.BuiltAt30 >= 3, string.format("following them she has built 3 things within 30 s (%d)", run.BuiltAt30))
 	expect(
 		run.FirstBuild and run.DailyOpened and not run.DailyBeforeBuild and run.DailyOpened - run.FirstBuild <= 2.5,
@@ -1073,7 +1144,10 @@ scenario("first_minute", function()
 	expect(hasItem(alice, "A_Upgrader2"), "following the guide she owns the Glitter Infuser within minutes")
 	expect(rebirthBar.Visible, "then the rebirth bar comes back")
 	local strip, showing, text = goalsStrip(alice)
-	expect(showing == "Order" or showing == "Claim", "and the strip shows a factory order: " .. tostring(showing) .. " " .. text)
+	expect(
+		showing == "Order" or showing == "Claim",
+		"and the strip shows a factory order: " .. tostring(showing) .. " " .. text
+	)
 
 	-- The strip on a computer sits under the rebirth bar and notices start below it.
 	local s = strip.AutoScale.Scale
@@ -1082,13 +1156,24 @@ scenario("first_minute", function()
 	local stripTop = strip.Position.Y.Offset
 	local stripBottom = stripTop + strip.Size.Y.Offset * s
 	expect(
-		strip.Position.X.Scale == 0.5 and strip.AnchorPoint.X == 0.5 and stripTop >= barBottom and stripTop - barBottom < 20,
-		string.format("on a computer the strip sits just under the rebirth bar (bar to %.0f, strip from %.0f)", barBottom, stripTop)
+		strip.Position.X.Scale == 0.5
+			and strip.AnchorPoint.X == 0.5
+			and stripTop >= barBottom
+			and stripTop - barBottom < 20,
+		string.format(
+			"on a computer the strip sits just under the rebirth bar (bar to %.0f, strip from %.0f)",
+			barBottom,
+			stripTop
+		)
 	)
 	local announcements = gui(alice).Notifications.Announcements
 	expect(
 		announcements.Position.Y.Offset >= stripBottom,
-		string.format("announcements start below the strip (%.0f, strip to %.0f)", announcements.Position.Y.Offset, stripBottom)
+		string.format(
+			"announcements start below the strip (%.0f, strip to %.0f)",
+			announcements.Position.Y.Offset,
+			stripBottom
+		)
 	)
 
 	-- Tapping the strip with nothing to claim opens the window with every order.
@@ -1109,13 +1194,20 @@ scenario("first_minute", function()
 	local chainNumber = chainRow and chainRow:FindFirstChild("Number")
 	expect(
 		chainTitle and chainNumber and string.find(chainNumber.Text, "^%d+%.$") and string.find(chainTitle.Text, "^%a"),
-		"which lists the current order: " .. tostring(chainNumber and chainNumber.Text) .. " " .. tostring(chainTitle and chainTitle.Text)
+		"which lists the current order: "
+			.. tostring(chainNumber and chainNumber.Text)
+			.. " "
+			.. tostring(chainTitle and chainTitle.Text)
 	)
 	-- Counters are kept away from the automatic translation, in labels of
 	-- their own: the words beside them are the same for every player.
 	local chainCount = chainRow and chainRow:FindFirstChild("Progress", true)
 	expect(
-		chainNumber and chainNumber.AutoLocalize == false and chainCount and chainCount.AutoLocalize == false and chainTitle.AutoLocalize ~= false,
+		chainNumber
+			and chainNumber.AutoLocalize == false
+			and chainCount
+			and chainCount.AutoLocalize == false
+			and chainTitle.AutoLocalize ~= false,
 		"the order's number and its counter are not translated, its title is"
 	)
 	local header = window and window:FindFirstChild("DailyHeader", true)
@@ -1157,9 +1249,22 @@ scenario("first_minute", function()
 	-- still get her going.
 	local bea = Runtime.AddPlayer({ Name = "Bea", Client = true })
 	local beaRun = firstMinute(bea, false)
-	expect(beaRun.BuiltAt30 >= 2 and built(bea) >= 3, string.format("without the daily reward she builds %d things in 30 s and %d in a minute", beaRun.BuiltAt30, built(bea)))
-	expect(beaRun.WorstGap <= 5, string.format("and is never more than 5 s without a target or an instruction (%.1fs)", beaRun.WorstGap))
-	expect(bea:GetAttribute("DailyReady") == true and menuButton(bea, "Daily").Badge.Visible, "the daily reward keeps its \"!\" for later")
+	expect(
+		beaRun.BuiltAt30 >= 2 and built(bea) >= 3,
+		string.format(
+			"without the daily reward she builds %d things in 30 s and %d in a minute",
+			beaRun.BuiltAt30,
+			built(bea)
+		)
+	)
+	expect(
+		beaRun.WorstGap <= 5,
+		string.format("and is never more than 5 s without a target or an instruction (%.1fs)", beaRun.WorstGap)
+	)
+	expect(
+		bea:GetAttribute("DailyReady") == true and menuButton(bea, "Daily").Badge.Visible,
+		'the daily reward keeps its "!" for later'
+	)
 	expect(#beaRun.Backwards == 0 and #beaRun.PadForNothing == 0, "nor sent to the pad for nothing, or back and forth")
 	Runtime.RemovePlayer(bea)
 	Runtime.Advance(3)
@@ -1177,7 +1282,9 @@ scenario("first_minute", function()
 	expect(built(cleo) >= 3, string.format("following only the beam she builds 3 things in a minute (%d)", built(cleo)))
 	expect(
 		#cleoRun.PadForNothing == 0 and cleoRun.BeamAtPad,
-		"the beam takes her to the pad when the cash there pays for the next machine (" .. table.concat(cleoRun.PadForNothing, "; ") .. ")"
+		"the beam takes her to the pad when the cash there pays for the next machine ("
+			.. table.concat(cleoRun.PadForNothing, "; ")
+			.. ")"
 	)
 	noUnexpectedWarnings("first_minute")
 	report("first_minute")
@@ -1224,11 +1331,14 @@ scenario("orders", function()
 	Runtime.Advance(0.5)
 	local shop, daily = panel(alice, "Shop"), panel(alice, "Daily")
 	local ok, message = claim(alice, 0)
-	expect(ok == false and string.find(message, "isn't done"), "an order that isn't done can't be claimed: " .. tostring(message))
+	expect(
+		ok == false and string.find(message, "isn't done"),
+		"an order that isn't done can't be claimed: " .. tostring(message)
+	)
 	touchButton(alice, "A_Dropper1")
 	Runtime.Advance(4)
 	expect(shop.Visible and not daily.Visible, "the daily window doesn't open over another window")
-	expect(menuButton(alice, "Daily").Badge.Visible, "its menu button shows the \"!\" instead")
+	expect(menuButton(alice, "Daily").Badge.Visible, 'its menu button shows the "!" instead')
 	Runtime.Click(shop:FindFirstChild("Close", true))
 	Runtime.Advance(8)
 	expect(not daily.Visible, "and it doesn't pop up later either")
@@ -1251,7 +1361,10 @@ scenario("orders", function()
 	expect(ok == false and message == "Slow down!", "claims are rate limited")
 	Runtime.Advance(0.4)
 	ok = claim(alice, 0)
-	expect(ok == false and cash(alice) == 10 and view(alice)[1].Key == "2", "a second claim pays nothing: order 2 isn't done")
+	expect(
+		ok == false and cash(alice) == 10 and view(alice)[1].Key == "2",
+		"a second claim pays nothing: order 2 isn't done"
+	)
 
 	-- Order 2 counts a real collect; order 3 and 4 the machines she owns.
 	Runtime.Advance(3)
@@ -1270,7 +1383,10 @@ scenario("orders", function()
 
 	-- Order 5 pays cash: some seconds of income, at least $40.
 	local entry = view(alice)[1]
-	expect(entry.Key == "5" and entry.Goal == 500 and entry.Progress > 0 and entry.Progress < 500, "order 5 follows the cash earned so far")
+	expect(
+		entry.Key == "5" and entry.Goal == 500 and entry.Progress > 0 and entry.Progress < 500,
+		"order 5 follows the cash earned so far"
+	)
 	onServer(alice, function(data)
 		data.TotalEarned = 500
 	end)
@@ -1313,12 +1429,19 @@ scenario("orders", function()
 	end)
 	local entries = view(alice)
 	expect(
-		#entries == 5 and entries[2].Slot == 1 and entries[4].Slot == 3 and entries[5].Key == "Bonus" and entries[5].Goal == 3,
+		#entries == 5
+			and entries[2].Slot == 1
+			and entries[4].Slot == 3
+			and entries[5].Key == "Bonus"
+			and entries[5].Goal == 3,
 		"after it there are three daily orders and their bonus: " .. tostring(alice:GetAttribute("Orders"))
 	)
 	local zero = true
 	for slot = 1, 3 do
-		zero = zero and entries[slot + 1].Progress == 0 and entries[slot + 1].Goal >= 1 and not entries[slot + 1].Claimed
+		zero = zero
+			and entries[slot + 1].Progress == 0
+			and entries[slot + 1].Goal >= 1
+			and not entries[slot + 1].Claimed
 	end
 	expect(zero, "each starts from zero")
 	Runtime.Advance(0.4)
@@ -1383,7 +1506,10 @@ scenario("orders", function()
 	ok = claim(alice, 4)
 	expect(ok == false and cash(alice) - before < bonus + 100, "once")
 	entries = view(alice)
-	expect(entries[2].Claimed and entries[3].Claimed and entries[4].Claimed and entries[5].Claimed, "the client is told they are claimed")
+	expect(
+		entries[2].Claimed and entries[3].Claimed and entries[4].Claimed and entries[5].Claimed,
+		"the client is told they are claimed"
+	)
 
 	-- The next day (UTC): new orders, nothing carried over.
 	onServer(alice, function(data)
@@ -1395,7 +1521,10 @@ scenario("orders", function()
 		-- (A moment of income and play time has passed since.)
 		fresh = fresh and entries[slot + 1].Progress < 0.05 * entries[slot + 1].Goal and not entries[slot + 1].Claimed
 	end
-	expect(fresh and not entries[5].Claimed and entries[5].Progress == 0, "a new day brings three new orders: " .. tostring(alice:GetAttribute("Orders")))
+	expect(
+		fresh and not entries[5].Claimed and entries[5].Progress == 0,
+		"a new day brings three new orders: " .. tostring(alice:GetAttribute("Orders"))
+	)
 	-- The strip goes for whatever is closest to done.
 	local _, showing, text = goalsStrip(alice)
 	expect(showing == "Order" or showing == "Claim", "the strip shows an order: " .. tostring(showing) .. " " .. text)
@@ -1414,7 +1543,10 @@ scenario("orders", function()
 	Runtime.Advance(1.2)
 	local header = window:FindFirstChild("DailyHeader", true)
 	expect(
-		window.Visible and window:FindFirstChild("Daily3", true).Visible and window:FindFirstChild("Bonus", true).Visible and string.find(header.Text, "New ones in %d+h %d+m"),
+		window.Visible
+			and window:FindFirstChild("Daily3", true).Visible
+			and window:FindFirstChild("Bonus", true).Visible
+			and string.find(header.Text, "New ones in %d+h %d+m"),
 		"the window lists today's orders and when new ones come: " .. header.Text
 	)
 	-- The strip keeps the counter apart from the words: the counter isn't
@@ -1425,7 +1557,10 @@ scenario("orders", function()
 		"the strip's counter is a label of its own that isn't translated: " .. tostring(count and count.Text)
 	)
 	expect(
-		stripReward and stripReward.Visible and stripReward.AutoLocalize ~= false and not string.find(stripReward.Text, "/", 1, true),
+		stripReward
+			and stripReward.Visible
+			and stripReward.AutoLocalize ~= false
+			and not string.find(stripReward.Text, "/", 1, true),
 		"the reward beside it is: " .. tostring(stripReward and stripReward.Text)
 	)
 	local counters = true
@@ -1450,8 +1585,11 @@ scenario("orders", function()
 	-- The strip offers the same claim, in words that fit a mouse and a finger.
 	_, showing, text = goalsStrip(alice)
 	expect(
-		showing == "Claim" and string.find(text, "Claim: ", 1, true) and not string.find(string.lower(text), "tap") and not string.find(string.lower(text), "click"),
-		"the strip says \"Claim\", not \"tap\" or \"click\": " .. text
+		showing == "Claim"
+			and string.find(text, "Claim: ", 1, true)
+			and not string.find(string.lower(text), "tap")
+			and not string.find(string.lower(text), "click"),
+		'the strip says "Claim", not "tap" or "click": ' .. text
 	)
 	Runtime.Click(row.Claim)
 	Runtime.Advance(1)
@@ -1462,7 +1600,9 @@ scenario("orders", function()
 	expect(toastShown(alice, "Order done:"), "and a toast says what it paid")
 	-- The same reward is written the same way before and after.
 	expect(
-		if string.find(promised, "2x cash", 1, true) then toastShown(alice, "Order done: " .. promised .. "!") else toastShown(alice, "Order done: %$"),
+		if string.find(promised, "2x cash", 1, true)
+			then toastShown(alice, "Order done: " .. promised .. "!")
+			else toastShown(alice, "Order done: %$"),
 		"in the words the order promised: " .. promised
 	)
 	Runtime.Click(window:FindFirstChild("Close", true))
@@ -1480,7 +1620,15 @@ scenario("orders", function()
 	local saved = savedData(alice.UserId)
 	local o = saved and saved.Data.Orders
 	expect(
-		o and tostring(o.Index) == index and o.Collects >= 1 and o.Gifts >= 1 and #o.Picks == 3 and o.Claimed[1] == true and o.Claimed[2] == false and o.Bonus == true and o.Income > 1e9,
+		o
+			and tostring(o.Index) == index
+			and o.Collects >= 1
+			and o.Gifts >= 1
+			and #o.Picks == 3
+			and o.Claimed[1] == true
+			and o.Claimed[2] == false
+			and o.Bonus == true
+			and o.Income > 1e9,
 		"the orders are in the save"
 	)
 	local events = customEventsOf(alice, "OrderClaimed")
@@ -1498,11 +1646,21 @@ scenario("orders", function()
 	local flows, earned, spent = cashFlowsOf(alice)
 	expect(
 		(flows["+Gameplay/Order"] or 0) >= paid and (flows["+Gameplay/DailyOrder"] or 0) >= bonus + bonus2,
-		string.format("cash rewards are reported as cash in (%s, %s)", tostring(flows["+Gameplay/Order"]), tostring(flows["+Gameplay/DailyOrder"]))
+		string.format(
+			"cash rewards are reported as cash in (%s, %s)",
+			tostring(flows["+Gameplay/Order"]),
+			tostring(flows["+Gameplay/DailyOrder"])
+		)
 	)
 	expect(
 		math.abs(earned - spent - (wallet - 200 - 1e7)) < 1,
-		string.format("every dollar in and out is reported: %d in - %d out = %d (wallet %d, of which 200 and 10M from the test)", earned, spent, earned - spent, wallet)
+		string.format(
+			"every dollar in and out is reported: %d in - %d out = %d (wallet %d, of which 200 and 10M from the test)",
+			earned,
+			spent,
+			earned - spent,
+			wallet
+		)
 	)
 
 	-- She comes back with a slow save (longer than the old 6 s timer): the
@@ -1524,10 +1682,16 @@ scenario("orders", function()
 	)
 	before = cash(back)
 	ok, message = claim(back, 4)
-	expect(ok == false and string.find(message, "already") and cash(back) == before, "a second claim of the bonus is refused after a rejoin: " .. tostring(message))
+	expect(
+		ok == false and string.find(message, "already") and cash(back) == before,
+		"a second claim of the bonus is refused after a rejoin: " .. tostring(message)
+	)
 	Runtime.Advance(0.4)
 	ok, message = claim(back, 1)
-	expect(ok == false and string.find(message, "already") and cash(back) == before, "and of the order: " .. tostring(message))
+	expect(
+		ok == false and string.find(message, "already") and cash(back) == before,
+		"and of the order: " .. tostring(message)
+	)
 
 	-- Midnight (UTC) comes with two orders finished and not claimed: they
 	-- are paid, not lost, and she is told.
@@ -1548,7 +1712,12 @@ scenario("orders", function()
 	gained = back:GetAttribute("BoostSeconds") - boost
 	expect(
 		gained > lateBoost - 5 and gained <= lateBoost and (cash(back) > before) == lateCash,
-		string.format("yesterday's finished orders are paid when the new ones come (%.0f s of %d, $%d)", gained, lateBoost, cash(back) - before)
+		string.format(
+			"yesterday's finished orders are paid when the new ones come (%.0f s of %d, $%d)",
+			gained,
+			lateBoost,
+			cash(back) - before
+		)
 	)
 	expect(
 		notified(back, "Yesterday's finished orders paid") == 1 and toastShown(back, "New daily orders are here!"),
@@ -1565,12 +1734,15 @@ scenario("orders", function()
 	onServer(back, function(_data) end)
 	Runtime.Advance(2)
 	expect(
-		cash(back) == before and back:GetAttribute("BoostSeconds") <= boost and notified(back, "Yesterday's finished orders paid") == 1,
+		cash(back) == before
+			and back:GetAttribute("BoostSeconds") <= boost
+			and notified(back, "Yesterday's finished orders paid") == 1,
 		"they are paid once"
 	)
 	local lateEvents = table.concat(customEventsOf(back, "OrderClaimed"), ", ")
 	expect(
-		#customEventsOf(back, "OrderClaimed") == claimsBefore + 2 and string.find(lateEvents, "Daily %a+ = 1, Daily %a+ = 1$"),
+		#customEventsOf(back, "OrderClaimed") == claimsBefore + 2
+			and string.find(lateEvents, "Daily %a+ = 1, Daily %a+ = 1$"),
 		"and reported to analytics like any claim: " .. lateEvents
 	)
 	Runtime.RemovePlayer(back)
@@ -1606,7 +1778,11 @@ scenario("orders", function()
 	Runtime.DataStores.Latency = 0.15
 	expect(
 		loadedAt and openedAt and loadedAt > 6 and openedAt - loadedAt <= 1,
-		string.format("a returning player's daily window opens when the save has loaded, even after 6 s (loaded %.1fs, opened %.1fs)", loadedAt or -1, openedAt or -1)
+		string.format(
+			"a returning player's daily window opens when the save has loaded, even after 6 s (loaded %.1fs, opened %.1fs)",
+			loadedAt or -1,
+			openedAt or -1
+		)
 	)
 	Runtime.RemovePlayer(bobBack)
 	Runtime.Advance(3)
@@ -1628,32 +1804,51 @@ scenario("orders", function()
 	local danaPaid = cash(dana)
 	expect(
 		danaOk == true and danaPaid > (order5.Minimum or 0) and dana:GetAttribute("Pass_DoubleCash") ~= true,
-		string.format("(Dana's cash order paid at the income Roblox has confirmed: %s, $%d)", tostring(danaMessage), danaPaid)
+		string.format(
+			"(Dana's cash order paid at the income Roblox has confirmed: %s, $%d)",
+			tostring(danaMessage),
+			danaPaid
+		)
 	)
 	Runtime.PassOutageUntil = 0
 	Runtime.AdvanceUntil(function()
 		return dana:GetAttribute("Pass_DoubleCash") == true
 	end, 120)
 	Runtime.Advance(1)
-	local danaSize = { IncomeMinutes = order5.IncomeMinutes, Minimum = order5.Minimum, CapShare = Orders.CASH_CAP_SHARE }
+	local danaSize =
+		{ IncomeMinutes = order5.IncomeMinutes, Minimum = order5.Minimum, CapShare = Orders.CASH_CAP_SHARE }
 	local danaFull = Logic.ReturnReward(danaSize, dana:GetAttribute("Income") or 0, 0)
 	expect(
 		danaFull > danaPaid and cash(dana) == danaFull,
-		string.format("an order's cash is topped up for a pass Roblox confirms later (%d, then %d, expected %d)", danaPaid, cash(dana), danaFull)
+		string.format(
+			"an order's cash is topped up for a pass Roblox confirms later (%d, then %d, expected %d)",
+			danaPaid,
+			cash(dana),
+			danaFull
+		)
 	)
 	expect(notified(dana, "for your order reward") == 1, "the top-up is announced once")
 	Runtime.RemovePlayer(dana)
 	Runtime.Advance(0.5)
 	local danaFlows = cashFlowsOf(dana)
 	expect(
-		danaFlows["+Gameplay/Order"] == danaFull and table.concat(customEventsOf(dana, "OrderClaimed"), ", ") == "Order 5 = 1",
-		string.format("analytics: the order and its top-up are reported, the claim once (%s)", tostring(danaFlows["+Gameplay/Order"]))
+		danaFlows["+Gameplay/Order"] == danaFull
+			and table.concat(customEventsOf(dana, "OrderClaimed"), ", ") == "Order 5 = 1",
+		string.format(
+			"analytics: the order and its top-up are reported, the claim once (%s)",
+			tostring(danaFlows["+Gameplay/Order"])
+		)
 	)
 	local _, danaEarned, danaSpent = cashFlowsOf(dana)
 	local danaSaved = savedData(2101).Data.Cash
 	expect(
 		math.abs(danaEarned - danaSpent - danaSaved) < 1,
-		string.format("analytics: every dollar of hers adds up, top-up included (%d in, %d out, %d saved)", danaEarned, danaSpent, danaSaved)
+		string.format(
+			"analytics: every dollar of hers adds up, top-up included (%d in, %d out, %d saved)",
+			danaEarned,
+			danaSpent,
+			danaSaved
+		)
 	)
 	noUnexpectedWarnings("orders")
 	report("orders")
@@ -1736,13 +1931,19 @@ scenario("orders_gifts", function()
 		end, Config.Gifts[index].Minutes * 60 + 30)
 		opened += 1
 	end
-	expect(opened == 6 and RewardsService.GiftsLeft(alice) == 2, "after half an hour two free gifts are left this visit: " .. RewardsService.GiftsLeft(alice))
+	expect(
+		opened == 6 and RewardsService.GiftsLeft(alice) == 2,
+		"after half an hour two free gifts are left this visit: " .. RewardsService.GiftsLeft(alice)
+	)
 	-- Her first rebirth starts the daily orders now, mid-visit.
 	onServer(alice, function(data)
 		data.Rebirths = 1
 	end)
 	expect(#view(alice) == 5, "the daily orders start: " .. keys(alice))
-	expect(not string.find(keys(alice), "Gifts", 1, true), "with two gifts left, none of them asks for three: " .. keys(alice))
+	expect(
+		not string.find(keys(alice), "Gifts", 1, true),
+		"with two gifts left, none of them asks for three: " .. keys(alice)
+	)
 	-- An order from before (an older server's pick) that can't be finished
 	-- is swapped out; the other two stay.
 	local others = ""
@@ -1752,10 +1953,16 @@ scenario("orders_gifts", function()
 	end)
 	local entries = view(alice)
 	expect(
-		#entries == 5 and entries[2].Key ~= "Gifts" and entries[2].Progress < 0.05 * entries[2].Goal and not entries[2].Claimed,
+		#entries == 5
+			and entries[2].Key ~= "Gifts"
+			and entries[2].Progress < 0.05 * entries[2].Goal
+			and not entries[2].Claimed,
 		"an impossible gifts order makes way for another, from zero: " .. keys(alice)
 	)
-	expect(entries[3].Key .. "," .. entries[4].Key == others, "the day's other orders stay as they were: " .. keys(alice) .. " (" .. others .. ")")
+	expect(
+		entries[3].Key .. "," .. entries[4].Key == others,
+		"the day's other orders stay as they were: " .. keys(alice) .. " (" .. others .. ")"
+	)
 	local seen = {}
 	local distinct = true
 	for slot = 1, 3 do
@@ -1788,13 +1995,19 @@ scenario("orders_gifts", function()
 	onServer(back, function(data)
 		giveGiftsOrder(data)
 	end)
-	expect(view(back)[2].Key == "Gifts" and view(back)[2].Goal == 3, "in a new visit a gifts order stays: " .. keys(back))
+	expect(
+		view(back)[2].Key == "Gifts" and view(back)[2].Goal == 3,
+		"in a new visit a gifts order stays: " .. keys(back)
+	)
 	for index = 1, 2 do
 		Runtime.AdvanceUntil(function()
 			return openGift(back, index)
 		end, Config.Gifts[index].Minutes * 60 + 30)
 	end
-	expect(view(back)[2].Key == "Gifts" and view(back)[2].Progress == 2, "and counts the gifts she opens: " .. tostring(back:GetAttribute("Orders")))
+	expect(
+		view(back)[2].Key == "Gifts" and view(back)[2].Progress == 2,
+		"and counts the gifts she opens: " .. tostring(back:GetAttribute("Orders"))
+	)
 	Runtime.AdvanceUntil(function()
 		return openGift(back, 3)
 	end, Config.Gifts[3].Minutes * 60 + 30)
@@ -1859,7 +2072,11 @@ scenario("progression", function()
 		end
 		expect(
 			levels >= 1
-				and math.abs(alice:GetAttribute("Multiplier") / multiplier - (1 + 0.03 * (owned + levels)) / (1 + 0.03 * owned)) < 1e-6,
+				and math.abs(
+						alice:GetAttribute("Multiplier") / multiplier
+							- (1 + 0.03 * (owned + levels)) / (1 + 0.03 * owned)
+					)
+					< 1e-6,
 			string.format("the Goo from rebirth %d buys Richer Slime in the Lab: +3%% cash a level (%d)", r, levels)
 		)
 		Runtime.Click(menuButton(alice, "Lab"))
@@ -1873,7 +2090,10 @@ scenario("progression", function()
 		return alice:GetAttribute("OwnsEverything") == true
 	end, 60 * 60)
 	expect(reached, "every item, including the Slime Rocket, can be bought at Rebirth 3")
-	expect(hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"), "late items are built")
+	expect(
+		hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"),
+		"late items are built"
+	)
 	local slime = Runtime.Game().Workspace:FindFirstChild("SlimeDrops")
 	local onBelts = 0
 	for _, blob in (if slime then slime:GetChildren() else {}) do
@@ -1896,7 +2116,13 @@ scenario("progression", function()
 	local flows, earned, spent = cashFlowsOf(alice)
 	expect(
 		math.abs(earned - spent - left) < 1,
-		string.format("every dollar in and out is reported: %d in - %d out = %d left (%d)", earned, spent, earned - spent, left)
+		string.format(
+			"every dollar in and out is reported: %d in - %d out = %d left (%d)",
+			earned,
+			spent,
+			earned - spent,
+			left
+		)
 	)
 	expect(
 		flows["-Shop/A_Dropper2"] == 4 * 15
@@ -1910,7 +2136,10 @@ scenario("progression", function()
 		math.abs((flows["-Rebirth/Rebirth"] or 0) - wallets) < 1,
 		string.format("rebirths are reported taking all the cash (%d of %d)", flows["-Rebirth/Rebirth"] or 0, wallets)
 	)
-	expect((flows["+Gameplay/Collect"] or 0) > 0 and flows["+Gameplay/AutoCollect"] == nil, "collected cash is reported as income")
+	expect(
+		(flows["+Gameplay/Collect"] or 0) > 0 and flows["+Gameplay/AutoCollect"] == nil,
+		"collected cash is reported as income"
+	)
 	-- Each report says how much cash the player had after it.
 	local balancesOk, collects = true, 0
 	for _, e in analyticsFor(alice, "LogEconomyEvent") do
@@ -1923,7 +2152,10 @@ scenario("progression", function()
 			balancesOk = balancesOk and balance >= 1
 		end
 	end
-	expect(balancesOk and collects > 0, "the cash left after each is reported: none after a rebirth, some after collecting")
+	expect(
+		balancesOk and collects > 0,
+		"the cash left after each is reported: none after a rebirth, some after collecting"
+	)
 	local economy = analyticsFor(alice, "LogEconomyEvent")
 	local lastBalance = if #economy > 0 then economy[#economy].Args[4] else -1
 	expect(
@@ -1938,10 +2170,18 @@ scenario("progression", function()
 		local took = played[i] - (played[i - 1] or 0)
 		minutesOk = minutesOk and value ~= nil and math.abs(value - took) <= 1
 	end
-	expect(minutesOk, "each rebirth is reported with its level and the minutes it took: " .. table.concat(rebirths, ", "))
+	expect(
+		minutesOk,
+		"each rebirth is reported with its level and the minutes it took: " .. table.concat(rebirths, ", ")
+	)
 	expect(
 		#played == 3 and played[3] - played[1] > 3,
-		string.format("(the later rebirths took minutes of their own: %.1f, %.1f, %.1f)", played[1], played[2], played[3])
+		string.format(
+			"(the later rebirths took minutes of their own: %.1f, %.1f, %.1f)",
+			played[1],
+			played[2],
+			played[3]
+		)
 	)
 	noUnexpectedWarnings("progression")
 	report("progression")
@@ -2002,7 +2242,10 @@ scenario("lab", function()
 	expect(labButton ~= nil and not labButton.Visible, "a new player's menu has no Lab button yet")
 	expect(zoe:GetAttribute("Goo") == 0 and level("CashBoost") == 0, "a new player has no Goo and no upgrades")
 	local ok, message = invoke("CashBoost")
-	expect(ok == false and string.find(message, "Not enough Goo", 1, true), "an upgrade can't be bought without Goo: " .. tostring(message))
+	expect(
+		ok == false and string.find(message, "Not enough Goo", 1, true),
+		"an upgrade can't be bought without Goo: " .. tostring(message)
+	)
 	local refused = 0
 	local garbage = { "Nope", "", 5, true, { "CashBoost" }, 0 / 0, string.rep("CashBoost", 500), "Upgrades" }
 	for _, key in garbage do
@@ -2012,7 +2255,10 @@ scenario("lab", function()
 		end
 	end
 	local none = invoke()
-	expect(refused == #garbage and none == false, "the server refuses upgrade names that don't exist, and other garbage")
+	expect(
+		refused == #garbage and none == false,
+		"the server refuses upgrade names that don't exist, and other garbage"
+	)
 	expect(zoe:GetAttribute("Goo") == 0 and next(data.Upgrades) == nil, "and nothing was bought")
 
 	-- The first rebirth, with four times its price: the cash to spare makes
@@ -2027,7 +2273,9 @@ scenario("lab", function()
 	Runtime.Advance(0.5)
 	local gooLine = panel(zoe, "Rebirth"):FindFirstChild("Goo", true)
 	expect(
-		gooLine and string.find(gooLine.Text, " " .. Config.Lab.GooBase .. " Goo", 1, true) and gooLine.AutoLocalize == false,
+		gooLine
+			and string.find(gooLine.Text, " " .. Config.Lab.GooBase .. " Goo", 1, true)
+			and gooLine.AutoLocalize == false,
 		"the rebirth window says how much Goo the rebirth gives: " .. tostring(gooLine and gooLine.Text)
 	)
 	expect(
@@ -2044,10 +2292,16 @@ scenario("lab", function()
 	local wallets = data.Cash
 	rebirthThroughTheWindow()
 	expect(zoe:GetAttribute("Rebirths") == 1 and cash(zoe) == 0, "she rebirths, and her cash is gone")
-	expect(zoe:GetAttribute("Goo") == promised, "the rebirth gave the Goo it promised (" .. tostring(zoe:GetAttribute("Goo")) .. ")")
+	expect(
+		zoe:GetAttribute("Goo") == promised,
+		"the rebirth gave the Goo it promised (" .. tostring(zoe:GetAttribute("Goo")) .. ")"
+	)
 	expect(notified(zoe, "You got " .. promised .. " Goo for the Slime Lab") == 1, "she is told about her Goo")
 	expect(#plotOf(zoe).Items:GetChildren() == 1, "without Slime-proof Decor the rebirth resets every decoration")
-	expect(labButton.Visible and labButton.Badge.Visible, "the Lab button appears, with a badge: she can buy an upgrade")
+	expect(
+		labButton.Visible and labButton.Badge.Visible,
+		"the Lab button appears, with a badge: she can buy an upgrade"
+	)
 
 	-- She buys upgrades through the Lab window.
 	Runtime.Click(labButton)
@@ -2055,7 +2309,10 @@ scenario("lab", function()
 	local lab = panel(zoe, "Slime Lab")
 	expect(lab and lab.Visible, "the Lab button opens the Slime Lab")
 	local gooLabel = lab.Content.Goo
-	expect(gooLabel.Text == "🧪 " .. promised .. " Goo" and gooLabel.AutoLocalize == false, "the window shows her Goo: " .. gooLabel.Text)
+	expect(
+		gooLabel.Text == "🧪 " .. promised .. " Goo" and gooLabel.AutoLocalize == false,
+		"the window shows her Goo: " .. gooLabel.Text
+	)
 	local rows = 0
 	for key, info in Config.Lab.Upgrades do
 		local r = row(key)
@@ -2064,11 +2321,20 @@ scenario("lab", function()
 		for _, d in (if r then r:GetChildren() else {}) do
 			named = named or (d:IsA("TextLabel") and d.Text == info.Name and d.AutoLocalize == true)
 		end
-		if priced and named and r.Level.Text == "Level 0" .. (if info.MaxLevel > 0 then " / " .. info.MaxLevel else "") then
+		if
+			priced
+			and named
+			and r.Level.Text == "Level 0" .. (if info.MaxLevel > 0 then " / " .. info.MaxLevel else "")
+		then
 			rows += 1
 		end
 	end
-	expect(rows == 5, "every upgrade has a row with its name (translated), level and cost in Goo (not translated): " .. rows .. " of 5")
+	expect(
+		rows == 5,
+		"every upgrade has a row with its name (translated), level and cost in Goo (not translated): "
+			.. rows
+			.. " of 5"
+	)
 	local cashRow = row("CashBoost")
 	expect(
 		cashRow.Effect.Text == "Next: +3% cash  (about +3% income)" and cashRow.Effect.AutoLocalize == false,
@@ -2083,21 +2349,30 @@ scenario("lab", function()
 		"Fast Drip only speeds up droppers, so it adds a little less: " .. dripRow.Effect.Text
 	)
 	expect(
-		dripRow.Tag.Text == "⭐ Best value" and dripRow.Tag.AutoLocalize == true and cashRow.Tag.Text == "" and row("GooBoost").Tag.Text == "",
+		dripRow.Tag.Text == "⭐ Best value"
+			and dripRow.Tag.AutoLocalize == true
+			and cashRow.Tag.Text == ""
+			and row("GooBoost").Tag.Text == "",
 		"the row that adds most income for its Goo is marked: Fast Drip, at 4 Goo against 6"
 	)
 	expect(
-		row("HeadStart").Tag.Text == "Comfort" and row("KeepDecor").Tag.Text == "Comfort" and row("HeadStart").Tag.AutoLocalize == true,
+		row("HeadStart").Tag.Text == "Comfort"
+			and row("KeepDecor").Tag.Text == "Comfort"
+			and row("HeadStart").Tag.AutoLocalize == true,
 		"Head Start and Slime-proof Decor are marked as comfort"
 	)
 	expect(
-		not string.find(row("HeadStart").Effect.Text, "income", 1, true) and not string.find(row("GooBoost").Effect.Text, "income", 1, true),
+		not string.find(row("HeadStart").Effect.Text, "income", 1, true)
+			and not string.find(row("GooBoost").Effect.Text, "income", 1, true),
 		"and promise no income"
 	)
 	local multiplier, income = zoe:GetAttribute("Multiplier"), zoe:GetAttribute("Income")
 	Runtime.Click(cashRow.Buy)
 	Runtime.Advance(0.5)
-	expect(level("CashBoost") == 1 and zoe:GetAttribute("Goo") == promised - 6, "clicking buys a level of Richer Slime for 6 Goo")
+	expect(
+		level("CashBoost") == 1 and zoe:GetAttribute("Goo") == promised - 6,
+		"clicking buys a level of Richer Slime for 6 Goo"
+	)
 	local toast = findText(gui(zoe).Notifications, "Richer Slime upgraded!")
 	expect(
 		toast ~= nil and toast.Text == "Richer Slime upgraded!" and not string.find(toast.Text, "%d"),
@@ -2125,10 +2400,17 @@ scenario("lab", function()
 	end, Runtime.Clients[zoe])
 	Runtime.Advance(1)
 	expect(
-		first.Done and second.Done and first.Results[2] == true and second.Results[2] == false and second.Results[3] == "Slow down!",
+		first.Done
+			and second.Done
+			and first.Results[2] == true
+			and second.Results[2] == false
+			and second.Results[3] == "Slow down!",
 		"two requests at once: the second is refused"
 	)
-	expect(level("CashBoost") == 2 and zoe:GetAttribute("Goo") == promised - 6 - 10, "and one level is bought, for its price")
+	expect(
+		level("CashBoost") == 2 and zoe:GetAttribute("Goo") == promised - 6 - 10,
+		"and one level is bought, for its price"
+	)
 
 	-- The server publishes what an upgrade changed before it answers, not
 	-- at the next income tick: the window never shows the old numbers.
@@ -2138,7 +2420,10 @@ scenario("lab", function()
 		return bought, zoe:GetAttribute("Upgrade_CashBoost"), zoe:GetAttribute("Multiplier"), zoe:GetAttribute("Goo")
 	end, 5, Runtime.Clients[zoe])
 	expect(
-		answered == true and levelThen == 3 and math.abs(multiplierThen - 1.5 * 1.09) < 1e-6 and gooThen == 200 - Logic.UpgradeCost("CashBoost", 2),
+		answered == true
+			and levelThen == 3
+			and math.abs(multiplierThen - 1.5 * 1.09) < 1e-6
+			and gooThen == 200 - Logic.UpgradeCost("CashBoost", 2),
 		"when the server answers, her level, multiplier and Goo are already the new ones"
 	)
 	data.Upgrades.CashBoost = 2 -- (back to two levels for the rest)
@@ -2168,16 +2453,25 @@ scenario("lab", function()
 	end
 	local keepTop = Config.Lab.Upgrades.KeepDecor.MaxLevel
 	expect(level("HeadStart") == 2 and level("GooBoost") == 1, "Head Start and Goo Culture are bought")
-	expect(level("KeepDecor") == keepTop and row("KeepDecor").Buy.Text == "MAX", "an upgrade stops at its top level, and its button says MAX")
+	expect(
+		level("KeepDecor") == keepTop and row("KeepDecor").Buy.Text == "MAX",
+		"an upgrade stops at its top level, and its button says MAX"
+	)
 	local spent = 4 + 4 + 6 + 10 + 8 + 16 + 32
-	expect(zoe:GetAttribute("Goo") == 200 - spent, "each level took its price in Goo (" .. tostring(zoe:GetAttribute("Goo")) .. " left)")
+	expect(
+		zoe:GetAttribute("Goo") == 200 - spent,
+		"each level took its price in Goo (" .. tostring(zoe:GetAttribute("Goo")) .. " left)"
+	)
 	data.Upgrades.KeepDecor = 1 -- (one level, to see what it keeps and what it doesn't)
 	data.Goo = 3
 	setCash(data.Cash)
 	expect(not labButton.Badge.Visible, "the Lab button's badge goes when she can afford nothing more")
 	Runtime.Click(row("CashBoost").Buy)
 	Runtime.Advance(0.5)
-	expect(level("CashBoost") == 2 and toastShown(zoe, "Not enough Goo"), "a level she can't afford is refused, with the reason")
+	expect(
+		level("CashBoost") == 2 and toastShown(zoe, "Not enough Goo"),
+		"a level she can't afford is refused, with the reason"
+	)
 
 	-- The second rebirth keeps her upgrades and four decorations, and starts
 	-- her off with cash.
@@ -2188,22 +2482,33 @@ scenario("lab", function()
 	local price = Logic.RebirthPrice(1)
 	setCash(price)
 	local headStart = math.floor(price * Config.Lab.Upgrades.HeadStart.Step * 2)
-	expect(zoe:GetAttribute("HeadStartCash") == headStart and headStart > 0, "(Head Start will give $" .. headStart .. ")")
+	expect(
+		zoe:GetAttribute("HeadStartCash") == headStart and headStart > 0,
+		"(Head Start will give $" .. headStart .. ")"
+	)
 	Runtime.Click(menuButton(zoe, "Lab"))
 	Runtime.Advance(0.5)
 	expect(
-		string.find(row("HeadStart").Effect.Text, "Rebirths start with $" .. headStart, 1, true) and row("HeadStart").Effect.AutoLocalize == false,
+		string.find(row("HeadStart").Effect.Text, "Rebirths start with $" .. headStart, 1, true)
+			and row("HeadStart").Effect.AutoLocalize == false,
 		"the Lab shows it: " .. row("HeadStart").Effect.Text
 	)
 	promised = zoe:GetAttribute("RebirthGoo")
-	expect(promised == math.floor(Config.Lab.GooBase * Config.Lab.GooGrowth * 1.1 + 1e-6), "Goo Culture adds 10% to the next rebirth's Goo (" .. promised .. ")")
+	expect(
+		promised == math.floor(Config.Lab.GooBase * Config.Lab.GooGrowth * 1.1 + 1e-6),
+		"Goo Culture adds 10% to the next rebirth's Goo (" .. promised .. ")"
+	)
 	wallets += data.Cash
 	rebirthThroughTheWindow()
 	expect(zoe:GetAttribute("Rebirths") == 2, "she rebirths again")
 	expect(cash(zoe) == headStart, "and starts with her Head Start cash ($" .. tostring(cash(zoe)) .. ")")
 	expect(zoe:GetAttribute("Goo") == 3 + promised, "her Goo is kept and the new Goo added")
 	expect(
-		level("CashBoost") == 2 and level("DropperSpeed") == 1 and level("HeadStart") == 2 and level("GooBoost") == 1 and level("KeepDecor") == 1,
+		level("CashBoost") == 2
+			and level("DropperSpeed") == 1
+			and level("HeadStart") == 2
+			and level("GooBoost") == 1
+			and level("KeepDecor") == 1,
 		"her upgrades are kept"
 	)
 	expect(
@@ -2220,7 +2525,10 @@ scenario("lab", function()
 	)
 	touchButton(zoe, "A_Dropper1")
 	touchButton(zoe, "A_Dropper2")
-	expect(hasItem(zoe, "A_Dropper2") and cash(zoe) == headStart - 15, "the Head Start cash buys her next machine straight away")
+	expect(
+		hasItem(zoe, "A_Dropper2") and cash(zoe) == headStart - 15,
+		"the Head Start cash buys her next machine straight away"
+	)
 
 	-- Everything is saved, and reported: the cash flows add up, with the Head
 	-- Start as cash coming in. Goo is not cash and is not reported as cash.
@@ -2230,18 +2538,32 @@ scenario("lab", function()
 	local saved = savedData(7001)
 	expect(saved and saved.Data.Goo == 3 + promised, "her Goo is saved")
 	expect(
-		saved and saved.Data.Upgrades.CashBoost == 2 and saved.Data.Upgrades.HeadStart == 2 and saved.Data.Upgrades.KeepDecor == 1,
+		saved
+			and saved.Data.Upgrades.CashBoost == 2
+			and saved.Data.Upgrades.HeadStart == 2
+			and saved.Data.Upgrades.KeepDecor == 1,
 		"her upgrades are saved"
 	)
 	local flows, earned, paid = cashFlowsOf(zoe)
 	expect(
 		math.abs(earned + injected - paid - left) < 1,
-		string.format("every dollar in and out is reported: %d in + %d given by the test - %d out = %d left (%d)", earned, injected, paid, earned + injected - paid, left)
+		string.format(
+			"every dollar in and out is reported: %d in + %d given by the test - %d out = %d left (%d)",
+			earned,
+			injected,
+			paid,
+			earned + injected - paid,
+			left
+		)
 	)
 	expect(flows["+Gameplay/HeadStart"] == headStart, "the Head Start cash is reported as cash coming in")
 	expect(
 		math.abs((flows["-Rebirth/Rebirth"] or 0) - wallets) < 1,
-		string.format("rebirths are reported taking all the cash, the cash to spare too (%d of %d)", flows["-Rebirth/Rebirth"] or 0, wallets)
+		string.format(
+			"rebirths are reported taking all the cash, the cash to spare too (%d of %d)",
+			flows["-Rebirth/Rebirth"] or 0,
+			wallets
+		)
 	)
 	local upgrades = table.concat(customEventsOf(zoe, "LabUpgrade"), ", ")
 	expect(
@@ -2255,10 +2577,15 @@ scenario("lab", function()
 	Runtime.Advance(8)
 	expect(again:GetAttribute("Goo") == 3 + promised, "her Goo loads again on rejoin")
 	expect(
-		again:GetAttribute("Upgrade_CashBoost") == 2 and again:GetAttribute("Upgrade_KeepDecor") == 1 and again:GetAttribute("DropperSpeed") == 1.03,
+		again:GetAttribute("Upgrade_CashBoost") == 2
+			and again:GetAttribute("Upgrade_KeepDecor") == 1
+			and again:GetAttribute("DropperSpeed") == 1.03,
 		"and so do her upgrades"
 	)
-	expect(math.abs(again:GetAttribute("Multiplier") - 2 * 1.06) < 1e-6, "her cash multiplier counts her rebirths and Richer Slime")
+	expect(
+		math.abs(again:GetAttribute("Multiplier") - 2 * 1.06) < 1e-6,
+		"her cash multiplier counts her rebirths and Richer Slime"
+	)
 	local againButton = menuButton(again, "Lab")
 	expect(againButton and againButton.Visible, "the Lab button is there from the start")
 	expect(hasItem(again, "Floor") and hasItem(again, "A_Dropper2"), "her factory is rebuilt")
@@ -2331,19 +2658,32 @@ scenario("lab", function()
 		end
 		expect(
 			#list == 1 and list[1] == "+" .. Format.Money(real),
-			string.format("%s Turbo Droppers the pump's popup shows what it makes in 2 s, %s: %s", if turbo then "with" else "without", Format.Money(real), table.concat(list, " "))
+			string.format(
+				"%s Turbo Droppers the pump's popup shows what it makes in 2 s, %s: %s",
+				if turbo then "with" else "without",
+				Format.Money(real),
+				table.concat(list, " ")
+			)
 		)
 		expect(
-			math.abs(again:GetAttribute("GeneratorMultiplier") - again:GetAttribute("Multiplier") * (if turbo then 1.5 else 1)) < 1e-6
+			math.abs(
+				again:GetAttribute("GeneratorMultiplier")
+					- again:GetAttribute("Multiplier") * (if turbo then 1.5 else 1)
+			)
+					< 1e-6
 				and math.abs(real - pump * again:GetAttribute("GeneratorMultiplier") * 2) < 1e-6,
-			"and the server publishes the generators' multiplier" .. (if turbo then ", 1.5x the cash multiplier" else "")
+			"and the server publishes the generators' multiplier"
+				.. (if turbo then ", 1.5x the cash multiplier" else "")
 		)
 	end
 	-- (Cash flows are reported in batches: the last one goes as she leaves.)
 	Runtime.RemovePlayer(again)
 	Runtime.Advance(2)
 	local shopAfter = cashFlowsOf(again)["-Shop/A_Dropper2"] or 0
-	expect(shopAfter - shopBefore == 25, "the dearer dropper is reported at the price she paid ($" .. tostring(shopAfter - shopBefore) .. ")")
+	expect(
+		shopAfter - shopBefore == 25,
+		"the dearer dropper is reported at the price she paid ($" .. tostring(shopAfter - shopBefore) .. ")"
+	)
 	-- A rebirth takes all the cash: it reports none left, and the Head Start
 	-- cash that follows it is reported after it, as cash that came in.
 	local rebirthSinks, rebirthLeft, headStart = 0, 0, 0
@@ -2359,7 +2699,11 @@ scenario("lab", function()
 	expect(headStart > 0, "(Zoe's Head Start cash is reported: $" .. headStart .. ")")
 	expect(
 		rebirthSinks > 0 and rebirthLeft == 0,
-		string.format("analytics: a rebirth reports no cash left after it, Head Start or not (%d left over %d reports)", rebirthLeft, rebirthSinks)
+		string.format(
+			"analytics: a rebirth reports no cash left after it, Head Start or not (%d left over %d reports)",
+			rebirthLeft,
+			rebirthSinks
+		)
 	)
 	noUnexpectedWarnings("lab")
 	report("lab")
@@ -2388,7 +2732,10 @@ scenario("monetization", function()
 	end
 	Runtime.Advance(0.5)
 	local prompt = Runtime.Prompts[#Runtime.Prompts]
-	expect(prompt and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS.AutoCollect, "clicking the card prompts the pass purchase")
+	expect(
+		prompt and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS.AutoCollect,
+		"clicking the card prompts the pass purchase"
+	)
 	Runtime.OwnedPasses[2001][TEST_IDS.AutoCollect] = true
 	local market = Runtime.Game():GetService("MarketplaceService")
 	Runtime.GetEvent(market, "PromptGamePassPurchaseFinished"):Fire(alice, TEST_IDS.AutoCollect, true)
@@ -2460,8 +2807,14 @@ scenario("monetization", function()
 			PlaceIdWherePurchased = 0,
 		})
 	end, 180)
-	expect(Runtime.Now() - started > 20, "the receipt waited for the locked save (" .. math.floor(Runtime.Now() - started) .. "s)")
-	expect(decision == Enum.ProductPurchaseDecision.PurchaseGranted, "a purchase made while the save is locked is granted once it loads")
+	expect(
+		Runtime.Now() - started > 20,
+		"the receipt waited for the locked save (" .. math.floor(Runtime.Now() - started) .. "s)"
+	)
+	expect(
+		decision == Enum.ProductPurchaseDecision.PurchaseGranted,
+		"a purchase made while the save is locked is granted once it loads"
+	)
 	expect((dave:GetAttribute("Cash") or 0) >= 1000, "and its cash is paid")
 	local daveSave = savedData(2004)
 	expect(
@@ -2487,7 +2840,9 @@ scenario("monetization", function()
 		end)
 	end
 	local function granted(handle: any): boolean
-		return handle.Done and handle.Results[1] == true and handle.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted
+		return handle.Done
+			and handle.Results[1] == true
+			and handle.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted
 	end
 	local remotes = Runtime.Game().ReplicatedStorage.Remotes
 	local dailyMinutes = Config.Daily.Rewards[1].IncomeMinutes
@@ -2519,7 +2874,11 @@ scenario("monetization", function()
 			and bobTopUp > 0
 			and cash(bob) == bobDaily + bobTopUp
 			and notified(bob, "+" .. Format.Money(bobTopUp) .. " for your daily reward") == 1,
-		string.format("a daily reward claimed before Roblox answered is topped up once it does (%d + %d)", bobDaily, bobTopUp)
+		string.format(
+			"a daily reward claimed before Roblox answered is topped up once it does (%d + %d)",
+			bobDaily,
+			bobTopUp
+		)
 	)
 
 	-- A longer outage. Carol owns 2x Cash and Night Shift and was last here 3
@@ -2541,7 +2900,10 @@ scenario("monetization", function()
 	Runtime.Advance(1)
 	local packAgain = buyPack(2003, "purchase-during-outage")
 	Runtime.Advance(5)
-	expect(not pack.Done and not packAgain.Done and cash(carol) == cashBefore, "a cash pack bought while Roblox is quiet waits a moment for the passes")
+	expect(
+		not pack.Done and not packAgain.Done and cash(carol) == cashBefore,
+		"a cash pack bought while Roblox is quiet waits a moment for the passes"
+	)
 	expect(#remotesTo(carol, "OfflineEarnings") == 0, "and so do offline earnings")
 	Runtime.AdvanceUntil(function()
 		return pack.Done and packAgain.Done
@@ -2558,7 +2920,11 @@ scenario("monetization", function()
 	local packBase = Logic.CashPackAmount(smallPack, baseIncome, 0)
 	expect(
 		baseIncome > 0 and cash(carol) - cashBefore == packBase,
-		string.format("the pack is paid once, at the income confirmed so far (paid %d at %.2f/s)", cash(carol) - cashBefore, baseIncome)
+		string.format(
+			"the pack is paid once, at the income confirmed so far (paid %d at %.2f/s)",
+			cash(carol) - cashBefore,
+			baseIncome
+		)
 	)
 	Runtime.Advance(1)
 	local offline = remotesTo(carol, "OfflineEarnings")
@@ -2570,11 +2936,18 @@ scenario("monetization", function()
 	end
 	expect(
 		#offline == 1 and seconds == freeSeconds and amount == offlineBase,
-		string.format("offline earnings are paid without the passes Roblox hasn't confirmed (%d for %ds)", amount, seconds)
+		string.format(
+			"offline earnings are paid without the passes Roblox hasn't confirmed (%d for %ds)",
+			amount,
+			seconds
+		)
 	)
 	local claimed = claimDaily(carol)
 	local dailyBase = math.floor(baseIncome * dailyMinutes * 60)
-	expect(claimed == true and cash(carol) - cashBefore == packBase + dailyBase, "a daily reward claimed meanwhile is paid at that income too")
+	expect(
+		claimed == true and cash(carol) - cashBefore == packBase + dailyBase,
+		"a daily reward claimed meanwhile is paid at that income too"
+	)
 
 	-- Roblox answers again: the passes turn on and every reward is topped up.
 	Runtime.PassOutageUntil = 0
@@ -2591,11 +2964,16 @@ scenario("monetization", function()
 		end
 		settled = notified(carol, "now that your passes are on") >= 3
 	end
-	expect(carol:GetAttribute("Pass_NightShift") == true and carol:GetAttribute("Pass_DoubleCash") == true, "her passes turn on once Roblox answers")
+	expect(
+		carol:GetAttribute("Pass_NightShift") == true and carol:GetAttribute("Pass_DoubleCash") == true,
+		"her passes turn on once Roblox answers"
+	)
 	expect(notified(carol, "pass is on") == 2, "and she is told about each")
 	local income = carol:GetAttribute("Income") or 0
 	expect(
-		income == 2 * baseIncome and cash(carol) - cashBefore == Logic.CashPackAmount(smallPack, income, 0) + math.floor(income * dailyMinutes * 60),
+		income == 2 * baseIncome
+			and cash(carol) - cashBefore
+				== Logic.CashPackAmount(smallPack, income, 0) + math.floor(income * dailyMinutes * 60),
 		string.format("the pack and the daily reward are topped up to the 2x Cash rate (%d)", cash(carol) - cashBefore)
 	)
 	local away = DataService.GetLoadedAt(carol) - DataService.GetLastSeenAtLoad(carol)
@@ -2604,10 +2982,21 @@ scenario("monetization", function()
 	expect(
 		-- (an income tick can land in the same tenth of a second)
 		biggestBankJump >= offlineTopUp and biggestBankJump <= offlineTopUp + math.ceil(income) + 2,
-		string.format("offline earnings are topped up to the whole time away at the Night Shift and 2x Cash rate (+%d, expected %d)", biggestBankJump, offlineTopUp)
+		string.format(
+			"offline earnings are topped up to the whole time away at the Night Shift and 2x Cash rate (+%d, expected %d)",
+			biggestBankJump,
+			offlineTopUp
+		)
 	)
-	expect(notified(carol, "+" .. Format.Money(offlineTopUp) .. " for your offline earnings") == 1, "and she is told how much")
-	expect(notified(carol, "for your " .. Config.Products.CashSmall.Name) == 1 and notified(carol, "for your daily reward") == 1, "each top-up is announced once")
+	expect(
+		notified(carol, "+" .. Format.Money(offlineTopUp) .. " for your offline earnings") == 1,
+		"and she is told how much"
+	)
+	expect(
+		notified(carol, "for your " .. Config.Products.CashSmall.Name) == 1
+			and notified(carol, "for your daily reward") == 1,
+		"each top-up is announced once"
+	)
 
 	-- Leaving while Roblox is quiet loses nothing: a purchase still waiting is
 	-- left for Roblox to deliver again, and offline earnings go into the save
@@ -2653,7 +3042,10 @@ scenario("monetization", function()
 	-- (and builds her free dropper again: not a new player's first steps)
 	touchButton(kate, "A_Dropper1")
 	Runtime.Advance(4.8)
-	expect(not erinPack.Done and #remotesTo(erin, "OfflineEarnings") == 0, "(Erin's purchase and offline earnings are waiting)")
+	expect(
+		not erinPack.Done and #remotesTo(erin, "OfflineEarnings") == 0,
+		"(Erin's purchase and offline earnings are waiting)"
+	)
 	local erinLeft = Runtime.Now()
 	Runtime.RemovePlayer(erin)
 	Runtime.AdvanceUntil(function()
@@ -2666,7 +3058,10 @@ scenario("monetization", function()
 	Runtime.Advance(3)
 	local erinSave = savedData(2005)
 	local erinData = erinSave and erinSave.Data or {}
-	expect(erinSave and erinSave.Lock == nil and not table.find(erinData.Receipts or {}, "purchase-erin"), "and none of it is saved")
+	expect(
+		erinSave and erinSave.Lock == nil and not table.find(erinData.Receipts or {}, "purchase-erin"),
+		"and none of it is saved"
+	)
 	local erinBank = erinData.Bank or 0
 	local erinOffline = Logic.OfflineEarnings(1, 1 + 10 * 3600, 1, false, 0)
 	local erinOwed = erinData.PendingTopUps or {}
@@ -2675,7 +3070,10 @@ scenario("monetization", function()
 		"her offline earnings are in the save written as she left (" .. erinBank .. ")"
 	)
 	expect(
-		#erinOwed == 1 and erinOwed[1].ToBank == true and erinOwed[1].Paid == erinOffline and erinOwed[1].Label == "your offline earnings",
+		#erinOwed == 1
+			and erinOwed[1].ToBank == true
+			and erinOwed[1].Paid == erinOffline
+			and erinOwed[1].Label == "your offline earnings",
 		"with a note of what they would be worth with passes Roblox has not answered about"
 	)
 	local erinSeen = (erinData.LastSeen or 0) - Runtime.Epoch
@@ -2700,8 +3098,13 @@ scenario("monetization", function()
 	-- would be worth more.)
 	local kateWorth = Logic.CashPackAmount(smallPack, kateIncome, 2)
 	expect(
-		granted(katePack) and kateWorth < Logic.CashPackAmount(smallPack, kate:GetAttribute("Income") or 0, 3) and cash(kate) == kateWorth,
-		string.format("a cash pack is worth the factory as it was when bought, even after a rebirth while it waited (%d)", cash(kate))
+		granted(katePack)
+			and kateWorth < Logic.CashPackAmount(smallPack, kate:GetAttribute("Income") or 0, 3)
+			and cash(kate) == kateWorth,
+		string.format(
+			"a cash pack is worth the factory as it was when bought, even after a rebirth while it waited (%d)",
+			cash(kate)
+		)
 	)
 	Runtime.Advance(1)
 	expect(
@@ -2725,7 +3128,10 @@ scenario("monetization", function()
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(70)
 	expect(frank:GetAttribute("Pass_TurboDroppers") == true, "passes still turn on after a long outage")
-	expect(notified(frank, "2x Cash") == 1, "the pass bought during the outage is announced once, not again by the background check")
+	expect(
+		notified(frank, "2x Cash") == 1,
+		"the pass bought during the outage is announced once, not again by the background check"
+	)
 	local turboOnly = (frank:GetAttribute("Income") or 0) / 2 -- without the 2x Cash bought later
 	local frankTopUp = math.floor(turboOnly * dailyMinutes * 60) - frankDaily
 	expect(
@@ -2734,7 +3140,11 @@ scenario("monetization", function()
 			and cash(frank) == frankDaily + frankTopUp
 			and notified(frank, "for your daily reward") == 1
 			and notified(frank, "+" .. Format.Money(frankTopUp) .. " for your daily reward") == 1,
-		string.format("the daily reward is topped up for the pass he owned, not the one he bought later (%d + %d)", frankDaily, frankTopUp)
+		string.format(
+			"the daily reward is topped up for the pass he owned, not the one he bought later (%d + %d)",
+			frankDaily,
+			frankTopUp
+		)
 	)
 
 	-- Wrong pass Ids in Config: Roblox says one pass does not exist and can't
@@ -2744,7 +3154,9 @@ scenario("monetization", function()
 	Runtime.PassErrors[TEST_IDS.DoubleCash] = "The specified game pass does not exist!"
 	Runtime.PassErrors[TEST_IDS.TurboDroppers] = "HTTP 400 (Bad Request)"
 	Runtime.OwnedPasses[2008] = { [TEST_IDS.VIP] = true }
-	store["Player_2008"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 } }
+	store["Player_2008"] = {
+		Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 },
+	}
 	local hankJoined = Runtime.Now()
 	local hank = Runtime.AddPlayer({ Name = "Hank", UserId = 2008 })
 	Runtime.Advance(2)
@@ -2752,21 +3164,35 @@ scenario("monetization", function()
 	Runtime.AdvanceUntil(function()
 		return hankPack.Done
 	end, 60)
-	expect(granted(hankPack) and Runtime.Now() - hankJoined <= 25, "a purchase doesn't wait long for a pass with a wrong Id")
+	expect(
+		granted(hankPack) and Runtime.Now() - hankJoined <= 25,
+		"a purchase doesn't wait long for a pass with a wrong Id"
+	)
 	Runtime.Advance(2)
 	expect(hank:GetAttribute("Pass_VIP") == true, "the other passes are checked as usual")
 	expect(#remotesTo(hank, "OfflineEarnings") == 1, "offline earnings are paid")
 	expect(notified(hank, "Roblox is slow") == 0, "the player isn't told Roblox is slow")
-	expect(warningsWith("Game pass DoubleCash (id 101) does not exist") == 1, "a pass Roblox says does not exist is reported")
-	expect(warningsWith("Game pass TurboDroppers (id 103) could not be checked while the others could") == 1, "and so is one that fails while the others work")
+	expect(
+		warningsWith("Game pass DoubleCash (id 101) does not exist") == 1,
+		"a pass Roblox says does not exist is reported"
+	)
+	expect(
+		warningsWith("Game pass TurboDroppers (id 103) could not be checked while the others could") == 1,
+		"and so is one that fails while the others work"
+	)
 	-- Leaving before Roblox has answered about every pass: the offline earnings
 	-- go into the save written as the player leaves, with the passes confirmed
 	-- so far, whatever order Roblox runs its leave handlers in.
 	Runtime.OwnedPasses[2010] = { [TEST_IDS.VIP] = true }
-	store["Player_2010"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 } }
+	store["Player_2010"] = {
+		Data = { Cash = 0, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 3600 },
+	}
 	local jill = Runtime.AddPlayer({ Name = "Jill", UserId = 2010 })
 	Runtime.Advance(8)
-	expect(jill:GetAttribute("Pass_VIP") == true and #remotesTo(jill, "OfflineEarnings") == 0, "(Jill's VIP is on; her offline earnings wait for the other passes)")
+	expect(
+		jill:GetAttribute("Pass_VIP") == true and #remotesTo(jill, "OfflineEarnings") == 0,
+		"(Jill's VIP is on; her offline earnings wait for the other passes)"
+	)
 	Runtime.RemovePlayer(jill)
 	Runtime.Advance(3)
 	local jillSave = savedData(2010)
@@ -2774,14 +3200,21 @@ scenario("monetization", function()
 	local vipOffline = math.floor(Config.Economy.VipMultiplier * 3600 * Config.Offline.FreeRate)
 	expect(
 		jillBank >= vipOffline and jillBank <= vipOffline + 15,
-		string.format("a player who leaves first gets offline earnings with the passes confirmed so far (%d, expected about %d)", jillBank, vipOffline)
+		string.format(
+			"a player who leaves first gets offline earnings with the passes confirmed so far (%d, expected about %d)",
+			jillBank,
+			vipOffline
+		)
 	)
 	local ivan = Runtime.AddPlayer({ Name = "Ivan", UserId = 2009 })
 	Runtime.Advance(25)
 	local ivanPack = buyPack(2009, "purchase-ivan")
 	Runtime.Advance(0.5)
 	expect(granted(ivanPack), "(Ivan's first round of pass checks has finished: his purchase doesn't wait)")
-	expect(warningsWith("does not exist") == 1 and warningsWith("could not be checked while the others could") == 1, "each is reported once per server")
+	expect(
+		warningsWith("does not exist") == 1 and warningsWith("could not be checked while the others could") == 1,
+		"each is reported once per server"
+	)
 	Runtime.RemovePlayer(ivan)
 	Runtime.PassErrors = {}
 
@@ -2819,8 +3252,14 @@ scenario("monetization", function()
 	Runtime.Advance(0.5) -- the first try to confirm it fails
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(10)
-	expect(gus:GetAttribute("Pass_DoubleCash") == true and notified(gus, "pass is on") == 1, "(the background check turned Gus's pass on first)")
-	expect(notified(gus, "Thank you! 2x Cash is now active!") == 1, "a pass the background check turned on first is still thanked for, once")
+	expect(
+		gus:GetAttribute("Pass_DoubleCash") == true and notified(gus, "pass is on") == 1,
+		"(the background check turned Gus's pass on first)"
+	)
+	expect(
+		notified(gus, "Thank you! 2x Cash is now active!") == 1,
+		"a pass the background check turned on first is still thanked for, once"
+	)
 	expect(
 		gusClaimed == true and gusDaily > 0 and cash(gus) == gusDaily and notified(gus, "for your daily reward") == 0,
 		"a reward paid before the pass was bought is not topped up for it"
@@ -2859,21 +3298,32 @@ scenario("monetization", function()
 	local hugoDaily = cash(hugo)
 	Runtime.Advance(5)
 	expect(hugo:GetAttribute("Pass_VIP") == true, "(Roblox has answered about VIP)")
-	expect(notified(hugo, "for your daily reward") == 1, "a reward is topped up as soon as Roblox answers about a pass, not when the last check ends")
+	expect(
+		notified(hugo, "for your daily reward") == 1,
+		"a reward is topped up as soon as Roblox answers about a pass, not when the last check ends"
+	)
 	local hugoPack = buyPack(2013, "purchase-hugo")
 	Runtime.AdvanceUntil(function()
 		return hugoPack.Done
 	end, 60)
-	expect(granted(hugoPack) and Runtime.Now() - hugoJoined <= 31, "a pass check Roblox hangs on holds purchases up for 30 seconds at most")
+	expect(
+		granted(hugoPack) and Runtime.Now() - hugoJoined <= 31,
+		"a pass check Roblox hangs on holds purchases up for 30 seconds at most"
+	)
 	Runtime.Advance(1)
 	local hugoTopUp = math.floor((hugo:GetAttribute("Income") or 0) * dailyMinutes * 60) - hugoDaily
 	expect(
-		hugoClaimed == true and hugoTopUp > 0 and notified(hugo, "+" .. Format.Money(hugoTopUp) .. " for your daily reward") == 1,
+		hugoClaimed == true
+			and hugoTopUp > 0
+			and notified(hugo, "+" .. Format.Money(hugoTopUp) .. " for your daily reward") == 1,
 		"answers Roblox gave are acted on without waiting for the one it hangs on"
 	)
 	expect(notified(hugo, "Roblox is slow") == 1, "the player is told Roblox is slow")
 	Runtime.Advance(600)
-	expect(hugo:GetAttribute("Pass_TurboDroppers") ~= true and notified(hugo, "for your daily reward") == 1, "(the slow answer, not owned, changes nothing)")
+	expect(
+		hugo:GetAttribute("Pass_TurboDroppers") ~= true and notified(hugo, "for your daily reward") == 1,
+		"(the slow answer, not owned, changes nothing)"
+	)
 	Runtime.RemovePlayer(hugo)
 	Runtime.PassHangUntil = {}
 	Runtime.PassOutageUntil = 0
@@ -2892,11 +3342,15 @@ scenario("monetization", function()
 	local irisClaimed = claimDaily(iris)
 	local irisDaily = cash(iris)
 	Runtime.Advance(6)
-	expect(iris:GetAttribute("Pass_VIP") == true and iris:GetAttribute("Pass_DoubleCash") == true, "(Roblox has answered about Iris's passes)")
+	expect(
+		iris:GetAttribute("Pass_VIP") == true and iris:GetAttribute("Pass_DoubleCash") == true,
+		"(Roblox has answered about Iris's passes)"
+	)
 	local irisIncome = iris:GetAttribute("Income") or 0
 	local irisTopUp = math.floor(irisIncome * dailyMinutes * 60) - irisDaily
 	expect(
-		notified(iris, "for your daily reward") == 1 and notified(iris, "+" .. Format.Money(irisTopUp) .. " for your daily reward") == 1,
+		notified(iris, "for your daily reward") == 1
+			and notified(iris, "+" .. Format.Money(irisTopUp) .. " for your daily reward") == 1,
 		"passes Roblox answers about together are announced as one top-up"
 	)
 	Runtime.RemovePlayer(iris)
@@ -2905,7 +3359,10 @@ scenario("monetization", function()
 	local irisCash = irisSave and irisSave.Data.Cash or 0
 	expect(
 		irisClaimed == true and irisCash == math.floor(irisIncome * dailyMinutes * 60) and irisCash > irisDaily,
-		string.format("a top-up Roblox made possible is saved even if the player leaves before every pass is checked (%d)", irisCash)
+		string.format(
+			"a top-up Roblox made possible is saved even if the player leaves before every pass is checked (%d)",
+			irisCash
+		)
 	)
 	Runtime.PassErrors = {}
 	Runtime.PassOutageUntil = 0
@@ -2926,7 +3383,10 @@ scenario("monetization", function()
 	expect(notified(mia, "Roblox is slow") == 1, "(Mia is told Roblox is slow)")
 	expect(
 		mia:GetAttribute("Pass_DoubleCash") == true and Runtime.Now() - miaJoined <= 75,
-		string.format("a pass Roblox answers about turns on even while it hangs on others (after %ds)", Runtime.Now() - miaJoined)
+		string.format(
+			"a pass Roblox answers about turns on even while it hangs on others (after %ds)",
+			Runtime.Now() - miaJoined
+		)
 	)
 	Runtime.RemovePlayer(mia)
 	Runtime.PassHangUntil = {}
@@ -2950,7 +3410,9 @@ scenario("monetization", function()
 	local noraDaily = cash(nora)
 	Runtime.Advance(noraJoined + 50 - Runtime.Now())
 	expect(
-		nora:GetAttribute("Pass_VIP") == true and nora:GetAttribute("Pass_TurboDroppers") == true and notified(nora, "pass is on") == 2,
+		nora:GetAttribute("Pass_VIP") == true
+			and nora:GetAttribute("Pass_TurboDroppers") == true
+			and notified(nora, "pass is on") == 2,
 		"(Roblox's slow answers turn Nora's passes on)"
 	)
 	local noraFull = math.floor((nora:GetAttribute("Income") or 0) * dailyMinutes * 60)
@@ -2960,7 +3422,11 @@ scenario("monetization", function()
 			and cash(nora) == noraFull
 			and notified(nora, "+" .. Format.Money(noraFull - noraDaily) .. " for your daily reward") == 1
 			and notified(nora, "for your daily reward") == 1,
-		string.format("a reward is topped up when a slow first pass check answers late (%d, expected %d)", cash(nora), noraFull)
+		string.format(
+			"a reward is topped up when a slow first pass check answers late (%d, expected %d)",
+			cash(nora),
+			noraFull
+		)
 	)
 	Runtime.RemovePlayer(nora)
 	Runtime.PassHangUntil = {}
@@ -2982,9 +3448,15 @@ scenario("monetization", function()
 	end, 120)
 	Runtime.Advance(1)
 	local piaFull = Logic.GiftCash(1, pia:GetAttribute("Income") or 0, 0)
-	expect(piaOpened == true and piaGift > Logic.GiftCash(1, 0, 0), "(Pia's gift paid out: " .. tostring(piaMessage) .. ")")
 	expect(
-		pia:GetAttribute("Pass_DoubleCash") == true and piaFull > piaGift and cash(pia) == piaFull and notified(pia, "for your free gift") == 1,
+		piaOpened == true and piaGift > Logic.GiftCash(1, 0, 0),
+		"(Pia's gift paid out: " .. tostring(piaMessage) .. ")"
+	)
+	expect(
+		pia:GetAttribute("Pass_DoubleCash") == true
+			and piaFull > piaGift
+			and cash(pia) == piaFull
+			and notified(pia, "for your free gift") == 1,
 		string.format("a free gift is topped up for a pass Roblox confirms later (%d, expected %d)", cash(pia), piaFull)
 	)
 	Runtime.RemovePlayer(pia)
@@ -2992,8 +3464,12 @@ scenario("monetization", function()
 	Runtime.Advance(0.5)
 	local piaFlows = cashFlowsOf(pia)
 	expect(
-		piaFlows["+TimedReward/FreeGift"] == piaFull and table.concat(customEventsOf(pia, "FreeGift"), ", ") == "Gift 1 = 1",
-		string.format("analytics: a gift and its top-up are reported as one amount (%s)", tostring(piaFlows["+TimedReward/FreeGift"]))
+		piaFlows["+TimedReward/FreeGift"] == piaFull
+			and table.concat(customEventsOf(pia, "FreeGift"), ", ") == "Gift 1 = 1",
+		string.format(
+			"analytics: a gift and its top-up are reported as one amount (%s)",
+			tostring(piaFlows["+TimedReward/FreeGift"])
+		)
 	)
 
 	-- VIP chat tag.
@@ -3032,7 +3508,12 @@ scenario("monetization", function()
 			and (aliceFlows["+Gameplay/AutoCollect"] or 0) > 0
 			and (aliceFlows["+IAP/CashSmall"] or 0) >= 2 * Config.Products.CashSmall.Minimum
 			and aliceFlows["+Gameplay/Collect"] == nil,
-		string.format("analytics: Auto Collect and cash packs are reported as cash in (%d in - %d out, %d left)", aliceIn, aliceOut, aliceCash)
+		string.format(
+			"analytics: Auto Collect and cash packs are reported as cash in (%d in - %d out, %d left)",
+			aliceIn,
+			aliceOut,
+			aliceCash
+		)
 	)
 	store["Player_2007"] = {
 		Data = { Cash = 5, Owned = { A_Dropper1 = true } },
@@ -3162,9 +3643,14 @@ scenario("fake_pass_reports", function()
 	finished(paige, "DoubleCash")
 	finished(rita, "DoubleCash")
 	Runtime.Advance(15)
-	expect(passesOn(cheat) == 5 and paige:GetAttribute("Pass_DoubleCash") == true, "while Roblox can't be reached a reported purchase is trusted (paying players never wait)")
 	expect(
-		notified(paige, "Thank you! 2x Cash is now active!") == 1 and announcedBuying(paige) == 0 and announcedBuying(cheat) == 0,
+		passesOn(cheat) == 5 and paige:GetAttribute("Pass_DoubleCash") == true,
+		"while Roblox can't be reached a reported purchase is trusted (paying players never wait)"
+	)
+	expect(
+		notified(paige, "Thank you! 2x Cash is now active!") == 1
+			and announcedBuying(paige) == 0
+			and announcedBuying(cheat) == 0,
 		"the buyer is thanked, but the server isn't told about a purchase Roblox hasn't confirmed"
 	)
 	-- Repeating the reports changes nothing.
@@ -3192,10 +3678,18 @@ scenario("fake_pass_reports", function()
 	-- (The faked Auto Collect puts a few seconds of income in his cash too.)
 	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
 	local vaultWorth = Logic.CashPackAmount(Config.Products.CashLarge, baseIncome, 10)
-	local vaultDouble = Logic.CashPackAmount(Config.Products.CashLarge, baseIncome * Config.Economy.DoubleCashMultiplier, 10)
+	local vaultDouble =
+		Logic.CashPackAmount(Config.Products.CashLarge, baseIncome * Config.Economy.DoubleCashMultiplier, 10)
 	expect(
-		baseIncome > 0 and vaultDouble > vaultWorth * 1.9 and cash(cheat) >= vaultWorth and cash(cheat) < vaultWorth * 1.05,
-		string.format("a cash pack isn't made bigger by passes that are only trusted (%d, expected %d)", cash(cheat), vaultWorth)
+		baseIncome > 0
+			and vaultDouble > vaultWorth * 1.9
+			and cash(cheat) >= vaultWorth
+			and cash(cheat) < vaultWorth * 1.05,
+		string.format(
+			"a cash pack isn't made bigger by passes that are only trusted (%d, expected %d)",
+			cash(cheat),
+			vaultWorth
+		)
 	)
 
 	-- Roblox is back. It says Cheat owns nothing: every pass goes off again,
@@ -3203,15 +3697,26 @@ scenario("fake_pass_reports", function()
 	-- confirmed, and only now announced.
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(100)
-	expect(passesOn(cheat) == 0, string.format("passes switched on by a faked report are switched off when Roblox says they aren't owned (%d still on)", passesOn(cheat)))
+	expect(
+		passesOn(cheat) == 0,
+		string.format(
+			"passes switched on by a faked report are switched off when Roblox says they aren't owned (%d still on)",
+			passesOn(cheat)
+		)
+	)
 	expect(
 		-- (The Vault's own 2x boost is running; no pass adds to it.)
-		(cheat:GetAttribute("Income") or 0) == baseIncome * Config.Economy.BoostMultiplier and cash(cheat) < vaultWorth * 1.05 and notified(cheat, "now that your passes are on") == 0,
+		(cheat:GetAttribute("Income") or 0) == baseIncome * Config.Economy.BoostMultiplier
+			and cash(cheat) < vaultWorth * 1.05
+			and notified(cheat, "now that your passes are on") == 0,
 		"and nothing is topped up for them"
 	)
 	expect(announcedBuying(cheat) == 0, "a faked purchase is never announced to the server")
 	expect(notified(cheat, "so it is off for now") == 5, "the player is told why each pass went off")
-	expect(warningsWith("for Cheat") == 1, string.format("the server log gets one warning about it, not one per pass (%d)", warningsWith("for Cheat")))
+	expect(
+		warningsWith("for Cheat") == 1,
+		string.format("the server log gets one warning about it, not one per pass (%d)", warningsWith("for Cheat"))
+	)
 	expect(
 		paige:GetAttribute("Pass_DoubleCash") == true
 			and announcedBuying(paige) == 1
@@ -3221,23 +3726,36 @@ scenario("fake_pass_reports", function()
 	)
 	expect(
 		cash(paige) == vaultDouble and notified(paige, "for your " .. Config.Products.CashLarge.Name) == 1,
-		string.format("a cash pack bought while her pass was only trusted is topped up to its 2x Cash value once Roblox confirms it (%d, expected %d)", cash(paige), vaultDouble)
+		string.format(
+			"a cash pack bought while her pass was only trusted is topped up to its 2x Cash value once Roblox confirms it (%d, expected %d)",
+			cash(paige),
+			vaultDouble
+		)
 	)
 	-- Roblox doesn't show Rita's purchase yet, so her pass went off like
 	-- Cheat's. A few minutes later it does: the pass comes back, and the pack
 	-- she bought meanwhile is topped up after all.
-	local ritaOff = rita:GetAttribute("Pass_DoubleCash") ~= true and notified(rita, "please rejoin") == 1 and cash(rita) == vaultWorth
+	local ritaOff = rita:GetAttribute("Pass_DoubleCash") ~= true
+		and notified(rita, "please rejoin") == 1
+		and cash(rita) == vaultWorth
 	Runtime.Advance(120)
 	Runtime.OwnedPasses[3008] = { [TEST_IDS.DoubleCash] = true }
 	Runtime.Advance(70)
-	expect(ritaOff, "(Rita's trusted pass is switched off while Roblox doesn't show her purchase, and she is told what to do if it stays off)")
+	expect(
+		ritaOff,
+		"(Rita's trusted pass is switched off while Roblox doesn't show her purchase, and she is told what to do if it stays off)"
+	)
 	expect(
 		rita:GetAttribute("Pass_DoubleCash") == true and announcedBuying(rita) == 1,
 		"a real purchase Roblox shows minutes late turns back on"
 	)
 	expect(
 		cash(rita) == vaultDouble and notified(rita, "for your " .. Config.Products.CashLarge.Name) == 1,
-		string.format("and the rewards that waited for it are topped up after all (%d, expected %d)", cash(rita), vaultDouble)
+		string.format(
+			"and the rewards that waited for it are topped up after all (%d, expected %d)",
+			cash(rita),
+			vaultDouble
+		)
 	)
 	Runtime.RemovePlayer(cheat)
 	Runtime.RemovePlayer(paige)
@@ -3256,7 +3774,10 @@ scenario("fake_pass_reports", function()
 	Runtime.Advance(5)
 	expect(
 		#cheatOwed > 0 and cheatCash < vaultWorth * 1.05 and #(savedData(3002).Data.PendingTopUps or {}) == 0,
-		string.format("rewards that waited for a faked pass are never topped up (%d records kept while Roblox was still being asked)", #cheatOwed)
+		string.format(
+			"rewards that waited for a faked pass are never topped up (%d records kept while Roblox was still being asked)",
+			#cheatOwed
+		)
 	)
 	Runtime.Advance(3)
 
@@ -3266,7 +3787,12 @@ scenario("fake_pass_reports", function()
 	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
 	local function awayCheat(name: string, userId: number): any
 		store["Player_" .. userId] = {
-			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 12 * 3600 },
+			Data = {
+				Cash = 0,
+				Rebirths = 10,
+				Owned = { A_Dropper1 = true, SlimePump = true },
+				LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 12 * 3600,
+			},
 		}
 		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
 		Runtime.Advance(3)
@@ -3286,7 +3812,12 @@ scenario("fake_pass_reports", function()
 	local slyPaid = if slyOffline[1] then slyOffline[1].Args[1] else -1
 	expect(
 		passesOn(sly) == 5 and slyPaid == fair and faked > 10 * fair,
-		string.format("offline earnings aren't made bigger by passes that are only trusted (%d, fair %d, with the faked passes %d)", slyPaid, fair, faked)
+		string.format(
+			"offline earnings aren't made bigger by passes that are only trusted (%d, fair %d, with the faked passes %d)",
+			slyPaid,
+			fair,
+			faked
+		)
 	)
 	Runtime.RemovePlayer(sly)
 	Runtime.Advance(3)
@@ -3312,7 +3843,12 @@ scenario("fake_pass_reports", function()
 		local got = slySave.Bank + slySave.Cash
 		expect(
 			trusted == 5 and got >= fair and got <= fair * 1.01,
-			string.format("[%s] a cheat who leaves before offline earnings are paid gets the no-pass amount (%d, fair %d)", order, got, fair)
+			string.format(
+				"[%s] a cheat who leaves before offline earnings are paid gets the no-pass amount (%d, fair %d)",
+				order,
+				got,
+				fair
+			)
 		)
 	end
 	-- Roblox is back, and says he owns nothing: what was noted as owed for
@@ -3326,7 +3862,9 @@ scenario("fake_pass_reports", function()
 	local slyAfter = savedData(3031).Data
 	-- (His factory earned for those 30 seconds; the passes would add far more.)
 	expect(
-		notified(slyBack, "for your offline earnings") == 0 and #slyAfter.PendingTopUps == 0 and slyAfter.Bank + slyAfter.Cash <= slyBefore + 31 * baseIncome,
+		notified(slyBack, "for your offline earnings") == 0
+			and #slyAfter.PendingTopUps == 0
+			and slyAfter.Bank + slyAfter.Cash <= slyBefore + 31 * baseIncome,
 		string.format("and nothing more on his next visit (%d, was %d)", slyAfter.Bank + slyAfter.Cash, slyBefore)
 	)
 
@@ -3349,10 +3887,19 @@ scenario("fake_pass_reports", function()
 		Runtime.Advance(0.1)
 	end
 	local malCalls = callsSince(3003, malStarted)
-	expect(passesOn(mal) == 0 and announcedBuying(mal) == 0, "faked reports turn nothing on while Roblox can be reached")
+	expect(
+		passesOn(mal) == 0 and announcedBuying(mal) == 0,
+		"faked reports turn nothing on while Roblox can be reached"
+	)
 	expect(malCalls <= 50, string.format("a minute of faked reports costs few requests to Roblox (%d)", malCalls))
-	expect(warningsWith("for Mal") == 1, string.format("and one warning in the server log (%d)", warningsWith("for Mal")))
-	expect(notified(mal, NOT_CONFIRMED) == 5, string.format("and one message per pass (%d)", notified(mal, NOT_CONFIRMED)))
+	expect(
+		warningsWith("for Mal") == 1,
+		string.format("and one warning in the server log (%d)", warningsWith("for Mal"))
+	)
+	expect(
+		notified(mal, NOT_CONFIRMED) == 5,
+		string.format("and one message per pass (%d)", notified(mal, NOT_CONFIRMED))
+	)
 	Runtime.RemovePlayer(mal)
 
 	-- Real purchases Roblox is slow to show. Lena's shows up 8 seconds after
@@ -3367,9 +3914,14 @@ scenario("fake_pass_reports", function()
 	local lenaWaiting = lena:GetAttribute("Pass_DoubleCash") ~= true and notified(lena, NOT_CONFIRMED) == 1
 	Runtime.OwnedPasses[5001] = { [TEST_IDS.DoubleCash] = true }
 	Runtime.Advance(15)
-	expect(lenaWaiting, "(Roblox doesn't show Lena's purchase while it is being confirmed, and she is told it will turn on by itself)")
 	expect(
-		lena:GetAttribute("Pass_DoubleCash") == true and notified(lena, "Thank you! 2x Cash is now active!") == 1 and announcedBuying(lena) == 1,
+		lenaWaiting,
+		"(Roblox doesn't show Lena's purchase while it is being confirmed, and she is told it will turn on by itself)"
+	)
+	expect(
+		lena:GetAttribute("Pass_DoubleCash") == true
+			and notified(lena, "Thank you! 2x Cash is now active!") == 1
+			and announcedBuying(lena) == 1,
 		"a purchase Roblox shows a few seconds late turns on soon after, with thanks"
 	)
 	Runtime.Advance(22)
@@ -3435,7 +3987,8 @@ scenario("top_ups_kept", function()
 	Runtime.PassOutageUntil = math.huge
 	Runtime.OwnedPasses[3001] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 	local lastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
-	store["Player_3001"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = lastSeen } }
+	store["Player_3001"] =
+		{ Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = lastSeen } }
 	local olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
 	Runtime.Advance(3)
 	local vault = Runtime.Spawn(function()
@@ -3466,7 +4019,9 @@ scenario("top_ups_kept", function()
 	local offlineOwed = Logic.OfflineEarnings(1000, 1000 + away, income * Config.Economy.DoubleCashMultiplier, true, 10)
 	local offline = remotesTo(olga, "OfflineEarnings")
 	expect(
-		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and cash(olga) == vaultPaid and vaultOwed > vaultPaid * 1.9,
+		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted
+			and cash(olga) == vaultPaid
+			and vaultOwed > vaultPaid * 1.9,
 		string.format("(her Vault is paid without her passes: %d)", cash(olga))
 	)
 	expect(#offline == 1 and offline[1].Args[1] == offlinePaid, "(and so are her offline earnings)")
@@ -3474,7 +4029,10 @@ scenario("top_ups_kept", function()
 	Runtime.Advance(5)
 	local saved = savedData(3001).Data
 	local owed = saved.PendingTopUps or {}
-	expect(#owed == 2 and saved.Cash == vaultPaid, string.format("what she is still owed is in the save written as she left (%d records)", #owed))
+	expect(
+		#owed == 2 and saved.Cash == vaultPaid,
+		string.format("what she is still owed is in the save written as she left (%d records)", #owed)
+	)
 	local vaultRecord
 	for _, record in owed do
 		if record.Sku == "CashLarge" then
@@ -3494,36 +4052,66 @@ scenario("top_ups_kept", function()
 	-- She looks in again while Roblox is still down, and leaves at once.
 	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
 	Runtime.Advance(8)
-	expect(cash(olga) == vaultPaid and notified(olga, "now that your passes are on") == 0, "(nothing is paid while Roblox still can't say)")
+	expect(
+		cash(olga) == vaultPaid and notified(olga, "now that your passes are on") == 0,
+		"(nothing is paid while Roblox still can't say)"
+	)
 	Runtime.RemovePlayer(olga)
 	Runtime.Advance(5)
-	expect(#(savedData(3001).Data.PendingTopUps or {}) == 2, "what is owed stays in the save for as long as Roblox can't say which passes she owns")
+	expect(
+		#(savedData(3001).Data.PendingTopUps or {}) == 2,
+		"what is owed stays in the save for as long as Roblox can't say which passes she owns"
+	)
 
 	-- Roblox is back when she next joins: she is paid the difference.
 	Runtime.PassOutageUntil = 0
 	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
 	Runtime.Advance(10)
 	local bank = plotOf(olga):GetAttribute("Bank") or 0
-	expect(olga:GetAttribute("Pass_DoubleCash") == true and olga:GetAttribute("Pass_NightShift") == true, "(her passes are on)")
-	expect(cash(olga) == vaultOwed, string.format("her Vault is topped up to what it is worth with 2x Cash (%d, expected %d)", cash(olga), vaultOwed))
 	expect(
-		bank >= offlineOwed and bank <= offlineOwed * 1.01,
-		string.format("her offline earnings are topped up to the Night Shift and 2x Cash rate (%d, expected %d)", bank, offlineOwed)
+		olga:GetAttribute("Pass_DoubleCash") == true and olga:GetAttribute("Pass_NightShift") == true,
+		"(her passes are on)"
 	)
 	expect(
-		notified(olga, "+" .. Format.Money(vaultOwed - vaultPaid) .. " for your " .. Config.Products.CashLarge.Name) == 1
+		cash(olga) == vaultOwed,
+		string.format(
+			"her Vault is topped up to what it is worth with 2x Cash (%d, expected %d)",
+			cash(olga),
+			vaultOwed
+		)
+	)
+	expect(
+		bank >= offlineOwed and bank <= offlineOwed * 1.01,
+		string.format(
+			"her offline earnings are topped up to the Night Shift and 2x Cash rate (%d, expected %d)",
+			bank,
+			offlineOwed
+		)
+	)
+	expect(
+		notified(olga, "+" .. Format.Money(vaultOwed - vaultPaid) .. " for your " .. Config.Products.CashLarge.Name)
+				== 1
 			and notified(olga, "+" .. Format.Money(offlineOwed - offlinePaid) .. " for your offline earnings") == 1,
 		"and she is told about each, once"
 	)
 	Runtime.RemovePlayer(olga)
 	Runtime.Advance(5)
 	local flows = cashFlowsOf(olga)
-	expect(flows["+IAP/CashLarge"] == vaultOwed, string.format("the top-up is reported to analytics as part of the Vault (%s)", tostring(flows["+IAP/CashLarge"])))
+	expect(
+		flows["+IAP/CashLarge"] == vaultOwed,
+		string.format(
+			"the top-up is reported to analytics as part of the Vault (%s)",
+			tostring(flows["+IAP/CashLarge"])
+		)
+	)
 	saved = savedData(3001).Data
 	expect(#saved.PendingTopUps == 0 and saved.Cash == vaultOwed, "nothing is owed any more, so nothing is paid twice")
 	olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
 	Runtime.Advance(10)
-	expect(cash(olga) == vaultOwed and notified(olga, "now that your passes are on") == 0, "(and it isn't, on her next visit)")
+	expect(
+		cash(olga) == vaultOwed and notified(olga, "now that your passes are on") == 0,
+		"(and it isn't, on her next visit)"
+	)
 	Runtime.RemovePlayer(olga)
 
 	-- Nora owns 2x Cash and Night Shift too. She comes back after 12 hours
@@ -3537,7 +4125,8 @@ scenario("top_ups_kept", function()
 		Runtime.PassOutageUntil = math.huge
 		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 		local noraSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
-		store["Player_" .. userId] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = noraSeen } }
+		store["Player_" .. userId] =
+			{ Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = noraSeen } }
 		local nora = Runtime.AddPlayer({ Name = "Nora" .. i, UserId = userId })
 		Runtime.Advance(6)
 		Runtime.ReverseHandlers = order == "reversed"
@@ -3570,7 +4159,8 @@ scenario("top_ups_kept", function()
 		Runtime.Advance(10)
 		expect(
 			#remotesTo(nora, "OfflineEarnings") == 0
-				and notified(nora, "+" .. Format.Money(offlineOwed - offlinePaid) .. " for your offline earnings") == 1,
+				and notified(nora, "+" .. Format.Money(offlineOwed - offlinePaid) .. " for your offline earnings")
+					== 1,
 			string.format("[%s] their next visit pays the rest, once", order)
 		)
 		Runtime.RemovePlayer(nora)
@@ -3578,7 +4168,12 @@ scenario("top_ups_kept", function()
 		saved = savedData(userId).Data
 		expect(
 			#saved.PendingTopUps == 0 and saved.Bank >= offlineOwed and saved.Bank <= offlineOwed * 1.01,
-			string.format("[%s] so the time away is paid in full with their passes (bank %d, expected %d)", order, saved.Bank, offlineOwed)
+			string.format(
+				"[%s] so the time away is paid in full with their passes (bank %d, expected %d)",
+				order,
+				saved.Bank,
+				offlineOwed
+			)
 		)
 	end
 
@@ -3589,7 +4184,12 @@ scenario("top_ups_kept", function()
 	Runtime.OwnedPasses[3021] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 	for _, userId in { 3021, 3022 } do
 		store["Player_" .. userId] = {
-			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600 },
+			Data = {
+				Cash = 0,
+				Rebirths = 10,
+				Owned = { A_Dropper1 = true, SlimePump = true },
+				LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600,
+			},
 		}
 	end
 	local pat = Runtime.AddPlayer({ Name = "Pat", UserId = 3021 })
@@ -3609,8 +4209,15 @@ scenario("top_ups_kept", function()
 	Runtime.Advance(5)
 	local patBank, quinBank = savedData(3021).Data.Bank, savedData(3022).Data.Bank
 	expect(
-		#patOffline == 1 and patOffline[1].Args[1] == offlineOwed and patBank >= 2 * offlineOwed and patBank <= 2 * offlineOwed * 1.01,
-		string.format("an owner is paid for both times away with their passes (bank %d, expected %d)", patBank, 2 * offlineOwed)
+		#patOffline == 1
+			and patOffline[1].Args[1] == offlineOwed
+			and patBank >= 2 * offlineOwed
+			and patBank <= 2 * offlineOwed * 1.01,
+		string.format(
+			"an owner is paid for both times away with their passes (bank %d, expected %d)",
+			patBank,
+			2 * offlineOwed
+		)
 	)
 	expect(
 		#quinOffline == 1
@@ -3619,7 +4226,11 @@ scenario("top_ups_kept", function()
 			and quinBank <= 2 * offlinePaid * 1.01
 			and notified(quin, "for your offline earnings") == 0
 			and #savedData(3022).Data.PendingTopUps == 0,
-		string.format("a player with no passes is paid for both too, and nothing more (bank %d, expected %d)", quinBank, 2 * offlinePaid)
+		string.format(
+			"a player with no passes is paid for both too, and nothing more (bank %d, expected %d)",
+			quinBank,
+			2 * offlinePaid
+		)
 	)
 
 	noUnexpectedWarnings("top_ups_kept", { "Could not check pass" })
@@ -3672,13 +4283,21 @@ scenario("receipt_retries", function()
 	local started = Runtime.Now()
 	local first = buy("boost-1")
 	Runtime.Advance(0.5)
-	expect(thanks() == 1 and announced() == 1 and (buyer:GetAttribute("BoostSeconds") or 0) > 0, "the buyer is thanked when the purchase is granted")
+	expect(
+		thanks() == 1 and announced() == 1 and (buyer:GetAttribute("BoostSeconds") or 0) > 0,
+		"the buyer is thanked when the purchase is granted"
+	)
 	Runtime.AdvanceUntil(function()
 		return first.Done
 	end, 60)
 	expect(
-		first.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and Runtime.Now() - started < 10 and receiptSaved("boost-1"),
-		string.format("a purchase whose save fails once is saved on the next try, and confirmed (after %.1f s)", Runtime.Now() - started)
+		first.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted
+			and Runtime.Now() - started < 10
+			and receiptSaved("boost-1"),
+		string.format(
+			"a purchase whose save fails once is saved on the next try, and confirmed (after %.1f s)",
+			Runtime.Now() - started
+		)
 	)
 	expect(thanks() == 1 and announced() == 1, "and thanked once")
 
@@ -3692,8 +4311,14 @@ scenario("receipt_retries", function()
 	end, 60)
 	local waited = Runtime.Now() - started
 	expect(
-		second.Done and second.Results[2] == Enum.ProductPurchaseDecision.NotProcessedYet and waited >= 10 and waited < 30,
-		string.format("a purchase that can't be saved after several tries is left for Roblox to deliver again (after %.1f s)", waited)
+		second.Done
+			and second.Results[2] == Enum.ProductPurchaseDecision.NotProcessedYet
+			and waited >= 10
+			and waited < 30,
+		string.format(
+			"a purchase that can't be saved after several tries is left for Roblox to deliver again (after %.1f s)",
+			waited
+		)
 	)
 	expect(thanks() == 2 and announced() == 2, "(the buyer has it meanwhile, and was thanked)")
 	Runtime.DataStores.FailNext = 0
@@ -3802,7 +4427,11 @@ scenario("pass_prompts", function()
 			end
 			Runtime.Advance(0.2)
 			local prompt = Runtime.Prompts[#Runtime.Prompts]
-			all = all and price ~= nil and #Runtime.Prompts == count + 1 and prompt.Kind == "GamePass" and prompt.Id == TEST_IDS[passKey]
+			all = all
+				and price ~= nil
+				and #Runtime.Prompts == count + 1
+				and prompt.Kind == "GamePass"
+				and prompt.Id == TEST_IDS[passKey]
 		end
 		return all
 	end
@@ -3824,7 +4453,10 @@ scenario("pass_prompts", function()
 	finished(vera, "NightShift", true)
 	Runtime.Advance(10)
 	expect(veraPrompted and veraOn, "(the background check sees Vera's new pass before the purchase event)")
-	expect(notified(vera, "for your offline earnings") == 0, "offline earnings from before a pass was bought are not topped up for it")
+	expect(
+		notified(vera, "for your offline earnings") == 0,
+		"offline earnings from before a pass was bought are not topped up for it"
+	)
 	expect(
 		vera:GetAttribute("Pass_NightShift") == true and notified(vera, "Thank you! Night Shift is now active!") == 1,
 		"the pass is on, and she is thanked once"
@@ -3846,7 +4478,8 @@ scenario("pass_prompts", function()
 	Runtime.Advance(10)
 	expect(ottoPrompted and ottoOn, "(the slow first check sees Otto's new pass before the purchase event)")
 	expect(
-		notified(otto, "for your offline earnings") == 0 and notified(otto, "Thank you! Night Shift is now active!") == 1,
+		notified(otto, "for your offline earnings") == 0
+			and notified(otto, "Thank you! Night Shift is now active!") == 1,
 		"the same when a slow first check sees the purchase"
 	)
 	Runtime.RemovePlayer(otto)
@@ -3870,7 +4503,8 @@ scenario("pass_prompts", function()
 	Runtime.Advance(2)
 	expect(waltPrompted and waltOn and waltWaited, "(Roblox answers about Walt's pass while his prompt is open)")
 	expect(
-		notified(walt, "for your offline earnings") == 1 and (plotOf(walt):GetAttribute("Bank") or 0) > bank + waltOffline,
+		notified(walt, "for your offline earnings") == 1
+			and (plotOf(walt):GetAttribute("Bank") or 0) > bank + waltOffline,
 		"a pass owned before still tops up rewards once the prompt closes without a purchase"
 	)
 	expect(notified(walt, "Thank you!") == 0, "(and he isn't thanked for a purchase)")
@@ -3896,7 +4530,10 @@ scenario("pass_prompts", function()
 		wadePrompted and wadeWaited and wade:GetAttribute("Pass_NightShift") == true,
 		"(Wade's prompt closes before Roblox answers about his pass)"
 	)
-	expect(notified(wade, "for your offline earnings") == 1, "a pass owned before tops up rewards when Roblox answers after its prompt closed")
+	expect(
+		notified(wade, "for your offline earnings") == 1,
+		"a pass owned before tops up rewards when Roblox answers after its prompt closed"
+	)
 	Runtime.RemovePlayer(wade)
 
 	-- Xena has owned Night Shift for ages as well. She taps VIP's Buy and then
@@ -3929,8 +4566,14 @@ scenario("pass_prompts", function()
 	local yaraPrompted = clickBuys(yara, { "VIP", "NightShift" })
 	finished(yara, "VIP", false)
 	Runtime.Advance(6)
-	expect(yaraPrompted and yara:GetAttribute("Pass_NightShift") == true, "(Roblox answers about Yara's Night Shift after the VIP prompt closed)")
-	expect(notified(yara, "for your offline earnings") == 1, "and the same when Roblox answers after the other prompt closed")
+	expect(
+		yaraPrompted and yara:GetAttribute("Pass_NightShift") == true,
+		"(Roblox answers about Yara's Night Shift after the VIP prompt closed)"
+	)
+	expect(
+		notified(yara, "for your offline earnings") == 1,
+		"and the same when Roblox answers after the other prompt closed"
+	)
 	Runtime.RemovePlayer(yara)
 
 	-- Uma owns no passes. She taps VIP's Buy and then Night Shift's while Roblox
@@ -3945,7 +4588,10 @@ scenario("pass_prompts", function()
 	Runtime.PassOutageUntil = 0
 	Runtime.Advance(130)
 	expect(
-		umaPrompted and umaEarly == 0 and notified(uma, "for your offline earnings") == 0 and uma:GetAttribute("Pass_NightShift") ~= true,
+		umaPrompted
+			and umaEarly == 0
+			and notified(uma, "for your offline earnings") == 0
+			and uma:GetAttribute("Pass_NightShift") ~= true,
 		"a dropped prompt for a pass not owned tops nothing up"
 	)
 	Runtime.RemovePlayer(uma)
@@ -3963,8 +4609,14 @@ scenario("pass_prompts", function()
 	local zoeHeld = zoe:GetAttribute("Pass_NightShift") == true and notified(zoe, "for your offline earnings") == 0
 	Runtime.GetEvent(market, "PromptProductPurchaseFinished"):Fire(2111, 201, false)
 	Runtime.Advance(2)
-	expect(zoePrompted and zoeHeld, "(Roblox answers about Zoe's Night Shift while its prompt waits behind a cash pack's)")
-	expect(notified(zoe, "for your offline earnings") == 1, "a cash pack's prompt closing also tops up for a pass prompt Roblox dropped")
+	expect(
+		zoePrompted and zoeHeld,
+		"(Roblox answers about Zoe's Night Shift while its prompt waits behind a cash pack's)"
+	)
+	expect(
+		notified(zoe, "for your offline earnings") == 1,
+		"a cash pack's prompt closing also tops up for a pass prompt Roblox dropped"
+	)
 	Runtime.RemovePlayer(zoe)
 
 	-- Quinn buys VIP while Roblox can't check passes, then buys Night Shift.
@@ -3983,12 +4635,17 @@ scenario("pass_prompts", function()
 	Runtime.OwnedPasses[2112] = { [TEST_IDS.VIP] = true, [TEST_IDS.NightShift] = true }
 	finished(quinn, "VIP", true)
 	Runtime.Advance(6)
-	local quinnHeld = quinn:GetAttribute("Pass_NightShift") == true and notified(quinn, "for your offline earnings") == 0
+	local quinnHeld = quinn:GetAttribute("Pass_NightShift") == true
+		and notified(quinn, "for your offline earnings") == 0
 	finished(quinn, "NightShift", true)
 	Runtime.Advance(5)
-	expect(quinnVip and quinnNight and quinnHeld, "(Roblox answers about Quinn's new Night Shift while its prompt is open)")
 	expect(
-		notified(quinn, "for your offline earnings") == 0 and notified(quinn, "Thank you! Night Shift is now active!") == 1,
+		quinnVip and quinnNight and quinnHeld,
+		"(Roblox answers about Quinn's new Night Shift while its prompt is open)"
+	)
+	expect(
+		notified(quinn, "for your offline earnings") == 0
+			and notified(quinn, "Thank you! Night Shift is now active!") == 1,
 		"a repeated purchase event for another pass doesn't release a prompt's answer"
 	)
 	Runtime.RemovePlayer(quinn)
@@ -4013,7 +4670,11 @@ scenario("pass_prompts", function()
 	expect(yuriPrompted and yuriHeld, "(Roblox answers about Yuri's pass while his prompt is open)")
 	expect(
 		yuriSaved >= yuriBank + 10 * yuriOffline,
-		string.format("a top-up held for a prompt still open when the player leaves is saved (bank %d, saved %d)", yuriBank, yuriSaved)
+		string.format(
+			"a top-up held for a prompt still open when the player leaves is saved (bank %d, saved %d)",
+			yuriBank,
+			yuriSaved
+		)
 	)
 
 	-- Hal has owned 2x Cash for ages. Roblox answers about it while he has the
@@ -4025,8 +4686,14 @@ scenario("pass_prompts", function()
 	Runtime.PassOutageUntil = 0
 	local halPrompted = clickBuy(hal, "NightShift")
 	Runtime.Advance(6)
-	expect(halPrompted and hal:GetAttribute("Pass_DoubleCash") == true, "(Roblox answers about Hal's 2x Cash while his Night Shift prompt is open)")
-	expect(notified(hal, "for your offline earnings") == 1, "an answer about another pass isn't held for an open prompt")
+	expect(
+		halPrompted and hal:GetAttribute("Pass_DoubleCash") == true,
+		"(Roblox answers about Hal's 2x Cash while his Night Shift prompt is open)"
+	)
+	expect(
+		notified(hal, "for your offline earnings") == 1,
+		"an answer about another pass isn't held for an open prompt"
+	)
 	finished(hal, "NightShift", false)
 	Runtime.Advance(2)
 	expect(notified(hal, "for your offline earnings") == 1, "(and closing that prompt adds nothing)")
@@ -4157,7 +4824,11 @@ scenario("pass_prompts", function()
 			and cash(abe) - abeBefore >= 2 * abePaid - 1
 			and notified(abe, "Thank you! 2x Cash is now active!") == 1
 			and announcedBuying(abe) == 1,
-		string.format("a purchase reported twice still tops up a reward claimed meanwhile, once (paid %d, now %d)", abePaid, cash(abe) - abeBefore)
+		string.format(
+			"a purchase reported twice still tops up a reward claimed meanwhile, once (paid %d, now %d)",
+			abePaid,
+			cash(abe) - abeBefore
+		)
 	)
 	Runtime.RemovePlayer(abe)
 	Runtime.PassOutageUntil = 0
@@ -4260,12 +4931,19 @@ scenario("pass_prompts", function()
 	local boWaited = bo:GetAttribute("Pass_DoubleCash") ~= true
 	Runtime.Advance(10)
 	Runtime.PassHangUntil = {}
-	expect(boClaim.Done and boClaim.Results[1] == true and boClaim.Results[2] and boPaid > 0 and boWaited, "(Roblox's answer from before Bo's purchase comes while it is being confirmed)")
+	expect(
+		boClaim.Done and boClaim.Results[1] == true and boClaim.Results[2] and boPaid > 0 and boWaited,
+		"(Roblox's answer from before Bo's purchase comes while it is being confirmed)"
+	)
 	expect(
 		bo:GetAttribute("Pass_DoubleCash") == true
 			and notified(bo, "for your daily reward") == 1
 			and cash(bo) - boBefore >= 2 * boPaid - 1,
-		string.format("an answer from before a purchase doesn't cancel the top-up for a reward claimed meanwhile (paid %d, now %d)", boPaid, cash(bo) - boBefore)
+		string.format(
+			"an answer from before a purchase doesn't cancel the top-up for a reward claimed meanwhile (paid %d, now %d)",
+			boPaid,
+			cash(bo) - boBefore
+		)
 	)
 	Runtime.RemovePlayer(bo)
 
@@ -4335,7 +5013,9 @@ scenario("pass_prompts", function()
 	expect(calEarly, "(Roblox shows Cal's purchase only after one confirmation has given up)")
 	expect(eveEarly, "(and Eve's only after two have)")
 	expect(
-		dot:GetAttribute("Pass_DoubleCash") ~= true and notified(dot, NOT_CONFIRMED) == 1 and notified(dot, "Thank you!") == 0,
+		dot:GetAttribute("Pass_DoubleCash") ~= true
+			and notified(dot, NOT_CONFIRMED) == 1
+			and notified(dot, "Thank you!") == 0,
 		"a purchase Roblox doesn't show isn't turned on, and the player is told"
 	)
 	expect(
@@ -4387,7 +5067,10 @@ scenario("pass_prompts", function()
 	local floWaited = flo:GetAttribute("Pass_DoubleCash") ~= true
 	Runtime.OwnedPasses[2118] = { [TEST_IDS.DoubleCash] = true }
 	Runtime.Advance(15)
-	expect(floClaimed and floPaid > 0 and floWaited, "(Flo claims her daily reward while her purchase is being confirmed)")
+	expect(
+		floClaimed and floPaid > 0 and floWaited,
+		"(Flo claims her daily reward while her purchase is being confirmed)"
+	)
 	expect(
 		flo:GetAttribute("Pass_DoubleCash") == true
 			and notified(flo, "for your daily reward") == 1
@@ -4430,7 +5113,10 @@ scenario("pass_prompts", function()
 	Runtime.OwnedPasses[2119] = { [TEST_IDS.DoubleCash] = true }
 	finished(gil, "DoubleCash", true)
 	Runtime.Advance(70) -- past the next background check too
-	expect(gilClaimed and gilPaid > 0 and gilWaited, "(Gil's purchase is reported again after its confirmation gave up)")
+	expect(
+		gilClaimed and gilPaid > 0 and gilWaited,
+		"(Gil's purchase is reported again after its confirmation gave up)"
+	)
 	expect(
 		gil:GetAttribute("Pass_DoubleCash") == true
 			and notified(gil, "Thank you! 2x Cash is now active!") == 1
@@ -4471,7 +5157,10 @@ scenario("pass_prompts", function()
 	Runtime.OwnedPasses[2122] = { [TEST_IDS.NightShift] = true }
 	finished(kip, "NightShift", true)
 	Runtime.Advance(10)
-	expect(kipOffline > 0 and kipEarly and kipTold, "(Kip's offline earnings are paid while his faked report is being confirmed, and it isn't)")
+	expect(
+		kipOffline > 0 and kipEarly and kipTold,
+		"(Kip's offline earnings are paid while his faked report is being confirmed, and it isn't)"
+	)
 	expect(
 		kip:GetAttribute("Pass_NightShift") == true
 			and notified(kip, "Thank you! Night Shift is now active!") == 1
@@ -4502,13 +5191,21 @@ scenario("pass_prompts", function()
 	Runtime.OwnedPasses[2123] = { [TEST_IDS.NightShift] = true }
 	finished(lux, "NightShift", true)
 	Runtime.Advance(70)
-	expect(luxOffline > 0 and luxTold == 1, string.format("(Lux's faked reports aren't confirmed: told %d times)", luxTold))
+	expect(
+		luxOffline > 0 and luxTold == 1,
+		string.format("(Lux's faked reports aren't confirmed: told %d times)", luxTold)
+	)
 	expect(
 		lux:GetAttribute("Pass_NightShift") == true
 			and notified(lux, "Thank you! Night Shift is now active!") == 1
 			and notified(lux, "for your offline earnings") == 0
 			and bankOf(lux) < luxBank + luxOffline,
-		string.format("repeating a faked report doesn't keep rewards waiting for a real purchase (offline %d, bank %d, now %d)", luxOffline, luxBank, bankOf(lux))
+		string.format(
+			"repeating a faked report doesn't keep rewards waiting for a real purchase (offline %d, bank %d, now %d)",
+			luxOffline,
+			luxBank,
+			bankOf(lux)
+		)
 	)
 	Runtime.RemovePlayer(lux)
 
@@ -4576,7 +5273,11 @@ scenario("pass_prompts", function()
 	expect(moClaimed and moPaid > 0, "(Mo claims his daily reward after his faked report wasn't confirmed)")
 	expect(
 		notified(mo, "for your daily reward") == 0 and cash(mo) - moBefore == moPaid,
-		string.format("a reward claimed after a faked report wasn't confirmed isn't topped up for a later purchase (paid %d, now %d)", moPaid, cash(mo) - moBefore)
+		string.format(
+			"a reward claimed after a faked report wasn't confirmed isn't topped up for a later purchase (paid %d, now %d)",
+			moPaid,
+			cash(mo) - moBefore
+		)
 	)
 	Runtime.RemovePlayer(mo)
 
@@ -4600,7 +5301,9 @@ scenario("pass_prompts", function()
 	local nellFirst = callsSince(2125, nellFaked)
 	expect(nellFirst == 3, string.format("(Roblox is asked about Nell's purchase 3 times: %d)", nellFirst))
 	expect(
-		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 1 and notified(nell, "Thank you!") == 0,
+		nell:GetAttribute("Pass_DoubleCash") ~= true
+			and notified(nell, NOT_CONFIRMED) == 1
+			and notified(nell, "Thank you!") == 0,
 		"a faked report isn't trusted because Roblox's first answer failed, when the others say the pass isn't owned"
 	)
 	Runtime.Advance(60)
@@ -4613,7 +5316,9 @@ scenario("pass_prompts", function()
 	local nellSecond = callsSince(2125, nellAgain)
 	expect(nellSecond == 3, string.format("(Roblox is asked about Nell's second report 3 times: %d)", nellSecond))
 	expect(
-		nell:GetAttribute("Pass_DoubleCash") ~= true and notified(nell, NOT_CONFIRMED) == 2 and notified(nell, "Thank you!") == 0,
+		nell:GetAttribute("Pass_DoubleCash") ~= true
+			and notified(nell, NOT_CONFIRMED) == 2
+			and notified(nell, "Thank you!") == 0,
 		"nor because its last answer failed, after it said the pass isn't owned"
 	)
 	Runtime.RemovePlayer(nell)
@@ -4692,7 +5397,10 @@ scenario("rewards", function()
 	local raeData = DataService.Get(rae)
 	local price = Logic.RebirthPrice(2)
 	local raeIncome = Logic.ReturnIncome(raeData, Logic.NewContext())
-	expect((rae:GetAttribute("Income") or 0) == 0 and raeIncome > 0, "(Rae's new factory makes nothing yet; her last one did)")
+	expect(
+		(rae:GetAttribute("Income") or 0) == 0 and raeIncome > 0,
+		"(Rae's new factory makes nothing yet; her last one did)"
+	)
 	local raeOffline = remotesTo(rae, "OfflineEarnings")
 	local raeAmount = if raeOffline[1] then raeOffline[1].Args[1] else 0
 	expect(
@@ -4722,7 +5430,8 @@ scenario("rewards", function()
 	local sevenExtra = seven and seven:FindFirstChild("Extra")
 	local giftCount = #Runtime.Require(shared.Config).Gifts
 	local lastGift = panel(rae, "Gifts"):FindFirstChild("Gift" .. giftCount, true)
-	local giftAmount, giftExtra = lastGift and lastGift:FindFirstChild("Amount"), lastGift and lastGift:FindFirstChild("Extra")
+	local giftAmount, giftExtra =
+		lastGift and lastGift:FindFirstChild("Amount"), lastGift and lastGift:FindFirstChild("Extra")
 	expect(
 		sevenAmount
 			and sevenAmount.AutoLocalize == false
@@ -4730,7 +5439,7 @@ scenario("rewards", function()
 			and sevenExtra.Text == "+2x boost"
 			and sevenExtra.AutoLocalize == true
 			and tile:FindFirstChild("Extra") == nil,
-		"day 7's \"+2x boost\" is its own label, so it is translated: " .. tostring(sevenExtra and sevenExtra.Text)
+		'day 7\'s "+2x boost" is its own label, so it is translated: ' .. tostring(sevenExtra and sevenExtra.Text)
 	)
 	expect(
 		giftAmount
@@ -4747,7 +5456,11 @@ scenario("rewards", function()
 			and cash(rae) == raeDay2
 			and raeDay2 >= 0.05 * price
 			and raeMessage == "Day 2 reward: " .. Format.Money(raeDay2) .. "!",
-		string.format("her day 2 reward is a real step towards it, not a few dollars (%d): %s", cash(rae), tostring(raeMessage))
+		string.format(
+			"her day 2 reward is a real step towards it, not a few dollars (%d): %s",
+			cash(rae),
+			tostring(raeMessage)
+		)
 	)
 	Runtime.Advance(1.2)
 	local raeAgain, raeWait = invoke("ClaimDaily", rae)
@@ -4770,16 +5483,28 @@ scenario("rewards", function()
 	local backAmount = if backOffline[1] then backOffline[1].Args[1] else 0
 	local backAway = awayFor(raeBack)
 	expect(
-		#backOffline == 1 and backAway >= 150 and backAway <= 160 and backAmount <= 0.2 * price * backAway / 3600 and backAmount < raeAmount / 20,
-		string.format("a few minutes away pays for a few minutes, however good the factory (%d for %ds)", backAmount, backAway)
+		#backOffline == 1
+			and backAway >= 150
+			and backAway <= 160
+			and backAmount <= 0.2 * price * backAway / 3600
+			and backAmount < raeAmount / 20,
+		string.format(
+			"a few minutes away pays for a few minutes, however good the factory (%d for %ds)",
+			backAmount,
+			backAway
+		)
 	)
-	expect(raeBack:GetAttribute("GiftsClaimed") == "" and (raeBack:GetAttribute("GiftsPlayed") or 99) < 10, "(and the gifts start again)")
+	expect(
+		raeBack:GetAttribute("GiftsClaimed") == "" and (raeBack:GetAttribute("GiftsPlayed") or 99) < 10,
+		"(and the gifts start again)"
+	)
 	Runtime.RemovePlayer(raeBack)
 	Runtime.Advance(2)
 
 	-- Sam claimed seven days in a row. The eighth claim is day 1 of the next
 	-- round, and says so.
-	store["Player_4202"] = { Data = { Cash = 0, Owned = SMALL_FACTORY, DailyStreak = 7, LastDailyClaim = now() - 21 * 3600 } }
+	store["Player_4202"] =
+		{ Data = { Cash = 0, Owned = SMALL_FACTORY, DailyStreak = 7, LastDailyClaim = now() - 21 * 3600 } }
 	Runtime.Friends[4202] = { [4203] = true }
 	local sam = Runtime.AddPlayer({ Name = "Sam", UserId = 4202 })
 	loaded(sam)
@@ -4803,7 +5528,9 @@ scenario("rewards", function()
 	local tess = Runtime.AddPlayer({ Name = "Tess", UserId = 4203 })
 	Runtime.Advance(2.5)
 	expect(
-		tess:GetAttribute("FriendsInServer") == 1 and tess:GetAttribute("GroupMember") == nil and #remotesTo(tess, "OfflineEarnings") == 0,
+		tess:GetAttribute("FriendsInServer") == 1
+			and tess:GetAttribute("GroupMember") == nil
+			and #remotesTo(tess, "OfflineEarnings") == 0,
 		"offline earnings wait a moment for Roblox to say whether the player is in the group"
 	)
 	Runtime.Advance(3)
@@ -4814,8 +5541,15 @@ scenario("rewards", function()
 	local withGroup = Logic.OfflineEarnings(1, 1 + tessAway, 3 * 1.1, false, 0)
 	local withFriend = Logic.OfflineEarnings(1, 1 + tessAway, 3 * 1.2, false, 0)
 	expect(
-		math.abs((tess:GetAttribute("BonusPercent") or 0) - 0.2) < 1e-6 and #tessOffline == 1 and tessAmount == withGroup and withFriend > withGroup,
-		string.format("offline earnings count the group bonus but not friends who are here now (%d, expected %d)", tessAmount, withGroup)
+		math.abs((tess:GetAttribute("BonusPercent") or 0) - 0.2) < 1e-6
+			and #tessOffline == 1
+			and tessAmount == withGroup
+			and withFriend > withGroup,
+		string.format(
+			"offline earnings count the group bonus but not friends who are here now (%d, expected %d)",
+			tessAmount,
+			withGroup
+		)
 	)
 	Runtime.RemovePlayer(tess)
 	Runtime.RemovePlayer(sam)
@@ -4825,7 +5559,8 @@ scenario("rewards", function()
 	-- while Roblox can't confirm the pass: it is sized from her last factory,
 	-- and topped up by the same sum once Roblox answers. (Her last factory
 	-- earns 13.5 a second, so three minutes of it beat the day's floor.)
-	local umaFactory = { A_Dropper1 = true, A_Dropper2 = true, A_Dropper3 = true, A_Upgrader1 = true, A_Upgrader2 = true }
+	local umaFactory =
+		{ A_Dropper1 = true, A_Dropper2 = true, A_Dropper3 = true, A_Upgrader1 = true, A_Upgrader2 = true }
 	Runtime.OwnedPasses[4204] = { [TEST_IDS.DoubleCash] = true }
 	store["Player_4204"] = { Data = { Cash = 0, Rebirths = 1, LastFactory = umaFactory } }
 	Runtime.PassOutageUntil = math.huge
@@ -4847,14 +5582,18 @@ scenario("rewards", function()
 	local vicClaimed = invoke("ClaimDaily", vic)
 	local vicReborn = invoke("RequestRebirth", vic)
 	local vicData = DataService.Get(vic)
-	expect(vicClaimed == true and vicReborn == true and vicData.Rebirths == 1 and cash(vic) == 0, "(Vic claims and rebirths while Roblox is quiet)")
+	expect(
+		vicClaimed == true and vicReborn == true and vicData.Rebirths == 1 and cash(vic) == 0,
+		"(Vic claims and rebirths while Roblox is quiet)"
+	)
 	-- Wes and Xan own Night Shift and were away for three hours. Roblox stays
 	-- quiet, so after a while they are paid without the pass, with a top-up
 	-- to come. Wes then rebirths: his top-up belonged to the plot he emptied.
 	-- Xan doesn't, and gets his.
 	for _, userId in { 4206, 4207 } do
 		Runtime.OwnedPasses[userId] = { [TEST_IDS.NightShift] = true }
-		store["Player_" .. userId] = { Data = { Cash = Logic.RebirthPrice(0), Owned = SMALL_FACTORY, LastSeen = now() - 3 * 3600 } }
+		store["Player_" .. userId] =
+			{ Data = { Cash = Logic.RebirthPrice(0), Owned = SMALL_FACTORY, LastSeen = now() - 3 * 3600 } }
 	end
 	local wes = Runtime.AddPlayer({ Name = "Wes", UserId = 4206 })
 	local xan = Runtime.AddPlayer({ Name = "Xan", UserId = 4207 })
@@ -4882,8 +5621,14 @@ scenario("rewards", function()
 	Runtime.Advance(2)
 	local umaFull = Logic.DailyCash(1, 2 * 13.5 * 1.5, 1)
 	expect(
-		cash(uma) == umaFull and umaFull == 2 * umaBase and notified(uma, "+" .. Format.Money(umaFull - umaBase) .. " for your daily reward") == 1,
-		string.format("a reward sized from the last factory is topped up by the same sum (%d, expected %d)", cash(uma), umaFull)
+		cash(uma) == umaFull
+			and umaFull == 2 * umaBase
+			and notified(uma, "+" .. Format.Money(umaFull - umaBase) .. " for your daily reward") == 1,
+		string.format(
+			"a reward sized from the last factory is topped up by the same sum (%d, expected %d)",
+			cash(uma),
+			umaFull
+		)
 	)
 	expect(
 		cash(vic) == 0
@@ -4891,19 +5636,30 @@ scenario("rewards", function()
 			and #remotesTo(vic, "OfflineEarnings") == 0
 			and notified(vic, "for your daily reward") == 0
 			and notified(vic, "for your offline earnings") == 0,
-		string.format("rewards from before a rebirth are not paid or topped up after it (cash %d, bank %d)", cash(vic), vicData.Bank)
+		string.format(
+			"rewards from before a rebirth are not paid or topped up after it (cash %d, bank %d)",
+			cash(vic),
+			vicData.Bank
+		)
 	)
 	Runtime.AdvanceUntil(function()
 		return wes:GetAttribute("Pass_NightShift") == true and xan:GetAttribute("Pass_NightShift") == true
 	end, 120)
 	Runtime.Advance(2)
 	expect(
-		notified(xan, "+" .. Format.Money(wesFull - wesFree) .. " for your offline earnings") == 1 and xanData.Bank >= xanBank + wesFull - wesFree,
+		notified(xan, "+" .. Format.Money(wesFull - wesFree) .. " for your offline earnings") == 1
+			and xanData.Bank >= xanBank + wesFull - wesFree,
 		string.format("(Xan's offline earnings are topped up for Night Shift: bank %d, was %d)", xanData.Bank, xanBank)
 	)
 	expect(
-		wes:GetAttribute("Pass_NightShift") == true and notified(wes, "for your offline earnings") == 0 and wesData.Bank == 0 and cash(wes) == 0,
-		string.format("an offline top-up still to come does not land in the factory after a rebirth (bank %d)", wesData.Bank)
+		wes:GetAttribute("Pass_NightShift") == true
+			and notified(wes, "for your offline earnings") == 0
+			and wesData.Bank == 0
+			and cash(wes) == 0,
+		string.format(
+			"an offline top-up still to come does not land in the factory after a rebirth (bank %d)",
+			wesData.Bank
+		)
 	)
 	Runtime.RemovePlayer(wes)
 	Runtime.RemovePlayer(xan)
@@ -4928,7 +5684,10 @@ scenario("rewards", function()
 	umaData.TotalEarned = 2_000_000
 	Runtime.Advance(10)
 	Runtime.BadgeErrors[TEST_IDS.Millionaire] = nil
-	expect(not hasBadge(4204, TEST_IDS.Millionaire) and badgeCalls(4204, TEST_IDS.Millionaire) == 2, "(Roblox can't be reached for 10 seconds)")
+	expect(
+		not hasBadge(4204, TEST_IDS.Millionaire) and badgeCalls(4204, TEST_IDS.Millionaire) == 2,
+		"(Roblox can't be reached for 10 seconds)"
+	)
 	Runtime.Advance(35)
 	expect(hasBadge(4204, TEST_IDS.Millionaire), "a badge earned during a short outage is awarded once Roblox is back")
 	-- A long outage while her factory is full, and she rebirths before it
@@ -4938,7 +5697,10 @@ scenario("rewards", function()
 	umaData.Owned = fullFactory(1)
 	Runtime.Advance(30 * 60, 0.5)
 	local asked = badgeCalls(4204, TEST_IDS.FullFactory)
-	expect(asked >= 6 and asked <= 10, "during a 30 minute outage Roblox is asked about a badge a handful of times (" .. asked .. ")")
+	expect(
+		asked >= 6 and asked <= 10,
+		"during a 30 minute outage Roblox is asked about a badge a handful of times (" .. asked .. ")"
+	)
 	umaData.Owned = Catalog.DefaultOwned()
 	Runtime.BadgeErrors[TEST_IDS.FullFactory] = nil
 	Runtime.Advance(301, 0.5)
@@ -4956,7 +5718,10 @@ scenario("rewards", function()
 	Runtime.Advance(3)
 	local vicSave = savedData(4205)
 	expect(
-		vicSave and vicSave.Data.BadgesOwed and vicSave.Data.BadgesOwed.FullFactory == true and not hasBadge(4205, TEST_IDS.FullFactory),
+		vicSave
+			and vicSave.Data.BadgesOwed
+			and vicSave.Data.BadgesOwed.FullFactory == true
+			and not hasBadge(4205, TEST_IDS.FullFactory),
 		"a badge Roblox could not award is noted in the save"
 	)
 	-- Vic's cash: what his save started with and his daily reward came in,
@@ -4967,7 +5732,12 @@ scenario("rewards", function()
 		math.abs(Logic.RebirthPrice(0) + vicEarned - vicSpent - vicSave.Data.Cash) < 1
 			and (vicFlows["+TimedReward/DailyReward"] or 0) > 0
 			and vicFlows["-Rebirth/Rebirth"] == Logic.RebirthPrice(0) + vicFlows["+TimedReward/DailyReward"],
-		string.format("analytics: every dollar of Vic's adds up through the rebirth (%d in, %d out, %d saved)", vicEarned, vicSpent, vicSave.Data.Cash)
+		string.format(
+			"analytics: every dollar of Vic's adds up through the rebirth (%d in, %d out, %d saved)",
+			vicEarned,
+			vicSpent,
+			vicSave.Data.Cash
+		)
 	)
 	Runtime.BadgeErrors[TEST_IDS.FullFactory] = nil
 	local vicBack = Runtime.AddPlayer({ Name = "Vic", UserId = 4205 })
@@ -4989,7 +5759,10 @@ scenario("rewards", function()
 		return remotes.RequestRebirth.OnServerInvoke(yan)
 	end, 5)
 	expect(
-		yanReborn == true and yanData.Rebirths == 1 and not Logic.OwnsEverything(yanData) and not hasBadge(4208, TEST_IDS.FullFactory),
+		yanReborn == true
+			and yanData.Rebirths == 1
+			and not Logic.OwnsEverything(yanData)
+			and not hasBadge(4208, TEST_IDS.FullFactory),
 		"(Yan completes the factory and rebirths before the next badge check)"
 	)
 	Runtime.Advance(5)
@@ -4998,10 +5771,14 @@ scenario("rewards", function()
 		"a factory completed just before a rebirth still earns its badge"
 	)
 	expect(
-		warningsWith("Could not award badge Millionaire") == 1 and warningsWith("Could not award badge FullFactory") == 1,
+		warningsWith("Could not award badge Millionaire") == 1
+			and warningsWith("Could not award badge FullFactory") == 1,
 		"each badge that could not be awarded is reported once"
 	)
-	noUnexpectedWarnings("rewards", { "Could not award badge Millionaire", "Could not award badge FullFactory", "Could not check pass" })
+	noUnexpectedWarnings(
+		"rewards",
+		{ "Could not award badge Millionaire", "Could not award badge FullFactory", "Could not check pass" }
+	)
 	-- Uma's daily reward and its top-up are reported as one source, and her
 	-- cash adds up.
 	Runtime.RemovePlayer(uma)
@@ -5010,7 +5787,12 @@ scenario("rewards", function()
 	local umaSaved = savedData(4204).Data.Cash
 	expect(
 		umaFlows["+TimedReward/DailyReward"] == umaFull and math.abs(umaEarned - umaSpent - umaSaved) < 1,
-		string.format("analytics: Uma's reward is reported with its top-up, and every dollar adds up (%d in, %d out, %d saved)", umaEarned, umaSpent, umaSaved)
+		string.format(
+			"analytics: Uma's reward is reported with its top-up, and every dollar adds up (%d in, %d out, %d saved)",
+			umaEarned,
+			umaSpent,
+			umaSaved
+		)
 	)
 	report("rewards")
 end)
@@ -5049,7 +5831,10 @@ scenario("badges", function()
 	expect(owned[TEST_IDS.FirstRebirth] == true, "a badge for a milestone reached before is awarded on join")
 	expect(Runtime.BadgeAwards == awardsBefore + 1, "only that badge is awarded")
 	expect(awardCalls(3001, TEST_IDS.Welcome) == 0, "a badge the player already owns is not awarded again")
-	expect(owned[TEST_IDS.Millionaire] ~= true and owned[TEST_IDS.Rebirth5] ~= true, "milestones not reached yet give no badge")
+	expect(
+		owned[TEST_IDS.Millionaire] ~= true and owned[TEST_IDS.Rebirth5] ~= true,
+		"milestones not reached yet give no badge"
+	)
 	-- Crossing a milestone while playing.
 	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
 	local data = DataService.Get(amy)
@@ -5068,7 +5853,10 @@ scenario("badges", function()
 	Runtime.Advance(60)
 	local benOwned = Runtime.Badges[3002] or {}
 	expect(benOwned[TEST_IDS.Welcome] ~= true, "(the broken badge can't be awarded)")
-	expect(warningsWith("Could not award badge Welcome (id 301)") == 1, "a badge that can't be awarded is reported once")
+	expect(
+		warningsWith("Could not award badge Welcome (id 301)") == 1,
+		"a badge that can't be awarded is reported once"
+	)
 	expect(ben.Parent ~= nil, "(Ben is still playing)")
 	expect(awardCalls(3002, TEST_IDS.Welcome) == 0, "(the broken badge fails before the award)")
 	local benAsked = 0
@@ -5077,7 +5865,10 @@ scenario("badges", function()
 			benAsked += 1
 		end
 	end
-	expect(benAsked >= 1 and benAsked <= 3, "and Roblox is asked about it at most 3 times, not every few seconds (" .. benAsked .. ")")
+	expect(
+		benAsked >= 1 and benAsked <= 3,
+		"and Roblox is asked about it at most 3 times, not every few seconds (" .. benAsked .. ")"
+	)
 
 	-- A badge Roblox does not award (a disabled one): reported once, tried only a few times.
 	Runtime.BadgesNotAwarded[TEST_IDS.FirstRebirth] = true
@@ -5243,13 +6034,21 @@ scenario("ads", function()
 	-- last time, so it isn't asked again in the background, however long the
 	-- player stays: only when the window opens (and right before a video).
 	Runtime.Advance(15 * 60, 0.5)
-	expect(checksFor(ben) == checksBefore, "Roblox isn't asked again in the background once it has had an ad (" .. checksFor(ben) - checksBefore .. " checks)")
+	expect(
+		checksFor(ben) == checksBefore,
+		"Roblox isn't asked again in the background once it has had an ad ("
+			.. checksFor(ben) - checksBefore
+			.. " checks)"
+	)
 	Runtime.Click(video) -- closes the window
 	Runtime.Advance(0.5)
 	expect(adPanel and not adPanel.Visible, "(Ben closes the Free Cash window)")
 	Runtime.Click(video)
 	Runtime.Advance(0.5)
-	expect(checksFor(ben) == checksBefore + 1, "it is asked when the Free Cash window opens (" .. checksFor(ben) - checksBefore .. ")")
+	expect(
+		checksFor(ben) == checksBefore + 1,
+		"it is asked when the Free Cash window opens (" .. checksFor(ben) - checksBefore .. ")"
+	)
 	Runtime.Advance(60)
 	expect(checksFor(ben) == checksBefore + 1, "and not again while the window stays open")
 
@@ -5264,11 +6063,18 @@ scenario("ads", function()
 	-- The server holds the next try for a few seconds, and says so: the button
 	-- counts the hold down, and taps during it don't ask Roblox for an ad.
 	expect(
-		type(ben:GetAttribute("AdRetryAt")) == "number" and ben:GetAttribute("AdRetryAt") > Runtime.Epoch + Runtime.Now(),
+		type(ben:GetAttribute("AdRetryAt")) == "number"
+			and ben:GetAttribute("AdRetryAt") > Runtime.Epoch + Runtime.Now(),
 		"the server tells the player's device how long the next try is held"
 	)
-	expect(watch and string.find(watch.Text, "Try again in %d:%d%d"), "the Watch button counts the hold down (" .. (watch and watch.Text or "?") .. ")")
-	expect(caption(ben) == "Video" and badge and not badge.Visible, "and the menu button doesn't say Free! meanwhile (" .. caption(ben) .. ")")
+	expect(
+		watch and string.find(watch.Text, "Try again in %d:%d%d"),
+		"the Watch button counts the hold down (" .. (watch and watch.Text or "?") .. ")"
+	)
+	expect(
+		caption(ben) == "Video" and badge and not badge.Visible,
+		"and the menu button doesn't say Free! meanwhile (" .. caption(ben) .. ")"
+	)
 	local heldChecks, heldInvokes = checksFor(ben), #remotesTo(ben, "WatchAd")
 	for _ = 1, 3 do
 		Runtime.Click(watch)
@@ -5285,11 +6091,18 @@ scenario("ads", function()
 	local early = invoke(ben)
 	Runtime.Advance(1)
 	expect(
-		early.Done and early.Results[2] == false and showsFor(ben) == 2 and string.find(tostring(early.Results[3]), "moment", 1, true) ~= nil,
-		"right after a video that didn't finish, the server asks the player to wait a moment: " .. tostring(early.Results and early.Results[3])
+		early.Done
+			and early.Results[2] == false
+			and showsFor(ben) == 2
+			and string.find(tostring(early.Results[3]), "moment", 1, true) ~= nil,
+		"right after a video that didn't finish, the server asks the player to wait a moment: "
+			.. tostring(early.Results and early.Results[3])
 	)
 	Runtime.Advance(10)
-	expect(caption(ben) == "Free!" and watch and string.find(watch.Text, "Watch video", 1, true), "after the hold the button is ready again (" .. caption(ben) .. ")")
+	expect(
+		caption(ben) == "Free!" and watch and string.find(watch.Text, "Watch video", 1, true),
+		"after the hold the button is ready again (" .. caption(ben) .. ")"
+	)
 	local adSeconds = Runtime.AdSeconds
 	Runtime.AdSeconds = 0
 	Runtime.AdResult = "AdNotReady"
@@ -5324,9 +6137,14 @@ scenario("ads", function()
 	Runtime.Advance(15)
 	local soon = invoke(ben)
 	Runtime.Advance(1)
-	expect(soon.Done and soon.Results[2] == false and showsFor(ben) == showsBefore, "after an error the next try waits longer than a few seconds")
 	expect(
-		string.find(tostring(soon.Results[3]), "Try again in %d+s") ~= nil and watch and string.find(watch.Text, "Try again in", 1, true),
+		soon.Done and soon.Results[2] == false and showsFor(ben) == showsBefore,
+		"after an error the next try waits longer than a few seconds"
+	)
+	expect(
+		string.find(tostring(soon.Results[3]), "Try again in %d+s") ~= nil
+			and watch
+			and string.find(watch.Text, "Try again in", 1, true),
 		"a long hold is named, by the server and on the button: " .. tostring(soon.Results[3])
 	)
 	Runtime.Advance(20)
@@ -5342,7 +6160,10 @@ scenario("ads", function()
 	Runtime.AdResult = "ShowCompleted"
 	local first, second = invoke(ben), invoke(ben)
 	Runtime.Advance(Runtime.AdSeconds + 3)
-	expect(showsFor(ben) == benShowsSoFar + 1, "two requests at once play one video (" .. showsFor(ben) - benShowsSoFar .. ")")
+	expect(
+		showsFor(ben) == benShowsSoFar + 1,
+		"two requests at once play one video (" .. showsFor(ben) - benShowsSoFar .. ")"
+	)
 	expect(first.Done and second.Done, "both requests are answered")
 	local answers = { first.Results and first.Results[2], second.Results and second.Results[2] }
 	expect(table.find(answers, true) and table.find(answers, false), "one plays, the other is refused")
@@ -5359,7 +6180,10 @@ scenario("ads", function()
 	expect(#receiptsFor(ben) == 3, "a reward that arrives first is granted")
 	expect(notified(ben, "Thanks for watching! You got") == thanked + 1, "and thanked once")
 	local readyNow = ben:GetAttribute("AdReadyAt")
-	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts one wait")
+	expect(
+		readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30,
+		"and starts one wait"
+	)
 
 	-- Roblox says to grant from the receipt, not from how ShowRewardedVideoAdAsync
 	-- says the video ended: a reward Roblox sends for a video it reports as
@@ -5378,7 +6202,10 @@ scenario("ads", function()
 		"a reward Roblox sends for a video it reports as not completed is granted"
 	)
 	readyNow = ben:GetAttribute("AdReadyAt")
-	expect(readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30, "and starts the wait")
+	expect(
+		readyNow ~= readyBefore and readyNow - (Runtime.Epoch + Runtime.Now()) > cooldown - 30,
+		"and starts the wait"
+	)
 	expect((DataService.Get(ben) :: any).AdReadyAt == readyNow, "in the save too")
 	expect(savedData(4002).Data.AdReadyAt == readyNow, "which is saved with the reward")
 
@@ -5484,7 +6311,9 @@ scenario("ads", function()
 	end, 30)
 	Runtime.Advance(1)
 	expect(
-		type(waitEnds) == "number" and waitEnds > Runtime.Epoch + Runtime.Now() and ben:GetAttribute("AdReadyAt") == waitEnds,
+		type(waitEnds) == "number"
+			and waitEnds > Runtime.Epoch + Runtime.Now()
+			and ben:GetAttribute("AdReadyAt") == waitEnds,
 		"a wait still running when the player left goes on when they come back"
 	)
 	local rejoined = invoke(ben)
@@ -5510,7 +6339,10 @@ scenario("ads", function()
 	Runtime.StartClient(ben)
 	Runtime.Advance(60)
 	expect(
-		ben:GetAttribute("AdReadyAt") == waitEnds and menuButton(ben, "Video") ~= nil and not shown(ben) and checksFor(ben) == 0,
+		ben:GetAttribute("AdReadyAt") == waitEnds
+			and menuButton(ben, "Video") ~= nil
+			and not shown(ben)
+			and checksFor(ben) == 0,
 		"and the button waits when the game loads on the device after the save"
 	)
 	Runtime.Advance(waitEnds - (Runtime.Epoch + Runtime.Now()) + 50, 0.5)
@@ -5539,7 +6371,9 @@ scenario("ads", function()
 	end, 60)
 	Runtime.Advance(0.5)
 	expect(
-		stale == Enum.ProductPurchaseDecision.PurchaseGranted and cash(fay) >= fayCash + 1000 and notified(fay, "Thanks for watching!") == 1,
+		stale == Enum.ProductPurchaseDecision.PurchaseGranted
+			and cash(fay) >= fayCash + 1000
+			and notified(fay, "Thanks for watching!") == 1,
 		"a reward Roblox delivers again on a later visit is paid"
 	)
 	expect(fay:GetAttribute("AdReadyAt") == nil, "but starts no wait")
@@ -5568,8 +6402,14 @@ scenario("ads", function()
 	Runtime.Advance(10)
 	Runtime.AdReceiptFirst = false
 	local gilSave = savedData(4007)
-	expect(gilSaving and gilSave and gilSave.Data.Cash >= gilCash + 1000, "(Gil leaves while his video's reward is being saved; the reward is saved)")
-	expect(gilSave and gilSave.Data.AdReadyAt > Runtime.Epoch + Runtime.Now() + cooldown - 60, "and so is the wait before his next video")
+	expect(
+		gilSaving and gilSave and gilSave.Data.Cash >= gilCash + 1000,
+		"(Gil leaves while his video's reward is being saved; the reward is saved)"
+	)
+	expect(
+		gilSave and gilSave.Data.AdReadyAt > Runtime.Epoch + Runtime.Now() + cooldown - 60,
+		"and so is the wait before his next video"
+	)
 	gil = Runtime.AddPlayer({ Name = "Gil", UserId = 4007, Client = true })
 	Runtime.AdvanceUntil(function()
 		return gil:GetAttribute("DataLoaded") == true
@@ -5577,7 +6417,10 @@ scenario("ads", function()
 	Runtime.Advance(1)
 	local gilAgain = invoke(gil)
 	Runtime.Advance(2)
-	expect(gilAgain.Done and gilAgain.Results[2] == false and showsFor(gil) == 0, "so when he comes back, his next video still waits")
+	expect(
+		gilAgain.Done and gilAgain.Results[2] == false and showsFor(gil) == 0,
+		"so when he comes back, his next video still waits"
+	)
 	Runtime.RemovePlayer(gil)
 	Runtime.Advance(2)
 
@@ -5609,7 +6452,8 @@ scenario("ads", function()
 	-- Ivy's factory makes money and her 2x boost is running. The window still
 	-- says exactly what the video pays: ten minutes of income, without the boost.
 	Runtime.AdAvailabilityFor[4009] = "IsAvailable"
-	store["Player_4009"] = { Data = { Cash = 0, Rebirths = 20, Owned = { A_Dropper1 = true, SlimePump = true }, BoostSeconds = 1200 } }
+	store["Player_4009"] =
+		{ Data = { Cash = 0, Rebirths = 20, Owned = { A_Dropper1 = true, SlimePump = true }, BoostSeconds = 1200 } }
 	local ivy = Runtime.AddPlayer({ Name = "Ivy", UserId = 4009, Client = true })
 	Runtime.Advance(55)
 	Runtime.Click(menuButton(ivy, "Video"))
@@ -5636,7 +6480,11 @@ scenario("ads", function()
 	)
 	expect(
 		math.abs(ivyGained - ivyExpected) <= 1,
-		string.format("a video pays the Bucket of Cash's minutes of income, without the boost (%d, expected %d)", ivyGained, ivyExpected)
+		string.format(
+			"a video pays the Bucket of Cash's minutes of income, without the boost (%d, expected %d)",
+			ivyGained,
+			ivyExpected
+		)
 	)
 	expect(ivyShown == "+" .. Format.Money(ivyGained), "and the window said exactly that (" .. ivyShown .. ")")
 	Runtime.RemovePlayer(ivy)
@@ -5656,12 +6504,23 @@ scenario("ads", function()
 	Runtime.Click(menuButton(jon, "Video"))
 	Runtime.Advance(0.05)
 	Runtime.Click(jonWatch)
-	expect(checksFor(jon) == jonChecks + 1 and showsFor(jon) == 0, "(Jon taps Watch while the window's own check is running)")
+	expect(
+		checksFor(jon) == jonChecks + 1 and showsFor(jon) == 0,
+		"(Jon taps Watch while the window's own check is running)"
+	)
 	Runtime.Advance(1.5)
-	expect(showsFor(jon) == 1, "a tap on Watch while the window's check is running plays one video once Roblox answers (" .. showsFor(jon) .. ")")
+	expect(
+		showsFor(jon) == 1,
+		"a tap on Watch while the window's check is running plays one video once Roblox answers ("
+			.. showsFor(jon)
+			.. ")"
+	)
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	Runtime.AdResult = "ShowCompleted"
-	expect(showsFor(jon) == 1 and jon:GetAttribute("AdReadyAt") == nil, "(Jon closes his video early: no reward and no wait)")
+	expect(
+		showsFor(jon) == 1 and jon:GetAttribute("AdReadyAt") == nil,
+		"(Jon closes his video early: no reward and no wait)"
+	)
 	Runtime.Advance(cooldown + 10, 0.5)
 	local straggler = Runtime.Await(function()
 		return market.ProcessReceipt({
@@ -5741,10 +6600,16 @@ scenario("ads", function()
 	Runtime.Advance(60)
 	expect(not shown(dan) and checksFor(dan) == 1, "no ad yet: no button")
 	Runtime.Advance(200)
-	expect(checksFor(dan) == 1, "with no ad, Roblox is asked again only rarely (" .. checksFor(dan) .. " checks in the first 4 minutes)")
+	expect(
+		checksFor(dan) == 1,
+		"with no ad, Roblox is asked again only rarely (" .. checksFor(dan) .. " checks in the first 4 minutes)"
+	)
 	Runtime.AdAvailabilityFor[4004] = "IsAvailable"
 	Runtime.Advance(105)
-	expect(shown(dan) and checksFor(dan) == 2, "the button shows once Roblox has an ad (" .. checksFor(dan) .. " checks)")
+	expect(
+		shown(dan) and checksFor(dan) == 2,
+		"the button shows once Roblox has an ad (" .. checksFor(dan) .. " checks)"
+	)
 
 	-- Roblox's answer right before the video is what counts: with no ad then,
 	-- no video plays, and the player is told.
@@ -5755,7 +6620,10 @@ scenario("ads", function()
 	Runtime.AdAvailabilityFor[4004] = "NoFill"
 	Runtime.Click(danWatch)
 	Runtime.Advance(1)
-	expect(showsFor(dan) == 0 and toastShown(dan, "No video is ready right now"), "with no ad right before the video, none plays and the player is told")
+	expect(
+		showsFor(dan) == 0 and toastShown(dan, "No video is ready right now"),
+		"with no ad right before the video, none plays and the player is told"
+	)
 	-- Roblox can also say its ad isn't ready once it comes to show it: no
 	-- reward, no wait, and the player is told.
 	local danChecks = checksFor(dan)
@@ -5770,18 +6638,24 @@ scenario("ads", function()
 	Runtime.Advance(11 * 60, 0.5)
 	expect(
 		shown(dan) and caption(dan) == "Video" and checksFor(dan) == danChecks,
-		"with the button showing, Roblox isn't asked in the background after a no-ad answer (" .. checksFor(dan) - danChecks .. " checks in 11 minutes)"
+		"with the button showing, Roblox isn't asked in the background after a no-ad answer ("
+			.. checksFor(dan) - danChecks
+			.. " checks in 11 minutes)"
 	)
 	Runtime.Click(menuButton(dan, "Video"))
 	Runtime.Advance(0.5)
-	expect(checksFor(dan) == danChecks + 1 and caption(dan) == "Free!", "opening the window asks, and the button says Free! again (" .. caption(dan) .. ")")
+	expect(
+		checksFor(dan) == danChecks + 1 and caption(dan) == "Free!",
+		"opening the window asks, and the button says Free! again (" .. caption(dan) .. ")"
+	)
 	Runtime.AdResult = "AdNotReady"
 	Runtime.Click(danWatch)
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	Runtime.AdResult = "ShowCompleted"
 	expect(showsFor(dan) == 1 and #receiptsFor(dan) == 0, "(Roblox says its ad isn't ready when it comes to show it)")
 	expect(
-		dan:GetAttribute("AdReadyAt") == nil and (DataService.Get(dan) :: any).AdReadyAt <= Runtime.Epoch + Runtime.Now(),
+		dan:GetAttribute("AdReadyAt") == nil
+			and (DataService.Get(dan) :: any).AdReadyAt <= Runtime.Epoch + Runtime.Now(),
 		"that gives no reward and starts no wait, in the save either"
 	)
 	expect(toastShown(dan, "Try again in a little while"), "and the player is told")
@@ -5850,7 +6724,10 @@ scenario("ads", function()
 	Runtime.Advance(1)
 	local codePaid = cash(tia) - tiaCash
 	tiaCash = cash(tia)
-	expect(redeemed and videoPaid > 0 and codePaid > 0, "(Tia watches a video and redeems a code while Roblox is quiet)")
+	expect(
+		redeemed and videoPaid > 0 and codePaid > 0,
+		"(Tia watches a video and redeems a code while Roblox is quiet)"
+	)
 	Runtime.PassOutageUntil = 0
 	Runtime.AdvanceUntil(function()
 		return tia:GetAttribute("Pass_DoubleCash") == true and cash(tia) > tiaCash
@@ -5866,7 +6743,9 @@ scenario("ads", function()
 		end
 	end
 	expect(
-		videoReported > videoPaid and codeReported > codePaid and videoReported + codeReported == videoPaid + codePaid + toppedUp,
+		videoReported > videoPaid
+			and codeReported > codePaid
+			and videoReported + codeReported == videoPaid + codePaid + toppedUp,
 		string.format(
 			"top-ups are reported like the rewards they add to (video %d, code %d: paid %d + %d, then %d)",
 			videoReported,
@@ -5878,9 +6757,15 @@ scenario("ads", function()
 	)
 	local tiaEvents = analyticsFor(tia, "LogEconomyEvent")
 	local lastBalance = if #tiaEvents > 0 then tiaEvents[#tiaEvents].Args[4] else -1
-	expect(lastBalance == math.floor(cash(tia)), string.format("with the cash she has after them (%d, has %d)", lastBalance, cash(tia)))
+	expect(
+		lastBalance == math.floor(cash(tia)),
+		string.format("with the cash she has after them (%d, has %d)", lastBalance, cash(tia))
+	)
 
-	noUnexpectedWarnings("ads", { "Could not play a rewarded video ad", "Could not check pass", "Could not confirm pass" })
+	noUnexpectedWarnings(
+		"ads",
+		{ "Could not play a rewarded video ad", "Could not check pass", "Could not confirm pass" }
+	)
 	report("ads")
 end)
 
@@ -5943,8 +6828,14 @@ scenario("shop_offers", function()
 	Runtime.Advance(1)
 	local shop = panel(nia, "Shop")
 	expect(shop and shop.Visible, "(Nia opens the shop)")
-	expect(priceOf(nia, "DoubleCash") == " R$ 77", "a card shows the price Roblox gives (" .. priceOf(nia, "DoubleCash") .. ")")
-	expect(priceOf(nia, "VIP") == "R$ ...", "a price Roblox hasn't given shows a placeholder (" .. priceOf(nia, "VIP") .. ")")
+	expect(
+		priceOf(nia, "DoubleCash") == " R$ 77",
+		"a card shows the price Roblox gives (" .. priceOf(nia, "DoubleCash") .. ")"
+	)
+	expect(
+		priceOf(nia, "VIP") == "R$ ...",
+		"a price Roblox hasn't given shows a placeholder (" .. priceOf(nia, "VIP") .. ")"
+	)
 	expect(priceOf(nia, "CashSmall") == "R$ ...", "for a product too (" .. priceOf(nia, "CashSmall") .. ")")
 	local invented = {}
 	for _, source in { Config.GamePasses, Config.Products } do
@@ -5979,7 +6870,10 @@ scenario("shop_offers", function()
 	Runtime.Advance(0.5)
 	Runtime.Click(menuButton(nia, "Shop"))
 	Runtime.Advance(1)
-	expect(priceOf(nia, "CashSmall") == " R$ 77", "and asks again when the shop opens (" .. priceOf(nia, "CashSmall") .. ")")
+	expect(
+		priceOf(nia, "CashSmall") == " R$ 77",
+		"and asks again when the shop opens (" .. priceOf(nia, "CashSmall") .. ")"
+	)
 
 	-- Cash packs say how far they go towards the next rebirth, which takes the
 	-- cash that is left over. Nia's factory makes nothing yet: packs pay their
@@ -6005,8 +6899,14 @@ scenario("shop_offers", function()
 	Runtime.Advance(3)
 	local pill = gui(nia).HUD:FindFirstChild("Boost", true)
 	local pillText = pill and pill:FindFirstChildWhichIsA("TextLabel", true)
-	expect(pill and pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true), "(Nia's boost is about to run out)")
-	expect(pillText and not string.find(pillText.Text, "Tap", 1, true), "the boost timer shows no offer in the first minutes of a visit")
+	expect(
+		pill and pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true),
+		"(Nia's boost is about to run out)"
+	)
+	expect(
+		pillText and not string.find(pillText.Text, "Tap", 1, true),
+		"the boost timer shows no offer in the first minutes of a visit"
+	)
 	Runtime.Advance(60)
 	expect(pill and not pill.Visible, "(her boost ends)")
 
@@ -6025,12 +6925,18 @@ scenario("shop_offers", function()
 	Runtime.Advance(math.max(0, Config.Offers.MinMinutesPlayed * 60 - Runtime.Now()) + 20, 0.5)
 	niaData.BoostSeconds = 55
 	Runtime.Advance(3)
-	expect(pillText and string.find(pillText.Text, "left. Tap for more!", 1, true), "later, a boost about to run out says to tap for more (" .. (pillText and pillText.Text or "?") .. ")")
+	expect(
+		pillText and string.find(pillText.Text, "left. Tap for more!", 1, true),
+		"later, a boost about to run out says to tap for more (" .. (pillText and pillText.Text or "?") .. ")"
+	)
 	prompts = #Runtime.Prompts
 	Runtime.Click(pill)
 	Runtime.Advance(0.5)
 	local boostCard = card(nia, "Boost30")
-	expect(shop.Visible and boostCard and boostCard.Parent.Visible and boostCard.LayoutOrder == -1, "tapping the timer opens the shop on the 2x Boost card")
+	expect(
+		shop.Visible and boostCard and boostCard.Parent.Visible and boostCard.LayoutOrder == -1,
+		"tapping the timer opens the shop on the 2x Boost card"
+	)
 	expect(#Runtime.Prompts == prompts, "and opens no purchase window")
 	Runtime.Click(shop.Header.Close)
 	Runtime.Advance(0.5)
@@ -6041,7 +6947,10 @@ scenario("shop_offers", function()
 	niaData.BoostSeconds = 50
 	Runtime.Advance(3)
 	expect(
-		pill.Visible and pillText and string.find(pillText.Text, "2x CASH", 1, true) and not string.find(pillText.Text, "Tap", 1, true),
+		pill.Visible
+			and pillText
+			and string.find(pillText.Text, "2x CASH", 1, true)
+			and not string.find(pillText.Text, "Tap", 1, true),
 		"the hint shows once a visit (" .. (pillText and pillText.Text or "?") .. ")"
 	)
 	niaData.BoostSeconds = 0
@@ -6052,15 +6961,24 @@ scenario("shop_offers", function()
 	-- always a whole rebirth.)
 	local starterCash = math.floor(Logic.RebirthPrice(nia:GetAttribute("Rebirths") or 0))
 	local before = cash(nia)
-	expect(receipt(5001, TEST_IDS.StarterPack, "starter-1") == Enum.ProductPurchaseDecision.PurchaseGranted, "the Starter Pack is granted")
+	expect(
+		receipt(5001, TEST_IDS.StarterPack, "starter-1") == Enum.ProductPurchaseDecision.PurchaseGranted,
+		"the Starter Pack is granted"
+	)
 	Runtime.Advance(1)
 	local pack = Config.Products.StarterPack
-	expect(cash(nia) - before == starterCash and starterCash >= 300_000, "it pays its cash (" .. cash(nia) - before .. ")")
+	expect(
+		cash(nia) - before == starterCash and starterCash >= 300_000,
+		"it pays its cash (" .. cash(nia) - before .. ")"
+	)
 	expect(math.abs(niaData.BoostSeconds - 60 * 60) < 5, "and an hour of 2x cash")
 	expect(niaData.StarterPack == true and nia:GetAttribute("Founder") == true, "and marks the player a Founder")
 	local tag = nia.Character and nia.Character:FindFirstChild("NameTag", true)
 	local tagInfo = tag and tag:FindFirstChild("Info")
-	expect(tagInfo and string.find(tagInfo.Text, "Founder", 1, true), "whose name tag says so (" .. (tagInfo and tagInfo.Text or "?") .. ")")
+	expect(
+		tagInfo and string.find(tagInfo.Text, "Founder", 1, true),
+		"whose name tag says so (" .. (tagInfo and tagInfo.Text or "?") .. ")"
+	)
 	expect(notified(nia, "the Founder name tag") == 1, "the thank-you names everything in it")
 	expect(not starter.Visible, "the shop hides the Starter Pack once it is bought")
 	expect(savedData(5001).Data.StarterPack == true, "which is saved")
@@ -6071,7 +6989,10 @@ scenario("shop_offers", function()
 	receipt(5001, TEST_IDS.StarterPack, "starter-1")
 	expect(cash(nia) == before, "the same receipt gives nothing twice")
 	local boostBefore = niaData.BoostSeconds
-	expect(receipt(5001, TEST_IDS.StarterPack, "starter-2") == Enum.ProductPurchaseDecision.PurchaseGranted, "a second payment is granted too")
+	expect(
+		receipt(5001, TEST_IDS.StarterPack, "starter-2") == Enum.ProductPurchaseDecision.PurchaseGranted,
+		"a second payment is granted too"
+	)
 	Runtime.Advance(1)
 	expect(
 		cash(nia) - before == starterCash and niaData.BoostSeconds - boostBefore > pack.BoostSeconds - 5,
@@ -6129,7 +7050,11 @@ scenario("shop_offers", function()
 	)
 	local popup = gui(otto).Notifications:FindFirstChild("Popup")
 	expect(
-		popup and findText(popup, "With Night Shift this would have been " .. string.gsub(Format.Money(withNightShift or 0), "%p", "%%%0")),
+		popup
+			and findText(
+				popup,
+				"With Night Shift this would have been " .. string.gsub(Format.Money(withNightShift or 0), "%p", "%%%0")
+			),
 		"the welcome-back pop-up says so"
 	)
 	local see = popup and popup:FindFirstChild("Extra")
@@ -6140,11 +7065,17 @@ scenario("shop_offers", function()
 	local nightCard = card(otto, "NightShift")
 	local ottoShop = panel(otto, "Shop")
 	expect(
-		gui(otto).Notifications:FindFirstChild("Popup") == nil and ottoShop.Visible and nightCard.Parent.Visible and nightCard.LayoutOrder == -1,
+		gui(otto).Notifications:FindFirstChild("Popup") == nil
+			and ottoShop.Visible
+			and nightCard.Parent.Visible
+			and nightCard.LayoutOrder == -1,
 		"which closes the pop-up and opens the shop on the Night Shift card"
 	)
 	expect(#Runtime.Prompts == prompts, "without opening a purchase window")
-	expect(otto:GetAttribute("Founder") == true and not card(otto, "StarterPack").Visible, "(Otto bought the Starter Pack before: he is a Founder, and the shop doesn't offer it again)")
+	expect(
+		otto:GetAttribute("Founder") == true and not card(otto, "StarterPack").Visible,
+		"(Otto bought the Starter Pack before: he is a Founder, and the shop doesn't offer it again)"
+	)
 	Runtime.RemovePlayer(otto)
 	Runtime.Advance(3)
 
@@ -6161,7 +7092,10 @@ scenario("shop_offers", function()
 	local pamSent = remotesTo(pam, "OfflineEarnings")[1]
 	local quinSent = remotesTo(quin, "OfflineEarnings")[1]
 	expect(pamSent and pamSent.Args[1] > 0 and pamSent.Args[3] == nil, "an owner of Night Shift gets no offer")
-	expect(quinSent and quinSent.Args[1] > 0 and quinSent.Args[3] == nil, "nor does a player in their first 5 minutes of play")
+	expect(
+		quinSent and quinSent.Args[1] > 0 and quinSent.Args[3] == nil,
+		"nor does a player in their first 5 minutes of play"
+	)
 	away(5005, 7200)
 	Runtime.PassOutageUntil = math.huge
 	local rae = Runtime.AddPlayer({ Name = "Rae", UserId = 5005 })
@@ -6190,10 +7124,14 @@ scenario("shop_offers", function()
 	local solData = DataService.Get(sol) :: any
 	local nextPrice = Logic.RebirthPrice(3)
 	expect(
-		sol:GetAttribute("Income") == 0 and sol:GetAttribute("RewardIncome") == Logic.ReturnIncome(solData, MarketService.RewardContext(sol)),
+		sol:GetAttribute("Income") == 0
+			and sol:GetAttribute("RewardIncome") == Logic.ReturnIncome(solData, MarketService.RewardContext(sol)),
 		"(Sol's new factory makes nothing; the server publishes the income it sizes packs with)"
 	)
-	expect(sol:GetAttribute("RewardIncome") > 0 and sol:GetAttribute("RebirthPrice") == nextPrice, "(which is his last factory's)")
+	expect(
+		sol:GetAttribute("RewardIncome") > 0 and sol:GetAttribute("RebirthPrice") == nextPrice,
+		"(which is his last factory's)"
+	)
 	Runtime.Click(menuButton(sol, "Shop"))
 	Runtime.Advance(1)
 	local shown = {
@@ -6204,16 +7142,29 @@ scenario("shop_offers", function()
 	}
 	for key, want in shown do
 		expect(
-			labelOf(sol, key, "Reward") == "Get " .. Format.Money(want[1]) .. " now!" and labelOf(sol, key, "Cover") == want[2],
-			string.format("right after a rebirth the %s card says %s: %s, %s", key, Format.Money(want[1]), labelOf(sol, key, "Reward"), labelOf(sol, key, "Cover"))
+			labelOf(sol, key, "Reward") == "Get " .. Format.Money(want[1]) .. " now!"
+				and labelOf(sol, key, "Cover") == want[2],
+			string.format(
+				"right after a rebirth the %s card says %s: %s, %s",
+				key,
+				Format.Money(want[1]),
+				labelOf(sol, key, "Reward"),
+				labelOf(sol, key, "Cover")
+			)
 		)
 	end
 	for index, key in { "CashSmall", "CashMedium", "CashLarge", "StarterPack" } do
 		local had, boostHad = cash(sol), solData.BoostSeconds
-		expect(receipt(5006, TEST_IDS[key], "sol-" .. index) == Enum.ProductPurchaseDecision.PurchaseGranted, "(Sol buys " .. key .. ")")
+		expect(
+			receipt(5006, TEST_IDS[key], "sol-" .. index) == Enum.ProductPurchaseDecision.PurchaseGranted,
+			"(Sol buys " .. key .. ")"
+		)
 		Runtime.Advance(1)
 		local got = cash(sol) - had
-		expect(got == shown[key][1], string.format("and %s pays exactly what its card said (%s)", key, Format.Money(got)))
+		expect(
+			got == shown[key][1],
+			string.format("and %s pays exactly what its card said (%s)", key, Format.Money(got))
+		)
 		expect(
 			math.abs(solData.BoostSeconds - boostHad - (Config.Products[key].BoostSeconds or 0)) < 5,
 			key .. " adds its 2x cash time (" .. math.floor((solData.BoostSeconds - boostHad) / 60 + 0.5) .. " min)"
@@ -6233,7 +7184,10 @@ scenario("datastores", function()
 	Runtime.AdvanceUntil(function()
 		return alice:GetAttribute("DataLoaded") == true
 	end, 30)
-	expect(alice:GetAttribute("DataLoaded") == true and alice:GetAttribute("SavingEnabled") == true, "loading survives DataStore errors")
+	expect(
+		alice:GetAttribute("DataLoaded") == true and alice:GetAttribute("SavingEnabled") == true,
+		"loading survives DataStore errors"
+	)
 
 	-- A save still locked by another server (player just switched servers).
 	local store = Runtime.DataStores.Stores[SAVE_STORE]
@@ -6314,7 +7268,10 @@ scenario("datastores", function()
 			carolDaily += e.Args[3]
 		end
 	end
-	expect(carolClaimed and #Runtime.Kicks == 2 and Runtime.Kicks[2].Player == carol, "(Carol's save is taken over too)")
+	expect(
+		carolClaimed and #Runtime.Kicks == 2 and Runtime.Kicks[2].Player == carol,
+		"(Carol's save is taken over too)"
+	)
 	expect(carolDaily > 0, "cash a player got just before their save was taken over is reported as they leave")
 	noUnexpectedWarnings("datastores", {
 		"Load attempt",
@@ -6348,7 +7305,10 @@ scenario("save_outage", function()
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(150, 0.5) -- far past the quick tries
 	local during = savedData(9101)
-	expect(during.Lock ~= nil and during.Data.Stats.PlayTime == savedBefore, "(the outage kept the leave-save out of the store)")
+	expect(
+		during.Lock ~= nil and during.Data.Stats.PlayTime == savedBefore,
+		"(the outage kept the leave-save out of the store)"
+	)
 	expect(leftItems > during.Data.Stats.ItemsBought, "(the player made progress during the outage)")
 
 	Runtime.DataStores.FailNext = 0
@@ -6356,7 +7316,9 @@ scenario("save_outage", function()
 	local after = savedData(9101)
 	expect(after.Lock == nil, "the leave-save lands once the outage is over, and the lock is given up")
 	expect(
-		after.Data.Stats.PlayTime >= leftPlayTime and after.Data.Stats.ItemsBought == leftItems and after.Data.Cash == leftCash,
+		after.Data.Stats.PlayTime >= leftPlayTime
+			and after.Data.Stats.ItemsBought == leftItems
+			and after.Data.Cash == leftCash,
 		string.format(
 			"nothing from the outage is lost (play time %.0f of %.0f, items %d of %d)",
 			after.Data.Stats.PlayTime,
@@ -6365,7 +7327,10 @@ scenario("save_outage", function()
 			leftItems
 		)
 	)
-	expect(math.abs(after.Data.LastSeen - leftAt) <= 2, "the time away counts from when the player left, not from when the save landed")
+	expect(
+		math.abs(after.Data.LastSeen - leftAt) <= 2,
+		"the time away counts from when the player left, not from when the save landed"
+	)
 
 	-- Rejoining the same server while the leave-save is still stuck: the
 	-- player carries on from the server's copy, not the older one in the store.
@@ -6431,7 +7396,10 @@ scenario("save_outage", function()
 	Runtime.DataStores.FailNext = 0
 	Runtime.Advance(70, 0.5)
 	local taken = savedData(9101)
-	expect(taken.Lock ~= nil and taken.Lock.JobId == "thief" and taken.Data.Cash == 1, "a stuck leave-save never overwrites another server's save")
+	expect(
+		taken.Lock ~= nil and taken.Lock.JobId == "thief" and taken.Data.Cash == 1,
+		"a stuck leave-save never overwrites another server's save"
+	)
 	local requests = Runtime.DataStores.Requests
 	Runtime.RemovePlayer(Runtime.Game().Players:FindFirstChild("Bob"))
 	Runtime.Advance(5)
@@ -6484,7 +7452,9 @@ scenario("save_version", function()
 	expect(untouched(8002) and store["Player_8002"].Lock == nil, "it is left exactly as it was, without a lock")
 	local kick = Runtime.Kicks[1]
 	expect(
-		kick ~= nil and kick.Player == p and string.find(kick.Message, "old version", 1, true) ~= nil
+		kick ~= nil
+			and kick.Player == p
+			and string.find(kick.Message, "old version", 1, true) ~= nil
 			and string.find(kick.Message, "progress is safe", 1, true) ~= nil
 			and string.find(kick.Message, "rejoin", 1, true) ~= nil,
 		"the player is told this server is older and asked to rejoin"
@@ -6496,14 +7466,21 @@ scenario("save_version", function()
 	store["Player_8003"] = newer(lock)
 	local q = Runtime.AddPlayer({ Name = "Locked", UserId = 8003 })
 	Runtime.Advance(5)
-	expect(#Runtime.Kicks == 2 and Runtime.Kicks[2].Player == q, "a newer save that is still locked is turned away at once")
+	expect(
+		#Runtime.Kicks == 2 and Runtime.Kicks[2].Player == q,
+		"a newer save that is still locked is turned away at once"
+	)
 	expect(untouched(8003) and store["Player_8003"].Lock.JobId == "newer-server", "and its lock is left alone")
 
 	-- A save of this version with things this build doesn't know still opens.
-	store["Player_8004"] = { Data = { Version = 1, Cash = 500, Mystery = 3, Owned = { A_Dropper1 = true, Nope = true } } }
+	store["Player_8004"] =
+		{ Data = { Version = 1, Cash = 500, Mystery = 3, Owned = { A_Dropper1 = true, Nope = true } } }
 	local r = Runtime.AddPlayer({ Name = "Same", UserId = 8004 })
 	Runtime.Advance(5)
-	expect(r:GetAttribute("DataLoaded") == true and cash(r) == 500 and #Runtime.Kicks == 2, "a save of the current version opens as usual")
+	expect(
+		r:GetAttribute("DataLoaded") == true and cash(r) == 500 and #Runtime.Kicks == 2,
+		"a save of the current version opens as usual"
+	)
 	noUnexpectedWarnings("save_version", { "newer version" })
 	report("save_version")
 end)
@@ -6539,10 +7516,16 @@ local function saveShutdown(name: string, closeFirst: boolean)
 	expect(ok and took < 12, string.format("shutdown finishes in time (%.1f s)", took))
 	local annSave, patSave, midSave = savedData(8101), savedData(8102), savedData(8103)
 	expect(annSave.Lock == nil and annSave.Data.Cash >= annCash, "a player online at shutdown is saved")
-	expect(patSave.Lock == nil and patSave.Data.Cash >= patCash, "a leave-save stuck since an outage gets a last try at shutdown")
+	expect(
+		patSave.Lock == nil and patSave.Data.Cash >= patCash,
+		"a leave-save stuck since an outage gets a last try at shutdown"
+	)
 	expect(midSave.Lock == nil and midSave.Data.Cash == 500, "a save that was still loading at shutdown is given back")
 	Runtime.Advance(10)
-	expect(savedData(8103).Lock == nil and savedData(8101).Lock == nil, "no lock appears after the server has shut down")
+	expect(
+		savedData(8103).Lock == nil and savedData(8101).Lock == nil,
+		"no lock appears after the server has shut down"
+	)
 	expect(#Runtime.Kicks == 0, "nobody is kicked by the shutdown")
 	noUnexpectedWarnings(name, { "Save for", "Could not save", "Leaderboard" })
 	report(name)
@@ -6630,7 +7613,14 @@ scenario("save_hostile", function()
 		Stats = { PlayTime = "x", Joins = -5 },
 		RedeemedCodes = { 1, 2 },
 	}
-	local huge = { DailyStreak = 1e300, LastDailyClaim = 1e300, LastSeen = 1e300, AdReadyAt = 1e300, Funnel = 1e300, FirstJoin = 1e300 }
+	local huge = {
+		DailyStreak = 1e300,
+		LastDailyClaim = 1e300,
+		LastSeen = 1e300,
+		AdReadyAt = 1e300,
+		Funnel = 1e300,
+		FirstJoin = 1e300,
+	}
 	local saves: { { any } } = {
 		{ "string", "garbage" },
 		{ "number", 5 },
@@ -6640,7 +7630,10 @@ scenario("save_hostile", function()
 		{ "hugerebirth", { Data = { Cash = 10, Rebirths = 1e300, Owned = { A_Dropper1 = true } } } },
 		{ "fracrebirth", { Data = { Cash = 10, Rebirths = 2.7, Owned = { A_Dropper1 = true } } } },
 		{ "wrongtypes", { Data = wrongTypes } },
-		{ "hugeboost", { Data = { BoostSeconds = 1e308, Bank = 1e308, TotalEarned = 1.7e308, Owned = { A_Dropper1 = true } } } },
+		{
+			"hugeboost",
+			{ Data = { BoostSeconds = 1e308, Bank = 1e308, TotalEarned = 1.7e308, Owned = { A_Dropper1 = true } } },
+		},
 		{ "orphan", { Data = { Cash = 5, Owned = { B_Line = true, C_Line = true, NOPE = true } } } },
 		{ "locktypes", { Data = { Cash = 5 }, Lock = "x" } },
 		{ "lockbad", { Data = { Cash = 5 }, Lock = { JobId = 5, Time = "now" } } },
@@ -6759,7 +7752,14 @@ scenario("save_fuzz", function()
 					compared += 1
 					if d.Stats.PlayTime + 1e-6 < lastLeft[playerId] then
 						lost += 1
-						print(string.format("  lost progress: user %d loaded play time %.2f, left with %.2f", playerId, d.Stats.PlayTime, lastLeft[playerId]))
+						print(
+							string.format(
+								"  lost progress: user %d loaded play time %.2f, left with %.2f",
+								playerId,
+								d.Stats.PlayTime,
+								lastLeft[playerId]
+							)
+						)
 					end
 					lastLeft[playerId] = nil
 				end
@@ -6784,7 +7784,10 @@ scenario("save_fuzz", function()
 	expect(lost == 0, "no rejoin ever loaded less than the player left with (" .. lost .. " of " .. compared .. ")")
 	expect(locks == 0, "no lock is left behind after shutdown (" .. locks .. ")")
 	for _, k in Runtime.Kicks do
-		expect(string.find(k.Message, "could not load", 1, true) ~= nil, "nobody is kicked for anything but a failed load: " .. k.Message)
+		expect(
+			string.find(k.Message, "could not load", 1, true) ~= nil,
+			"nobody is kicked for anything but a failed load: " .. k.Message
+		)
 	end
 	noUnexpectedWarnings("save_fuzz", { "Save for", "Load attempt", "Could not save", "Leaderboard" })
 	report("save_fuzz")
@@ -6861,7 +7864,10 @@ scenario("save_lost_answer", function()
 	store["Player_2201"] = { Data = { Cash = 54321, Owned = { A_Dropper1 = true } } } -- played and left elsewhere
 	Runtime.Advance(40, 0.5)
 	saved = savedData(2201)
-	expect(saved.Data.Cash == 54321 and saved.Lock == nil, "a leave-save never overwrites a save someone else has opened since")
+	expect(
+		saved.Data.Cash == 54321 and saved.Lock == nil,
+		"a leave-save never overwrites a save someone else has opened since"
+	)
 
 	-- A leave-save stuck here while the player played on another server and
 	-- left it. Back on this server, with the store answering again, they get
@@ -6874,10 +7880,16 @@ scenario("save_lost_answer", function()
 	Runtime.DataStores.FailNext = 0
 	alice = rejoin(2201)
 	data = DataService.Get(alice)
-	expect(data ~= nil and data.Cash == 99999, "a rejoin never plays on a copy older than the store's when the store answers")
+	expect(
+		data ~= nil and data.Cash == 99999,
+		"a rejoin never plays on a copy older than the store's when the store answers"
+	)
 	Runtime.Advance(100, 0.5)
 	expect(#Runtime.Kicks == 0 and savedData(2201).Data.Cash >= 99999, "and nobody is kicked")
-	noUnexpectedWarnings("save_lost_answer", { "Save for", "Load attempt", "Could not save", "was taken over by another server", "Leaderboard" })
+	noUnexpectedWarnings(
+		"save_lost_answer",
+		{ "Save for", "Load attempt", "Could not save", "was taken over by another server", "Leaderboard" }
+	)
 	report("save_lost_answer")
 end)
 
@@ -6916,14 +7928,20 @@ scenario("save_receipt_rejoin", function()
 	Runtime.AdvanceUntil(function()
 		return alice:GetAttribute("DataLoaded") == true
 	end, 30)
-	expect(alice:GetAttribute("DataLoaded") == true and cash(alice) >= paid, "(the buyer is carried over with the purchase)")
+	expect(
+		alice:GetAttribute("DataLoaded") == true and cash(alice) >= paid,
+		"(the buyer is carried over with the purchase)"
+	)
 	expect(
 		offer() == Enum.ProductPurchaseDecision.NotProcessedYet and not inStore(),
 		"a receipt offered again after the rejoin is not confirmed while its grant is unsaved"
 	)
 	expect(cash(alice) < paid * 2, "and it is not granted twice")
 	Runtime.DataStores.FailNext = 0
-	expect(offer() == Enum.ProductPurchaseDecision.PurchaseGranted and inStore(), "once the store is back it is saved, then confirmed")
+	expect(
+		offer() == Enum.ProductPurchaseDecision.PurchaseGranted and inStore(),
+		"once the store is back it is saved, then confirmed"
+	)
 	local requests = Runtime.DataStores.Requests
 	expect(
 		offer() == Enum.ProductPurchaseDecision.PurchaseGranted and Runtime.DataStores.Requests == requests,
@@ -6945,7 +7963,10 @@ scenario("save_shutdown_load", function()
 	local t0 = Runtime.Now()
 	local ok = Runtime.Shutdown(30)
 	local took = Runtime.Now() - t0
-	expect(ok and took > 4 and took < 10, string.format("BindToClose waits for the load and its release (%.1f s)", took))
+	expect(
+		ok and took > 4 and took < 10,
+		string.format("BindToClose waits for the load and its release (%.1f s)", took)
+	)
 	expect(store["Player_8301"].Lock == nil, "no lock is held when BindToClose returns")
 	-- The real server is gone by now: a lock written from here on would stay.
 	Runtime.Advance(2.5)
@@ -6969,7 +7990,10 @@ scenario("save_shutdown_stuck", function()
 	local t0 = Runtime.Now()
 	local ok = Runtime.Shutdown(30)
 	local took = Runtime.Now() - t0
-	expect(ok and took > 2 and took < 6, string.format("BindToClose waits for the stuck save's last try (%.1f s)", took))
+	expect(
+		ok and took > 2 and took < 6,
+		string.format("BindToClose waits for the stuck save's last try (%.1f s)", took)
+	)
 	expect(savedData(8302).Lock == nil, "the save is written and unlocked when BindToClose returns")
 	noUnexpectedWarnings("save_shutdown_stuck", { "Save for", "Could not save", "Leaderboard" })
 	report("save_shutdown_stuck")
@@ -7002,7 +8026,10 @@ scenario("save_shutdown_stay", function()
 	)
 	expect(#Runtime.Kicks == 0, "nobody is kicked by the shutdown")
 	Runtime.Advance(30)
-	expect(store["Player_8401"].Lock == nil and store["Player_8402"].Lock.JobId == "other", "nothing is locked afterwards")
+	expect(
+		store["Player_8401"].Lock == nil and store["Player_8402"].Lock.JobId == "other",
+		"nothing is locked afterwards"
+	)
 	report("save_shutdown_stay")
 end)
 
@@ -7033,7 +8060,10 @@ scenario("save_lockwait", function()
 	local carol = Runtime.AddPlayer({ Name = "Carol", UserId = 3301 })
 	local ok = waitLoaded(carol)
 	local took = Runtime.Now() - t0
-	expect(ok and took >= 65 and took <= 80, string.format("a crashed server's lock is taken over after 65 to 80 s (%.1f s)", took))
+	expect(
+		ok and took >= 65 and took <= 80,
+		string.format("a crashed server's lock is taken over after 65 to 80 s (%.1f s)", took)
+	)
 	expect(cash(carol) == 100, "(with the copy that was in the store)")
 
 	-- The old server is still retrying and its leave-save lands a minute in
@@ -7051,7 +8081,10 @@ scenario("save_lockwait", function()
 	Runtime.DataStores.FailNext = 5
 	local eve = Runtime.AddPlayer({ Name = "Eve", UserId = 3303 })
 	Runtime.Advance(50)
-	expect(eve:GetAttribute("DataLoaded") ~= true and #Runtime.Kicks == 0, "five failed requests don't make the server take a locked save over")
+	expect(
+		eve:GetAttribute("DataLoaded") ~= true and #Runtime.Kicks == 0,
+		"five failed requests don't make the server take a locked save over"
+	)
 	released(3303)
 	expect(waitLoaded(eve) and cash(eve) == 900, "it still waits for the other server's save")
 
@@ -7060,7 +8093,10 @@ scenario("save_lockwait", function()
 	Runtime.Advance(40) -- several lock waits
 	Runtime.DataStores.FailNext = 5
 	Runtime.Advance(34) -- five failed requests: 2 + 4 + 6 + 8 + 10 s apart
-	expect(#Runtime.Kicks == 0 and Runtime.DataStores.FailNext == 0, "lock waits followed by five failed requests don't kick the player")
+	expect(
+		#Runtime.Kicks == 0 and Runtime.DataStores.FailNext == 0,
+		"lock waits followed by five failed requests don't kick the player"
+	)
 	expect(waitLoaded(fay), "who gets in once the lock wait is over")
 
 	-- Six failed requests in a row do: no blank save is handed out.
@@ -7108,7 +8144,10 @@ scenario("save_lost_load", function()
 	store["Player_4403"].Lock = { JobId = "other", Session = "theirs", Time = Runtime.Epoch + Runtime.Now() }
 	Runtime.RemovePlayer(ned)
 	Runtime.Advance(5)
-	expect(store["Player_4403"].Lock ~= nil and store["Player_4403"].Lock.JobId == "other", "another server's lock is left alone")
+	expect(
+		store["Player_4403"].Lock ~= nil and store["Player_4403"].Lock.JobId == "other",
+		"another server's lock is left alone"
+	)
 
 	-- The tries run out (the player is kicked) after one of them landed.
 	store["Player_4404"] = { Data = { Cash = 400 } }
@@ -7119,7 +8158,10 @@ scenario("save_lost_load", function()
 	Runtime.AdvanceUntil(function()
 		return #Runtime.Kicks > 0
 	end, 60, 0.5)
-	expect(#Runtime.Kicks == 1 and Runtime.Kicks[1].Player == kay and store["Player_4404"].Lock ~= nil, "(the load failed and left its lock)")
+	expect(
+		#Runtime.Kicks == 1 and Runtime.Kicks[1].Player == kay and store["Player_4404"].Lock ~= nil,
+		"(the load failed and left its lock)"
+	)
 	Runtime.DataStores.FailNext = 0
 	Runtime.Advance(12)
 	expect(store["Player_4404"].Lock == nil, "a load that ran out of tries gives its lock back when the store answers")
@@ -7209,7 +8251,10 @@ scenario("save_carried_hop", function()
 	Runtime.DataStores.FailNext = 0
 	Runtime.Advance(7)
 	local saved = savedData(2701)
-	expect(saved.Lock ~= nil and not DataService.IsCarriedOver(alice), "a carried-over session takes its lock back within seconds of the store answering")
+	expect(
+		saved.Lock ~= nil and not DataService.IsCarriedOver(alice),
+		"a carried-over session takes its lock back within seconds of the store answering"
+	)
 	local requests = Runtime.DataStores.Requests
 	Runtime.Advance(20)
 	expect(Runtime.DataStores.Requests == requests, "and then stops the extra saves")
@@ -7231,7 +8276,10 @@ scenario("save_carried_hop", function()
 	local items = DataService.Get(alice).Stats.ItemsBought
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(12, 0.5)
-	expect(store["Player_2701"].Lock == nil and store["Player_2701"].Data.Stats.ItemsBought < items, "(the store shows an older, unlocked save)")
+	expect(
+		store["Player_2701"].Lock == nil and store["Player_2701"].Data.Stats.ItemsBought < items,
+		"(the store shows an older, unlocked save)"
+	)
 	Runtime.DataStores.FailNext = 0
 	Runtime.Advance(4)
 	saved = savedData(2701)
@@ -7267,7 +8315,10 @@ scenario("top_ups_early_load", function()
 		end, 5)
 		local owed = #DataService.Get(pia).PendingTopUps
 		local paid = cash(pia)
-		expect(claimed == true and owed >= 1 and paid > 0, name .. ": (a daily reward paid during the pass outage is owed a top-up)")
+		expect(
+			claimed == true and owed >= 1 and paid > 0,
+			name .. ": (a daily reward paid during the pass outage is owed a top-up)"
+		)
 		Runtime.RemovePlayer(pia)
 		Runtime.Advance(5)
 		expect(#savedData(userId).Data.PendingTopUps == owed, name .. ": (it is in her save)")
@@ -7288,7 +8339,9 @@ scenario("top_ups_early_load", function()
 		end, 120, 0.5)
 		Runtime.Advance(3)
 		expect(
-			notified(pia, "for your daily reward") == 1 and cash(pia) > paid and #DataService.Get(pia).PendingTopUps == 0,
+			notified(pia, "for your daily reward") == 1
+				and cash(pia) > paid
+				and #DataService.Get(pia).PendingTopUps == 0,
 			string.format("%s: it is paid once Roblox says she owns 2x Cash ($%d, then $%d)", name, paid, cash(pia))
 		)
 		Runtime.RemovePlayer(pia)
@@ -7335,7 +8388,12 @@ scenario("referral_queue_leave", function()
 		local queued = stores[QUEUE]["Inviter_" .. userId] or 0
 		expect(
 			saved.Referral.Rewards + queued == 2,
-			string.format("leaving %.2f s after loading loses no reward (%d saved, %d still waiting)", stay, saved.Referral.Rewards, queued)
+			string.format(
+				"leaving %.2f s after loading loses no reward (%d saved, %d still waiting)",
+				stay,
+				saved.Referral.Rewards,
+				queued
+			)
 		)
 		expect(
 			saved.BoostSeconds > 0 == (saved.Referral.Rewards > 0),
@@ -7347,7 +8405,9 @@ scenario("referral_queue_leave", function()
 			visit(userId, 5)
 			saved = savedData(userId).Data
 			expect(
-				saved.Referral.Rewards == 2 and (stores[QUEUE]["Inviter_" .. userId] or 0) == 0 and saved.BoostSeconds > 0,
+				saved.Referral.Rewards == 2
+					and (stores[QUEUE]["Inviter_" .. userId] or 0) == 0
+					and saved.BoostSeconds > 0,
 				"rewards put back in the queue are paid on the next visit"
 			)
 		end
@@ -7440,7 +8500,10 @@ scenario("top_ups_late_order", function()
 			table.insert(labels, t.Label)
 		end
 		table.sort(labels)
-		expect(orderPaid > 2000 and pia:GetAttribute("Pass_DoubleCash") ~= true, mode .. ": (the late order is paid before Roblox answers: $" .. orderPaid .. ")")
+		expect(
+			orderPaid > 2000 and pia:GetAttribute("Pass_DoubleCash") ~= true,
+			mode .. ": (the late order is paid before Roblox answers: $" .. orderPaid .. ")"
+		)
 		expect(
 			table.concat(labels, ", ") == "your daily reward, your order reward",
 			mode .. ": both top-ups are owed after the load, once each (" .. table.concat(labels, ", ") .. ")"
@@ -7463,7 +8526,12 @@ scenario("top_ups_late_order", function()
 		local orderFull = cash(pia) - 1000
 		expect(
 			math.abs(orderFull - 2 * orderPaid) <= 1 and #DataService.Get(pia).PendingTopUps == 0,
-			string.format("%s: and paid once: the order doubled, the old reward made up ($%d, expected $%d)", mode, cash(pia), 2 * orderPaid + 1000)
+			string.format(
+				"%s: and paid once: the order doubled, the old reward made up ($%d, expected $%d)",
+				mode,
+				cash(pia),
+				2 * orderPaid + 1000
+			)
 		)
 		Runtime.RemovePlayer(pia)
 		Runtime.Advance(3)
@@ -7517,7 +8585,10 @@ scenario("standing_still", function()
 	collect(ada)
 	local once = cash(ada)
 	Runtime.Advance(10)
-	expect(once > 0 and cash(ada) == once and bank() > 5, "a touch in passing collects once: cash then waits on the pad")
+	expect(
+		once > 0 and cash(ada) == once and bank() > 5,
+		"a touch in passing collects once: cash then waits on the pad"
+	)
 
 	-- Standing on the pad keeps collecting, quietly: stepping on gives the
 	-- big pop-up and the coin sound, then the cash that keeps coming in is
@@ -7526,7 +8597,10 @@ scenario("standing_still", function()
 	Runtime.Touch(pad, ada, false, true)
 	Runtime.Advance(10)
 	local standing = cash(ada)
-	expect(standing > once + 8 and bank() < 2, string.format("a player who stays on the pad keeps collecting ($%d, then $%d)", once, standing))
+	expect(
+		standing > once + 8 and bank() < 2,
+		string.format("a player who stays on the pad keeps collecting ($%d, then $%d)", once, standing)
+	)
 	local popups = remotesTo(ada, "CashPopup")
 	local loud, quiet, shown = 0, 0, 0
 	for i = popupsBefore + 1, #popups do
@@ -7541,9 +8615,16 @@ scenario("standing_still", function()
 	expect(coinSounds() > 0, "(the coin sound plays for a collect)")
 	expect(
 		loud == 1 and quiet >= 1 and quiet <= 3,
-		string.format("stepping on shows one big pop-up, and standing a small one every few seconds (%d big, %d small in 10 s)", loud, quiet)
+		string.format(
+			"stepping on shows one big pop-up, and standing a small one every few seconds (%d big, %d small in 10 s)",
+			loud,
+			quiet
+		)
 	)
-	expect(coinSounds() == soundsBefore + 1, "the coin sound plays once, for the step onto the pad (" .. (coinSounds() - soundsBefore) .. ")")
+	expect(
+		coinSounds() == soundsBefore + 1,
+		"the coin sound plays once, for the step onto the pad (" .. (coinSounds() - soundsBefore) .. ")"
+	)
 	expect(
 		shown <= gained + 0.01 and gained - shown < 5,
 		string.format("the small pop-ups add up what came in between them ($%d shown of $%d)", shown, gained)
@@ -7592,7 +8673,10 @@ scenario("standing_still", function()
 	Runtime.Advance(10)
 	Runtime.Touch(plotOf(ben).CollectPad, cy, false, true)
 	Runtime.Advance(8)
-	expect(cash(cy) == 0 and cash(ben) == 0 and (plotOf(ben):GetAttribute("Bank") or 0) > 5, "standing on someone else's pad collects nothing")
+	expect(
+		cash(cy) == 0 and cash(ben) == 0 and (plotOf(ben):GetAttribute("Bank") or 0) > 5,
+		"standing on someone else's pad collects nothing"
+	)
 	-- A touch reported from far away (an exploit) doesn't count as standing.
 	ben.Character:PivotTo(roblox.CFrame.new(plotOf(ben).CollectPad.CFrame.Position + roblox.Vector3.new(0, 3, 200)))
 	Runtime.Touch(plotOf(ben).CollectPad, ben, true)
@@ -7604,7 +8688,10 @@ scenario("standing_still", function()
 	Runtime.Touch(button(ben, "A_Dropper2").Pad, ben, false, true)
 	Runtime.Advance(6)
 	local errors = notified(ben, "Not enough cash")
-	expect(not hasItem(ben, "A_Dropper2") and errors == 1, "a player waiting on a button they can't afford is told once (" .. errors .. ")")
+	expect(
+		not hasItem(ben, "A_Dropper2") and errors == 1,
+		"a player waiting on a button they can't afford is told once (" .. errors .. ")"
+	)
 	local claimed = Runtime.Await(function()
 		return remotes.ClaimDaily.OnServerInvoke(ben)
 	end, 5)
@@ -7623,7 +8710,10 @@ scenario("standing_still", function()
 	-- square to the map, Cy's is turned 45 degrees. A step of 4.5 studs off
 	-- the button's middle (2 studs past its edge) is off it, whichever way.
 	touchButton(cy, "A_Dropper1")
-	expect(ben:GetAttribute("PlotId") == 1 and cy:GetAttribute("PlotId") == 2, "(Ben has a square plot, Cy a turned one)")
+	expect(
+		ben:GetAttribute("PlotId") == 1 and cy:GetAttribute("PlotId") == 2,
+		"(Ben has a square plot, Cy a turned one)"
+	)
 	local function dearest(player: any): any
 		local best = nil
 		for _, b in plotOf(player).Buttons:GetChildren() do
@@ -7641,7 +8731,14 @@ scenario("standing_still", function()
 	end
 	for _, case in { { ben, "a square plot" }, { cy, "a turned plot" } } do
 		local player, where = case[1], case[2]
-		for _, step in { roblox.Vector3.new(3.2, 0, 3.2), roblox.Vector3.new(4.5, 0, 0), roblox.Vector3.new(0, 0, -4.5), roblox.Vector3.new(-3.2, 0, 3.2) } do
+		for _, step in
+			{
+				roblox.Vector3.new(3.2, 0, 3.2),
+				roblox.Vector3.new(4.5, 0, 0),
+				roblox.Vector3.new(0, 0, -4.5),
+				roblox.Vector3.new(-3.2, 0, 3.2),
+			}
+		do
 			DataService.Get(player).Cash = 0
 			Runtime.Advance(1)
 			local target = dearest(player)
@@ -7654,7 +8751,12 @@ scenario("standing_still", function()
 			afford(player, cost + 50)
 			expect(
 				not hasItem(player, id) and DataService.Get(player).Cash == cost + 50,
-				string.format("on %s, a player who stepped %.1f studs off a button doesn't get it bought behind their back (%s)", where, step.Magnitude, id)
+				string.format(
+					"on %s, a player who stepped %.1f studs off a button doesn't get it bought behind their back (%s)",
+					where,
+					step.Magnitude,
+					id
+				)
 			)
 		end
 		-- Still on the disc, near its edge: that does count.
@@ -7667,7 +8769,10 @@ scenario("standing_still", function()
 		player.Character:PivotTo(roblox.CFrame.new(middle + roblox.Vector3.new(1.4, 3, 1.4)))
 		Runtime.Advance(1.5)
 		afford(player, cost + 50)
-		expect(hasItem(player, id) and DataService.Get(player).Cash == 50, "on " .. where .. ", a player still on the button's disc does get it (" .. id .. ")")
+		expect(
+			hasItem(player, id) and DataService.Get(player).Cash == 50,
+			"on " .. where .. ", a player still on the button's disc does get it (" .. id .. ")"
+		)
 	end
 	-- The collect pad is a disc too: 5.5 studs from its middle is off it.
 	local cyPad = plotOf(cy).CollectPad
@@ -7678,7 +8783,10 @@ scenario("standing_still", function()
 	Runtime.Advance(2)
 	local cyLeft = DataService.Get(cy).Cash
 	Runtime.Advance(8)
-	expect(DataService.Get(cy).Cash == cyLeft, "a player who stepped off the turned plot's collect pad stops collecting")
+	expect(
+		DataService.Get(cy).Cash == cyLeft,
+		"a player who stepped off the turned plot's collect pad stops collecting"
+	)
 	noUnexpectedWarnings("standing_still")
 	report("standing_still")
 end)
@@ -7690,7 +8798,10 @@ local function brokenCodes(name: string, source: string, check: (redeem: (code: 
 	local remotes = Runtime.Game().ReplicatedStorage.Remotes
 	local ada = Runtime.AddPlayer({ Name = "Ada", Client = true })
 	Runtime.Advance(6)
-	expect(ada:GetAttribute("DataLoaded") == true and plotOf(ada) ~= nil, "the game starts and the player gets a factory")
+	expect(
+		ada:GetAttribute("DataLoaded") == true and plotOf(ada) ~= nil,
+		"the game starts and the player gets a factory"
+	)
 	touchButton(ada, "A_Dropper1")
 	Runtime.Advance(5)
 	collect(ada)
@@ -7719,16 +8830,27 @@ end
 
 scenario("codes_broken", function()
 	-- 1000VISITS without brackets and quotes: the whole module fails to load.
-	brokenCodes("codes_broken", "return {\n\tSLIME = { IncomeMinutes = 5 },\n\t1000VISITS = { BoostSeconds = 600 },\n}\n", function(redeem)
-		local ok, message = redeem("SLIME")
-		expect(ok == false and string.find(tostring(message), "not valid", 1, true) ~= nil, "no code works, and the player is told it isn't valid")
-		local said = false
-		for _, w in Runtime.Warnings do
-			said = said or (string.find(w, "Codes has a mistake", 1, true) ~= nil and string.find(w, '["1000VISITS"]', 1, true) ~= nil)
+	brokenCodes(
+		"codes_broken",
+		"return {\n\tSLIME = { IncomeMinutes = 5 },\n\t1000VISITS = { BoostSeconds = 600 },\n}\n",
+		function(redeem)
+			local ok, message = redeem("SLIME")
+			expect(
+				ok == false and string.find(tostring(message), "not valid", 1, true) ~= nil,
+				"no code works, and the player is told it isn't valid"
+			)
+			local said = false
+			for _, w in Runtime.Warnings do
+				said = said
+					or (
+						string.find(w, "Codes has a mistake", 1, true) ~= nil
+						and string.find(w, '["1000VISITS"]', 1, true) ~= nil
+					)
+			end
+			expect(said, "the Output window says the Codes file is broken and how to write such a code")
+			expect(#Runtime.Warnings == 1, "once (" .. #Runtime.Warnings .. " warnings)")
 		end
-		expect(said, "the Output window says the Codes file is broken and how to write such a code")
-		expect(#Runtime.Warnings == 1, "once (" .. #Runtime.Warnings .. " warnings)")
-	end)
+	)
 end)
 
 scenario("codes_bad_entry", function()
@@ -7744,7 +8866,10 @@ return {
 		local slime = redeem("SLIME")
 		local visits, visitsMessage = redeem("1000visits")
 		expect(slime == true, "a good code still works")
-		expect(visits == true, "a code that starts with a digit works when written with brackets and quotes: " .. tostring(visitsMessage))
+		expect(
+			visits == true,
+			"a code that starts with a digit works when written with brackets and quotes: " .. tostring(visitsMessage)
+		)
 		expect(redeem("SUMMER-2027") == false and redeem("GOOEY") == false, "the two broken codes are switched off")
 		local named = 0
 		for _, w in Runtime.Warnings do
@@ -7752,7 +8877,10 @@ return {
 				named += 1
 			end
 		end
-		expect(named == 2 and #Runtime.Warnings == 2, "and each is named in the Output window (" .. #Runtime.Warnings .. " warnings)")
+		expect(
+			named == 2 and #Runtime.Warnings == 2,
+			"and each is named in the Output window (" .. #Runtime.Warnings .. " warnings)"
+		)
 	end)
 end)
 
@@ -7767,14 +8895,20 @@ scenario("pass_bought_outside", function()
 	local before = #Runtime.PassCalls
 	Runtime.Advance(400, 0.5)
 	local quiet = #Runtime.PassCalls - before
-	expect(quiet >= 5 and quiet <= 15, "Roblox is asked again about each pass every few minutes, not more (" .. quiet .. " requests in 400 s)")
+	expect(
+		quiet >= 5 and quiet <= 15,
+		"Roblox is asked again about each pass every few minutes, not more (" .. quiet .. " requests in 400 s)"
+	)
 	expect(notified(ada, "pass is on") == 0, "(nothing changes while she owns none)")
 	Runtime.OwnedPasses[8901] = { [TEST_IDS.VIP] = true }
 	local turnedOn = Runtime.AdvanceUntil(function()
 		return ada:GetAttribute("Pass_VIP") == true
 	end, 200, 0.5)
 	Runtime.Advance(1)
-	expect(turnedOn and ada:GetAttribute("VIP") == true, "a pass bought outside the game turns on within a few minutes, without rejoining")
+	expect(
+		turnedOn and ada:GetAttribute("VIP") == true,
+		"a pass bought outside the game turns on within a few minutes, without rejoining"
+	)
 	expect(notified(ada, "Your VIP pass is on!") == 1, "and the player is told once")
 	local calls = #Runtime.PassCalls
 	Runtime.Advance(400, 0.5)
@@ -7788,7 +8922,10 @@ scenario("pass_bought_outside", function()
 	-- A Roblox outage during a re-check changes nothing.
 	Runtime.PassOutageUntil = math.huge
 	Runtime.Advance(200, 0.5)
-	expect(ada:GetAttribute("Pass_VIP") == true and ada:GetAttribute("Pass_DoubleCash") ~= true, "a failed re-check changes nothing")
+	expect(
+		ada:GetAttribute("Pass_VIP") == true and ada:GetAttribute("Pass_DoubleCash") ~= true,
+		"a failed re-check changes nothing"
+	)
 	Runtime.PassOutageUntil = 0
 	noUnexpectedWarnings("pass_bought_outside")
 	report("pass_bought_outside")
@@ -7802,14 +8939,23 @@ scenario("save_failed_notice", function()
 	Runtime.Advance(5)
 	touchButton(ada, "A_Dropper1")
 	Runtime.Advance(100, 0.5) -- an autosave
-	expect(notified(ada, "couldn't be saved") == 0 and notified(ada, "saved again") == 0, "nothing is said while saving works")
+	expect(
+		notified(ada, "couldn't be saved") == 0 and notified(ada, "saved again") == 0,
+		"nothing is said while saving works"
+	)
 	Runtime.DataStores.FailNext = 1e9
 	Runtime.Advance(200, 0.5) -- two autosaves fail
-	expect(notified(ada, "couldn't be saved") == 1, "the player is told once that their progress couldn't be saved (" .. notified(ada, "couldn't be saved") .. ")")
+	expect(
+		notified(ada, "couldn't be saved") == 1,
+		"the player is told once that their progress couldn't be saved (" .. notified(ada, "couldn't be saved") .. ")"
+	)
 	expect(notified(ada, "keeps trying") == 1, "and that the game keeps trying")
 	Runtime.DataStores.FailNext = 0
 	Runtime.Advance(100, 0.5)
-	expect(notified(ada, "saved again") == 1 and savedData(8911).Data.Owned.A_Dropper1 == true, "and once more when it is saved")
+	expect(
+		notified(ada, "saved again") == 1 and savedData(8911).Data.Owned.A_Dropper1 == true,
+		"and once more when it is saved"
+	)
 	Runtime.Advance(100, 0.5)
 	expect(notified(ada, "saved again") == 1 and #Runtime.Kicks == 0, "then nothing more")
 	noUnexpectedWarnings("save_failed_notice", { "Save for", "Leaderboard" })
@@ -7957,7 +9103,10 @@ scenario("perf", function()
 			hidden += 1
 		end
 	end
-	expect(hidden == #lateParts, "parts that arrive late are animated in too (hidden " .. hidden .. " of " .. #lateParts .. ")")
+	expect(
+		hidden == #lateParts,
+		"parts that arrive late are animated in too (hidden " .. hidden .. " of " .. #lateParts .. ")"
+	)
 	Runtime.Advance(0.2)
 	for _, entry in lateAttachments do
 		entry.Attachment.Parent = entry.Parent
@@ -7981,7 +9130,11 @@ scenario("perf", function()
 	local watchedAfter = Runtime.WatcherCount("descendants")
 	expect(
 		watchedAfter == watchedBefore,
-		string.format("the new item is only watched for late parts for a moment (%d watches, then %d)", watchedBefore, watchedAfter)
+		string.format(
+			"the new item is only watched for late parts for a moment (%d watches, then %d)",
+			watchedBefore,
+			watchedAfter
+		)
 	)
 	local dropPoint = model:FindFirstChild("DropPoint", true).WorldPosition
 	local drops = ws.SlimeDrops
@@ -8030,7 +9183,10 @@ scenario("perf", function()
 		end
 	end
 	expect(lights <= 20, "a full factory has at most 20 lights (" .. lights .. ")")
-	expect(casters <= parts / 2, string.format("most parts of a full factory cast no shadow (%d of %d do)", casters, parts))
+	expect(
+		casters <= parts / 2,
+		string.format("most parts of a full factory cast no shadow (%d of %d do)", casters, parts)
+	)
 	local bigCast = true
 	for _, name in { "Seller", "Housing", "Belt", "Pillar" } do
 		local part = plot.Items:FindFirstChild(name, true)
@@ -8088,7 +9244,10 @@ scenario("perf", function()
 	local all, selling = popupsDuring(function()
 		Runtime.Advance(10)
 	end)
-	expect(selling >= 9 and all > selling, string.format("its sellers and generators show cash popups (%d, %d over sellers)", all, selling))
+	expect(
+		selling >= 9 and all > selling,
+		string.format("its sellers and generators show cash popups (%d, %d over sellers)", all, selling)
+	)
 	-- Buying things must not make the droppers pause or lose a popup's cash:
 	-- something on the plot changes twice a second here.
 	local before = slime()
@@ -8106,7 +9265,10 @@ scenario("perf", function()
 		end)
 	end)
 	local after = slime()
-	expect(after >= before * 0.8, string.format("the slime on the belts stays while the plot changes (%d blobs, then %d)", before, after))
+	expect(
+		after >= before * 0.8,
+		string.format("the slime on the belts stays while the plot changes (%d blobs, then %d)", before, after)
+	)
 	-- Every dropper drops once per Interval, whatever else changes on the plot.
 	local offBeat = {}
 	for _, d in dropperList do
@@ -8119,13 +9281,19 @@ scenario("perf", function()
 		#dropperList >= 9 and #offBeat == 0,
 		"droppers keep their rhythm while the plot changes (off beat: " .. table.concat(offBeat, ", ") .. ")"
 	)
-	expect(sellingWhileBuilding >= 9, "sellers keep showing what they sold while the plot changes (" .. sellingWhileBuilding .. " popups)")
+	expect(
+		sellingWhileBuilding >= 9,
+		"sellers keep showing what they sold while the plot changes (" .. sellingWhileBuilding .. " popups)"
+	)
 
 	camera.CFrame = hub
 	Runtime.Advance(15)
 	local fromHub, pooled, lowest = slime()
 	expect(fromHub == 0, "no slime is animated for a player at the hub (" .. fromHub .. " blobs)")
-	expect(pooled > 0 and lowest > -500, "unused blobs wait above the height where Roblox deletes fallen parts (lowest " .. lowest .. ")")
+	expect(
+		pooled > 0 and lowest > -500,
+		"unused blobs wait above the height where Roblox deletes fallen parts (lowest " .. lowest .. ")"
+	)
 	local unseen = popupsDuring(function()
 		Runtime.Advance(10)
 	end)
@@ -8143,7 +9311,10 @@ scenario("perf", function()
 	end
 	local frames = 300
 	Runtime.Advance(frames * Runtime.FrameTime)
-	expect(writes < frames, string.format("the HUD rewrites less than one label a frame (%d in %d frames)", writes, frames))
+	expect(
+		writes < frames,
+		string.format("the HUD rewrites less than one label a frame (%d in %d frames)", writes, frames)
+	)
 	Components.SetText = realSetText
 	local amount = alice.PlayerGui.HUD.Top.Cash:FindFirstChild("Amount", true)
 	local seen, count = {}, 0
@@ -8160,7 +9331,10 @@ scenario("perf", function()
 	expect(count >= 5, "the cash display still counts up to a new amount (" .. count .. " steps)")
 	local shown = Format.Money(cash(alice))
 	Runtime.Advance(Runtime.FrameTime)
-	expect(amount.Text == shown or amount.Text == Format.Money(cash(alice)), "and ends on the real amount (" .. amount.Text .. ")")
+	expect(
+		amount.Text == shown or amount.Text == Format.Money(cash(alice)),
+		"and ends on the real amount (" .. amount.Text .. ")"
+	)
 
 	-- 5. A rebirth empties the factory: the old slime must not keep selling.
 	-- The droppers start again spread out, not all in the same frame.
@@ -8168,7 +9342,11 @@ scenario("perf", function()
 	local back = spawnsDuring(10)
 	expect(
 		back.Total >= 30 and back.MostInAFrame <= 3,
-		string.format("back from the hub, the droppers drop a few blobs at a time (%d blobs, at most %d in one frame)", back.Total, back.MostInAFrame)
+		string.format(
+			"back from the hub, the droppers drop a few blobs at a time (%d blobs, at most %d in one frame)",
+			back.Total,
+			back.MostInAFrame
+		)
 	)
 	Runtime.Advance(10)
 	expect(slime() >= 20, "slime is animated again when the player comes back")
@@ -8184,7 +9362,10 @@ scenario("perf", function()
 	local _, sellingAfter = popupsDuring(function()
 		Runtime.Advance(12)
 	end)
-	expect(sellingAfter == 0, "nothing is shown as sold while the new factory earns nothing (" .. sellingAfter .. " popups)")
+	expect(
+		sellingAfter == 0,
+		"nothing is shown as sold while the new factory earns nothing (" .. sellingAfter .. " popups)"
+	)
 	report("perf")
 end)
 
@@ -8420,7 +9601,11 @@ scenario("crowd", function()
 	local count, total = testFlows()
 	expect(
 		firstMinute > 0 and firstMinute < 80 and count == 80 and total == 80 * 81 / 2,
-		string.format("analytics spreads a burst over the next minutes inside Roblox's limit (%d, then all %d)", firstMinute, count)
+		string.format(
+			"analytics spreads a burst over the next minutes inside Roblox's limit (%d, then all %d)",
+			firstMinute,
+			count
+		)
 	)
 
 	-- Cash flows go in the order they last changed, so the last cash left
@@ -8461,7 +9646,12 @@ scenario("crowd", function()
 	local p1Funnel = funnelOf(p1)
 	expect(
 		atOnce < 100 and inOrder and string.find(p1Funnel, "3 Collected cash", 1, true) ~= nil,
-		string.format("events past the limit wait and go in order (%d at once, then all %d; %s)", atOnce, #gifts, p1Funnel)
+		string.format(
+			"events past the limit wait and go in order (%d at once, then all %d; %s)",
+			atOnce,
+			#gifts,
+			p1Funnel
+		)
 	)
 
 	-- A flood of events (five a second for two minutes: far more than play
@@ -8556,7 +9746,13 @@ local function launchRush(firstUserId: number): { any }
 		bought += buyNow(p, 8)
 	end
 	Runtime.Advance(60.5 - Runtime.Now())
-	print(string.format("  launch rush: %d items bought, %d analytics events by the minute's report", bought, #Runtime.AnalyticsLog))
+	print(
+		string.format(
+			"  launch rush: %d items bought, %d analytics events by the minute's report",
+			bought,
+			#Runtime.AnalyticsLog
+		)
+	)
 	return players
 end
 
@@ -8589,14 +9785,19 @@ scenario("social", function()
 	local b = Runtime.AddPlayer({ Name = "B", UserId = 9002 })
 	a.DisplayName = "Alice the Great"
 	Runtime.Advance(5)
-	expect(a:GetAttribute("FriendsInServer") == 0 and b:GetAttribute("FriendsInServer") == 0, "two strangers get no friend bonus")
+	expect(
+		a:GetAttribute("FriendsInServer") == 0 and b:GetAttribute("FriendsInServer") == 0,
+		"two strangers get no friend bonus"
+	)
 
 	-- They become friends while playing: the next look (every minute) finds out.
 	local readsAtJoin = #Runtime.FriendListCalls
 	Runtime.Advance(60)
 	expect(
 		#Runtime.FriendListCalls == readsAtJoin + 1,
-		"while two players aren't friends, one friend list a minute is read again (" .. #Runtime.FriendListCalls - readsAtJoin .. ")"
+		"while two players aren't friends, one friend list a minute is read again ("
+			.. #Runtime.FriendListCalls - readsAtJoin
+			.. ")"
 	)
 	Runtime.Friends[9001][9002] = true
 	Runtime.Friends[9002][9001] = true
@@ -8605,12 +9806,21 @@ scenario("social", function()
 		a:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 1,
 		"players who become friends during the session get the friend bonus within a minute"
 	)
-	expect(near(a:GetAttribute("BonusPercent"), 0.1) and near(b:GetAttribute("BonusPercent"), 0.1), "+10% for each of them")
-	expect(notified(a, "Your friend B is here") == 1 and notified(b, "Your friend Alice the Great is here") == 1, "and both are told, once")
+	expect(
+		near(a:GetAttribute("BonusPercent"), 0.1) and near(b:GetAttribute("BonusPercent"), 0.1),
+		"+10% for each of them"
+	)
+	expect(
+		notified(a, "Your friend B is here") == 1 and notified(b, "Your friend Alice the Great is here") == 1,
+		"and both are told, once"
+	)
 	local reads = #Runtime.FriendListCalls
 	Runtime.Advance(130)
 	expect(#Runtime.FriendListCalls == reads, "once everyone here is friends, no more friend lists are read")
-	expect(notified(a, "Your friend B is here") == 1 and a:GetAttribute("FriendsInServer") == 1, "the bonus is given once")
+	expect(
+		notified(a, "Your friend B is here") == 1 and a:GetAttribute("FriendsInServer") == 1,
+		"the bonus is given once"
+	)
 
 	-- A third player, a friend of nobody, then of B (only B's list says so,
 	-- and IsFriendsWithAsync answers false, as reported on live servers).
@@ -8622,7 +9832,9 @@ scenario("social", function()
 	Runtime.Friends[9002][9003] = true
 	Runtime.Advance(61)
 	expect(
-		c:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 2 and a:GetAttribute("FriendsInServer") == 1,
+		c:GetAttribute("FriendsInServer") == 1
+			and b:GetAttribute("FriendsInServer") == 2
+			and a:GetAttribute("FriendsInServer") == 1,
 		"a friendship only one side's list shows yet counts for both"
 	)
 	Runtime.RemovePlayer(c)
@@ -8630,7 +9842,10 @@ scenario("social", function()
 	expect(b:GetAttribute("FriendsInServer") == 1, "the bonus ends when the new friend leaves")
 	local c2 = Runtime.AddPlayer({ Name = "C", UserId = 9003 })
 	Runtime.Advance(5)
-	expect(c2:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 2, "and comes back when they rejoin")
+	expect(
+		c2:GetAttribute("FriendsInServer") == 1 and b:GetAttribute("FriendsInServer") == 2,
+		"and comes back when they rejoin"
+	)
 	Runtime.RemovePlayer(c2)
 	Runtime.Advance(3)
 
@@ -8646,7 +9861,9 @@ scenario("social", function()
 	Runtime.Click(joinButton)
 	Runtime.Advance(3)
 	expect(
-		not toastShown(a, "Checking your group membership") and #Runtime.GroupsCalls == calls and #remotesTo(a, "RecheckGroup") == rechecks,
+		not toastShown(a, "Checking your group membership")
+			and #Runtime.GroupsCalls == calls
+			and #remotesTo(a, "RecheckGroup") == rechecks,
 		"a join prompt closed without joining checks nothing and says nothing"
 	)
 	-- A group that approves its members by hand: the request is waiting.
@@ -8654,7 +9871,9 @@ scenario("social", function()
 	Runtime.Click(joinButton)
 	Runtime.Advance(3)
 	expect(
-		toastShown(a, "Request sent") and not toastShown(a, "Checking your group membership") and #Runtime.GroupsCalls == calls,
+		toastShown(a, "Request sent")
+			and not toastShown(a, "Checking your group membership")
+			and #Runtime.GroupsCalls == calls,
 		"a join request that waits for approval is said to be waiting, and nothing is checked"
 	)
 	-- A joins (Roblox says so), but the membership takes a while to show:
@@ -8663,7 +9882,10 @@ scenario("social", function()
 	local clicked = Runtime.Now()
 	Runtime.Click(joinButton)
 	Runtime.Advance(0.5)
-	expect(toastShown(a, "Checking your group membership"), "after joining from the prompt the player is told the game is checking")
+	expect(
+		toastShown(a, "Checking your group membership"),
+		"after joining from the prompt the player is told the game is checking"
+	)
 	Runtime.Advance(4.5)
 	-- The membership shows 5 s after the prompt closed, and A clicks again
 	-- (Roblox now answers "already a member"): that click used to be dropped
@@ -8681,7 +9903,10 @@ scenario("social", function()
 	for i = calls + 1, #Runtime.GroupsCalls do
 		table.insert(times, string.format("%.0f", Runtime.GroupsCalls[i] - clicked))
 	end
-	expect(table.concat(times, ",") == "1,4,11", "the server looked again at 3 and 10 seconds: " .. table.concat(times, ","))
+	expect(
+		table.concat(times, ",") == "1,4,11",
+		"the server looked again at 3 and 10 seconds: " .. table.concat(times, ",")
+	)
 	Runtime.Advance(40)
 	expect(#Runtime.GroupsCalls == calls + 3, "and stops looking once the player is a member")
 
@@ -8741,7 +9966,10 @@ scenario("social", function()
 		end)
 		Runtime.Advance(0.1)
 	end
-	expect(#Runtime.GroupsCalls - calls <= 4, "100 re-check requests in 10 s make at most 4 group lookups (" .. #Runtime.GroupsCalls - calls .. ")")
+	expect(
+		#Runtime.GroupsCalls - calls <= 4,
+		"100 re-check requests in 10 s make at most 4 group lookups (" .. #Runtime.GroupsCalls - calls .. ")"
+	)
 	expect(c3:GetAttribute("GroupMember") == false, "(and a player who isn't a member gets nothing)")
 	Runtime.RemovePlayer(c3)
 
@@ -8786,7 +10014,10 @@ scenario("social", function()
 	for i = userInfoCalls + 1, #Runtime.UserInfoCalls do
 		refreshes += 1
 		local ids = Runtime.UserInfoCalls[i]
-		expect(#ids == 1 and ids[1] == 4242, "names are asked for in one request, only for players who aren't here (" .. #ids .. " ids)")
+		expect(
+			#ids == 1 and ids[1] == 4242,
+			"names are asked for in one request, only for players who aren't here (" .. #ids .. " ids)"
+		)
 	end
 	expect(refreshes >= 1, "(the board asked Roblox for names)")
 
@@ -8801,7 +10032,10 @@ scenario("social", function()
 	)
 	Runtime.UserInfoError = nil
 	Runtime.Advance(125)
-	expect(string.find(rowsText(), "Display4343 $2.5T", 1, true) ~= nil, "and the display name shows once Roblox answers again")
+	expect(
+		string.find(rowsText(), "Display4343 $2.5T", 1, true) ~= nil,
+		"and the display name shows once Roblox answers again"
+	)
 
 	noUnexpectedWarnings("social")
 	report("social")
@@ -8849,7 +10083,10 @@ scenario("referral", function()
 	local inviter = join("Ivy", 8001)
 	local friend = join("Ned", 8002, 8001)
 	expect(data(friend).Referral.By == 8001, "the game sees who invited a new player")
-	expect(notified(friend, "A friend invited you! Buy a machine with cash to get") == 1, "the invited player is told what earns the welcome gift (the free first dropper does not)")
+	expect(
+		notified(friend, "A friend invited you! Buy a machine with cash to get") == 1,
+		"the invited player is told what earns the welcome gift (the free first dropper does not)"
+	)
 	touchButton(friend, "A_Dropper1")
 	Runtime.Advance(5)
 	expect(
@@ -8858,30 +10095,45 @@ scenario("referral", function()
 	)
 	firstPaidMachine(friend)
 	expect(
-		about(data(friend).BoostSeconds, BOOST) and data(friend).Referral.Welcomed and notified(friend, "Welcome gift") == 1,
+		about(data(friend).BoostSeconds, BOOST)
+			and data(friend).Referral.Welcomed
+			and notified(friend, "Welcome gift") == 1,
 		"at their first paid machine the invited player gets 10 minutes of 2x cash"
 	)
 	expect(
-		about(data(inviter).BoostSeconds, BOOST) and data(inviter).Referral.Rewards == 1 and data(friend).Referral.Credited,
+		about(data(inviter).BoostSeconds, BOOST)
+			and data(inviter).Referral.Rewards == 1
+			and data(friend).Referral.Credited,
 		"and the inviter, in the same server, gets 10 minutes of 2x cash at once"
 	)
 	expect(notified(inviter, "Ned joined from your invite") == 1, "the inviter is told who joined")
-	expect((inviter:GetAttribute("BoostSeconds") or 0) > 0 and (friend:GetAttribute("BoostSeconds") or 0) > 0, "both see the boost running")
+	expect(
+		(inviter:GetAttribute("BoostSeconds") or 0) > 0 and (friend:GetAttribute("BoostSeconds") or 0) > 0,
+		"both see the boost running"
+	)
 	expect(queued(8001) == nil, "nothing is queued for an inviter who is here")
 	playUntil(friend, function()
 		return data(friend).Stats.ItemsBought >= 4
 	end, 60)
 	Runtime.Advance(5)
-	expect(data(inviter).Referral.Rewards == 1 and notified(friend, "Welcome gift") == 1, "more machines pay nothing more")
+	expect(
+		data(inviter).Referral.Rewards == 1 and notified(friend, "Welcome gift") == 1,
+		"more machines pay nothing more"
+	)
 
 	-- Paid once only: the save remembers, also after rejoining by another invite.
 	leave(friend)
 	local saved = savedData(8002).Data.Referral
-	expect(saved.By == 8001 and saved.Welcomed == true and saved.Credited == true, "the invited player's save records that it was paid")
+	expect(
+		saved.By == 8001 and saved.Welcomed == true and saved.Credited == true,
+		"the invited player's save records that it was paid"
+	)
 	friend = join("Ned", 8002, 8001)
 	Runtime.Advance(5)
 	expect(
-		data(inviter).Referral.Rewards == 1 and notified(friend, "Welcome gift") == 0 and notified(friend, "A friend invited you") == 0,
+		data(inviter).Referral.Rewards == 1
+			and notified(friend, "Welcome gift") == 0
+			and notified(friend, "A friend invited you") == 0,
 		"rejoining from the invite again pays nothing"
 	)
 	leave(friend)
@@ -8934,11 +10186,18 @@ scenario("referral", function()
 	firstPaidMachine(f2)
 	leave(f2)
 	expect(queued(8500) == 2, "a second friend adds to the queue")
-	print(string.format("  two friends of an offline inviter: %d DataStore requests in all", Runtime.DataStores.Requests - requests))
+	print(
+		string.format(
+			"  two friends of an offline inviter: %d DataStore requests in all",
+			Runtime.DataStores.Requests - requests
+		)
+	)
 	local away = join("Zed", 8500)
 	Runtime.Advance(3)
 	expect(
-		about(data(away).BoostSeconds, 2 * BOOST) and data(away).BoostSeconds > BOOST and data(away).Referral.Rewards == 2,
+		about(data(away).BoostSeconds, 2 * BOOST)
+			and data(away).BoostSeconds > BOOST
+			and data(away).Referral.Rewards == 2,
 		"the inviter gets both boosts on their next join"
 	)
 	expect(notified(away, "Friends you invited started playing") == 1, "and is told why")
@@ -8954,7 +10213,10 @@ scenario("referral", function()
 	Runtime.DataStores.Stores[QUEUE]["Inviter_8500"] = 9
 	away = join("Zed", 8500)
 	Runtime.Advance(3)
-	expect(data(away).Referral.Rewards == 5 and queued(8500) == 0, "queued rewards are capped too (" .. data(away).Referral.Rewards .. ")")
+	expect(
+		data(away).Referral.Rewards == 5 and queued(8500) == 0,
+		"queued rewards are capped too (" .. data(away).Referral.Rewards .. ")"
+	)
 
 	-- The store refuses the reward for a while: it is tried again, and the
 	-- invited player is only marked as settled once it is in.
@@ -8972,7 +10234,10 @@ scenario("referral", function()
 		"(the invited player gets the welcome boost; the store refuses the inviter's reward)"
 	)
 	Runtime.Advance(70)
-	expect(data(f3).Referral.Credited and queue["Inviter_8600"] == 1, "a reward the store refused is tried again a minute later")
+	expect(
+		data(f3).Referral.Credited and queue["Inviter_8600"] == 1,
+		"a reward the store refused is tried again a minute later"
+	)
 
 	local invitees, inviters = 0, 0
 	for _, e in Runtime.AnalyticsLog do
@@ -8984,7 +10249,10 @@ scenario("referral", function()
 			end
 		end
 	end
-	expect(invitees == 9 and inviters == 10, string.format("referral rewards are reported to analytics (%d invitee, %d inviter)", invitees, inviters))
+	expect(
+		invitees == 9 and inviters == 10,
+		string.format("referral rewards are reported to analytics (%d invitee, %d inviter)", invitees, inviters)
+	)
 	expect(Runtime.Shutdown(30), "(the server shuts down)")
 	noUnexpectedWarnings("referral", { "Save for" }) -- (an autosave during the DataStore failures above)
 	report("referral")
@@ -9009,27 +10277,44 @@ scenario("events", function()
 			end)
 			assert(count == 1, "Config.Events not found")
 			-- (An ID as Roblox's "Copy Asset ID" gives it: letters, digits and dashes.)
-			patched, count = string.gsub(patched, 'Config%.InviteMessageId = ""', 'Config.InviteMessageId = "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"')
+			patched, count = string.gsub(
+				patched,
+				'Config%.InviteMessageId = ""',
+				'Config.InviteMessageId = "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"'
+			)
 			assert(count == 1, "Config.InviteMessageId not found")
 			return patched
 		end,
 	})
 	local game = Runtime.Game()
 	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
-	expect(warningsWith("Config.Events entry 2 (Backwards) is skipped: EndsAt must be after StartsAt") == 1, "an event that ends before it starts is reported at startup")
+	expect(
+		warningsWith("Config.Events entry 2 (Backwards) is skipped: EndsAt must be after StartsAt") == 1,
+		"an event that ends before it starts is reported at startup"
+	)
 
 	local a = Runtime.AddPlayer({ Name = "A", UserId = 8801, Client = true })
 	Runtime.Advance(4)
 	local banner = gui(a).HUD:FindFirstChild("EventBanner")
-	expect(notified(a, "Coming soon: Slime Weekend: x2 cash for everyone") == 1, "the day before, a joining player is told an event is coming")
 	expect(
-		banner ~= nil and banner.Visible and string.find(banner.Title.Text, "Slime Weekend: x2 cash", 1, true) and string.find(banner.Timer.Text, "^Starts in 1m 5%ds$"),
+		notified(a, "Coming soon: Slime Weekend: x2 cash for everyone") == 1,
+		"the day before, a joining player is told an event is coming"
+	)
+	expect(
+		banner ~= nil
+			and banner.Visible
+			and string.find(banner.Title.Text, "Slime Weekend: x2 cash", 1, true)
+			and string.find(banner.Timer.Text, "^Starts in 1m 5%ds$"),
 		"the HUD shows a teaser with a countdown: " .. (banner and banner.Timer.Text or "no banner")
 	)
-	expect(banner.Title.AutoLocalize == true and banner.Timer.AutoLocalize == false, "the banner's title can be translated; its countdown is left alone")
+	expect(
+		banner.Title.AutoLocalize == true and banner.Timer.AutoLocalize == false,
+		"the banner's title can be translated; its countdown is left alone"
+	)
 	local hud = gui(a).HUD
 	local s = hud.Top.AutoScale.Scale
-	local rebirthBottom = hud.Top.Position.Y.Offset + (hud.Top.RebirthProgress.Position.Y.Offset + hud.Top.RebirthProgress.Size.Y.Offset) * s
+	local rebirthBottom = hud.Top.Position.Y.Offset
+		+ (hud.Top.RebirthProgress.Position.Y.Offset + hud.Top.RebirthProgress.Size.Y.Offset) * s
 	expect(banner.Position.Y.Offset >= rebirthBottom, "the banner sits under the rebirth bar, in a frame of its own")
 	local announcements = gui(a).Notifications.Announcements
 	expect(
@@ -9055,15 +10340,30 @@ scenario("events", function()
 
 	-- The start: no restart, the server goes by the clock.
 	Runtime.Advance(122 - Runtime.Now())
-	expect(a:GetAttribute("Multiplier") == 2 and math.abs(a:GetAttribute("Income") - 2 * income) < 1e-6, "when the event starts, income doubles within a second or two")
-	expect(#remotesTo(a, "Announce") == 1 and string.find(remotesTo(a, "Announce")[1].Args[1], "Slime Weekend: x2 cash for everyone starts now", 1, true), "everyone is told it has started")
+	expect(
+		a:GetAttribute("Multiplier") == 2 and math.abs(a:GetAttribute("Income") - 2 * income) < 1e-6,
+		"when the event starts, income doubles within a second or two"
+	)
+	expect(
+		#remotesTo(a, "Announce") == 1
+			and string.find(
+				remotesTo(a, "Announce")[1].Args[1],
+				"Slime Weekend: x2 cash for everyone starts now",
+				1,
+				true
+			),
+		"everyone is told it has started"
+	)
 	Runtime.Advance(1)
 	expect(
 		banner.Visible and string.find(banner.Timer.Text, "^Ends in 1m 5%ds$"),
 		"the banner counts down to the end: " .. banner.Timer.Text
 	)
 	local during = earnedIn(10)
-	expect(math.abs(during / before - 2) < 0.25, string.format("the factory earns twice as much during the event (%.1f against %.1f)", during, before))
+	expect(
+		math.abs(during / before - 2) < 0.25,
+		string.format("the factory earns twice as much during the event (%.1f against %.1f)", during, before)
+	)
 
 	-- Rewards sized by income don't swing with the event.
 	local remotes = game.ReplicatedStorage.Remotes
@@ -9079,7 +10379,10 @@ scenario("events", function()
 	Runtime.RemoteLog = {}
 	local b = Runtime.AddPlayer({ Name = "B", UserId = 8802 })
 	Runtime.Advance(4)
-	expect(notified(b, "🎉 Slime Weekend: x2 cash for everyone!") == 1, "a player who joins during the event is told about it")
+	expect(
+		notified(b, "🎉 Slime Weekend: x2 cash for everyone!") == 1,
+		"a player who joins during the event is told about it"
+	)
 	expect(b:GetAttribute("Multiplier") == 2, "and gets the event's multiplier")
 
 	-- The invite prompt: a short message, and the notification text from Config.
@@ -9087,16 +10390,25 @@ scenario("events", function()
 	Runtime.Advance(0.5)
 	local invite = Runtime.Prompts[#Runtime.Prompts]
 	expect(
-		invite and invite.Kind == "Invite" and invite.MessageId == "ef0e0790-e2e8-4441-9a32-93f3a5783bf1" and #invite.Message <= 40,
+		invite
+			and invite.Kind == "Invite"
+			and invite.MessageId == "ef0e0790-e2e8-4441-9a32-93f3a5783bf1"
+			and #invite.Message <= 40,
 		"the invite prompt has a short message and uses Config.InviteMessageId: " .. tostring(invite and invite.Message)
 	)
 
 	-- The end.
 	Runtime.Advance(242 - Runtime.Now())
-	expect(a:GetAttribute("Multiplier") == 1 and b:GetAttribute("Multiplier") == 1, "when the event ends, income goes back within a second or two")
+	expect(
+		a:GetAttribute("Multiplier") == 1 and b:GetAttribute("Multiplier") == 1,
+		"when the event ends, income goes back within a second or two"
+	)
 	expect(math.abs(a:GetAttribute("Income") - income) < 1e-6, "(to what it was)")
 	local announced = remotesTo(a, "Announce")
-	expect(#announced == 1 and string.find(announced[1].Args[1], "Slime Weekend is over", 1, true), "everyone is told it is over")
+	expect(
+		#announced == 1 and string.find(announced[1].Args[1], "Slime Weekend is over", 1, true),
+		"everyone is told it is over"
+	)
 	Runtime.Advance(1)
 	expect(not banner.Visible, "the banner goes away")
 	expect(
@@ -9104,7 +10416,10 @@ scenario("events", function()
 		"and announcements move back up"
 	)
 	local after = earnedIn(10)
-	expect(math.abs(after / before - 1) < 0.15, string.format("the factory earns what it did before (%.1f against %.1f)", after, before))
+	expect(
+		math.abs(after / before - 1) < 0.15,
+		string.format("the factory earns what it did before (%.1f against %.1f)", after, before)
+	)
 
 	-- Every dollar earned before, during and after is reported.
 	collect(a)
@@ -9188,7 +10503,15 @@ scenario("event_shop", function()
 	for _, key in { "CashSmall", "CashMedium", "CashLarge" } do
 		local said = cardText(key)
 		local paid = buy(key, "event-" .. key)
-		expect(said == "Get " .. Format.Money(paid) .. " now!", "during an event the shop's " .. key .. " card says what it pays: " .. said .. ", paid " .. Format.Money(paid))
+		expect(
+			said == "Get " .. Format.Money(paid) .. " now!",
+			"during an event the shop's "
+				.. key
+				.. " card says what it pays: "
+				.. said
+				.. ", paid "
+				.. Format.Money(paid)
+		)
 	end
 	expect(buy("CashSmall", "event-again") == usual, "(a pack pays its usual amount during the event: " .. usual .. ")")
 
@@ -9206,13 +10529,19 @@ scenario("event_shop", function()
 	Runtime.Click(watch)
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	local paidAd = data.Cash - beforeAd
-	expect(paidAd == usual and saidAd == "+" .. Format.Money(paidAd), "during an event the Free Cash window says what the video pays: " .. saidAd .. ", paid " .. Format.Money(paidAd))
+	expect(
+		paidAd == usual and saidAd == "+" .. Format.Money(paidAd),
+		"during an event the Free Cash window says what the video pays: " .. saidAd .. ", paid " .. Format.Money(paidAd)
+	)
 
 	-- The same with a 2x boost running on top of the event.
 	data.BoostSeconds = 600
 	Runtime.Advance(2)
 	expect(a:GetAttribute("Multiplier") == 4 * Logic.RebirthMultiplier(10), "(a 2x boost on top of the event)")
-	expect(rewardLabel.Text == saidAd, "with a boost running too, the Free Cash window still shows the same reward (" .. rewardLabel.Text .. ")")
+	expect(
+		rewardLabel.Text == saidAd,
+		"with a boost running too, the Free Cash window still shows the same reward (" .. rewardLabel.Text .. ")"
+	)
 	Runtime.Click(adPanel.Header.Close)
 	Runtime.Advance(0.5)
 	Runtime.Click(menuButton(a, "Shop"))
@@ -9235,7 +10564,10 @@ scenario("event_shop", function()
 	Runtime.Advance(0.5)
 	Runtime.Click(findText(panel(a, "Rebirth"), "REBIRTH!", "TextButton"))
 	Runtime.Advance(2)
-	expect(a:GetAttribute("Rebirths") == 11 and a:GetAttribute("Income") == 0, "(she rebirths: her new factory makes nothing)")
+	expect(
+		a:GetAttribute("Rebirths") == 11 and a:GetAttribute("Income") == 0,
+		"(she rebirths: her new factory makes nothing)"
+	)
 	local afterRebirth = Logic.CashPackAmount(Config.Products.CashSmall, 1501 * Logic.RebirthMultiplier(11), 11)
 	expect(
 		afterRebirth > Config.Products.CashSmall.FloorShare * Logic.RebirthPrice(11)
@@ -9249,7 +10581,12 @@ scenario("event_shop", function()
 		local paid = buy(key, "reborn-" .. key)
 		expect(
 			said == "Get " .. Format.Money(paid) .. " now!" and (key ~= "CashSmall" or paid == afterRebirth),
-			"right after a rebirth the shop's " .. key .. " card says what it pays: " .. said .. ", paid " .. Format.Money(paid)
+			"right after a rebirth the shop's "
+				.. key
+				.. " card says what it pays: "
+				.. said
+				.. ", paid "
+				.. Format.Money(paid)
 		)
 	end
 	Runtime.Click(panel(a, "Shop").Header.Close)
@@ -9273,7 +10610,9 @@ scenario("event_shop", function()
 	local invite = Runtime.Prompts[#Runtime.Prompts]
 	expect(
 		invite and invite.Kind == "Invite" and (invite.MessageId == nil or invite.MessageId == ""),
-		'with Config.InviteMessageId left at "", the invite prompt gets no message ID (' .. tostring(invite and invite.MessageId) .. ")"
+		'with Config.InviteMessageId left at "", the invite prompt gets no message ID ('
+			.. tostring(invite and invite.MessageId)
+			.. ")"
 	)
 	noUnexpectedWarnings("event_shop")
 	report("event_shop")
@@ -9308,7 +10647,10 @@ scenario("events_overlap", function()
 		Runtime.Advance(at - Runtime.Now())
 		table.insert(multipliers, tostring(a:GetAttribute("Multiplier")))
 	end
-	expect(table.concat(multipliers, ",") == "1,2,3,2,1", "the biggest running event sets the multiplier: " .. table.concat(multipliers, ","))
+	expect(
+		table.concat(multipliers, ",") == "1,2,3,2,1",
+		"the biggest running event sets the multiplier: " .. table.concat(multipliers, ",")
+	)
 	local said = {}
 	for _, entry in remotesTo(a, "Announce") do
 		table.insert(said, tostring(entry.Args[1]))
@@ -9317,7 +10659,10 @@ scenario("events_overlap", function()
 	expect(#said == 4, "four announcements in all: " .. all)
 	expect(said[1] == "🎉 Long Weekend: x2 cash for everyone starts now!", "the long event starts")
 	expect(said[2] == "🎉 Happy Hour: x3 cash for everyone starts now!", "the short one starts inside it")
-	expect(said[3] == "🏁 Happy Hour is over. Long Weekend: x2 cash for everyone goes on!", "the short one's end is said, and the long one goes on (not \"starts now\" again): " .. tostring(said[3]))
+	expect(
+		said[3] == "🏁 Happy Hour is over. Long Weekend: x2 cash for everyone goes on!",
+		'the short one\'s end is said, and the long one goes on (not "starts now" again): ' .. tostring(said[3])
+	)
 	expect(said[4] == "🏁 Long Weekend is over. Thanks for playing!", "the long event ends")
 	noUnexpectedWarnings("events_overlap")
 	report("events_overlap")
@@ -9335,12 +10680,19 @@ scenario("launch", function()
 	end
 	local before = #Runtime.AnalyticsLog
 	expect(Runtime.Shutdown(30), "(the server shuts down)")
-	print(string.format("  %d analytics events as the server shut down; busiest minute: %d", #Runtime.AnalyticsLog - before, busiestMinute()))
+	print(
+		string.format(
+			"  %d analytics events as the server shut down; busiest minute: %d",
+			#Runtime.AnalyticsLog - before,
+			busiestMinute()
+		)
+	)
 	local ok, lines = cashAddsUp(players)
 	expect(ok, "at a shutdown just after the launch rush, everyone's cash flows are reported: " .. lines)
 	local funnel = funnelOf(players[1])
 	expect(
-		string.find(funnel, "^1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader") ~= nil,
+		string.find(funnel, "^1 Joined, 2 Built a dropper, 3 Collected cash, 4 Bought an item, 5 Bought an upgrader")
+			~= nil,
 		"a new player's first steps are in the funnel: " .. funnel
 	)
 	noUnexpectedWarnings("launch")
@@ -9368,7 +10720,8 @@ scenario("launch_leave", function()
 	end, 10)
 	Runtime.Advance(2.1)
 	local redeemed = Runtime.Await(function()
-		return remotes.RedeemCode.OnServerInvoke(quitter, "SLIME") and remotes.RedeemCode.OnServerInvoke(newbie, "SLIME")
+		return remotes.RedeemCode.OnServerInvoke(quitter, "SLIME")
+			and remotes.RedeemCode.OnServerInvoke(newbie, "SLIME")
 	end, 5)
 	expect(redeemed, "(the new players redeem a code)")
 	local waited = 0
@@ -9398,11 +10751,20 @@ scenario("launch_leave", function()
 		reported = reported and string.find(funnel, "1 Joined", 1, true) ~= nil and #codes == 1
 		table.insert(seen, string.format("%s: '%s', codes '%s'", p.Name, funnel, table.concat(codes, ", ")))
 	end
-	expect(reported, string.format("players who join then are reported (%d of 2 waited): %s", waited, table.concat(seen, "; ")))
+	expect(
+		reported,
+		string.format("players who join then are reported (%d of 2 waited): %s", waited, table.concat(seen, "; "))
+	)
 	expect(Runtime.Shutdown(30), "(the server shuts down)")
 	ok, lines = cashAddsUp({ players[1], players[2], newbie })
 	expect(ok, "at the shutdown, the others' cash flows are all reported: " .. lines)
-	print(string.format("  %d of 2 new players' events waited; busiest minute: %d analytics events", waited, busiestMinute()))
+	print(
+		string.format(
+			"  %d of 2 new players' events waited; busiest minute: %d analytics events",
+			waited,
+			busiestMinute()
+		)
+	)
 	noUnexpectedWarnings("launch_leave")
 	report("launch_leave")
 end)
@@ -9415,7 +10777,10 @@ local function menuRect(player: any, W: number, H: number): (number, number, num
 	local s = if menuScale then menuScale.Scale else 1
 	local mw, mh = menuFrame.Size.X.Offset * s, menuFrame.Size.Y.Offset * s
 	local mx = menuFrame.Position.X.Scale * W + menuFrame.Position.X.Offset - menuFrame.AnchorPoint.X * mw
-	local my = inset + menuFrame.Position.Y.Scale * (H - inset) + menuFrame.Position.Y.Offset - menuFrame.AnchorPoint.Y * mh
+	local my = inset
+		+ menuFrame.Position.Y.Scale * (H - inset)
+		+ menuFrame.Position.Y.Offset
+		- menuFrame.AnchorPoint.Y * mh
 	return mx, my, mw, mh
 end
 
@@ -9488,7 +10853,12 @@ end
 -- new ScreenGui reports a placeholder size; Roblox's own touch controls, chat
 -- window and player list lie over ours; two symbols are blank; double clicks.
 scenario("studio_screen", function()
-	start({ TestIds = true, Viewport = roblox.Vector2.new(1180, 820), Touch = true, DisplaySize = Enum.DisplaySize.Medium })
+	start({
+		TestIds = true,
+		Viewport = roblox.Vector2.new(1180, 820),
+		Touch = true,
+		DisplaySize = Enum.DisplaySize.Medium,
+	})
 	local game = Runtime.Game()
 	local camera = game.Workspace.CurrentCamera
 	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
@@ -9496,14 +10866,24 @@ scenario("studio_screen", function()
 	-- Joins while the screen's size is unknown: the viewport is 1x1 and
 	-- ScreenGuis report `placeholder`. The real size comes `frames` frames
 	-- after the client's scripts start.
-	local function join(name: string, userId: number, placeholder: any, size: any, displaySize: any, frames: number): any
+	local function join(
+		name: string,
+		userId: number,
+		placeholder: any,
+		size: any,
+		displaySize: any,
+		frames: number
+	): any
 		game:GetService("GuiService").ViewportDisplaySize = displaySize
 		camera.ViewportSize = roblox.Vector2.new(1, 1)
 		Runtime.PlaceholderGuiSize = placeholder
 		local player = Runtime.AddPlayer({ Name = name, UserId = userId, Client = true })
 		Runtime.Advance(frames * Runtime.FrameTime)
 		local early = gui(player):FindFirstChild("HUD")
-		expect(frames > 600 or early == nil or early:FindFirstChild("Menu") == nil, name .. ": nothing is built for the placeholder screen size")
+		expect(
+			frames > 600 or early == nil or early:FindFirstChild("Menu") == nil,
+			name .. ": nothing is built for the placeholder screen size"
+		)
 		camera.ViewportSize = size
 		Runtime.Advance(3)
 		return player
@@ -9515,32 +10895,71 @@ scenario("studio_screen", function()
 
 	-- A phone: the menu top right, the goals strip top left (Roblox's chat
 	-- starts closed there), compact windows.
-	local phone = join("Phone", 6001, roblox.Vector2.new(706, 579), roblox.Vector2.new(780, 360), Enum.DisplaySize.Small, 2)
+	local phone =
+		join("Phone", 6001, roblox.Vector2.new(706, 579), roblox.Vector2.new(780, 360), Enum.DisplaySize.Small, 2)
 	local menuRight, stripLeft, shopSize = layout(phone)
-	expect(menuRight and stripLeft and shopSize.X.Offset == 1000, string.format("a phone gets the phone layout (menu right %s, strip left %s, shop %s)", tostring(menuRight), tostring(stripLeft), tostring(shopSize)))
+	expect(
+		menuRight and stripLeft and shopSize.X.Offset == 1000,
+		string.format(
+			"a phone gets the phone layout (menu right %s, strip left %s, shop %s)",
+			tostring(menuRight),
+			tostring(stripLeft),
+			tostring(shopSize)
+		)
+	)
 	local hud = gui(phone).HUD
-	expect(hud.DisplayOrder >= 1 and gui(phone).Notifications.DisplayOrder > hud.DisplayOrder, "our interface is drawn above Roblox's touch controls (DisplayOrder 0), and notices above it")
+	expect(
+		hud.DisplayOrder >= 1 and gui(phone).Notifications.DisplayOrder > hud.DisplayOrder,
+		"our interface is drawn above Roblox's touch controls (DisplayOrder 0), and notices above it"
+	)
 	Runtime.RemovePlayer(phone)
 	Runtime.Advance(2)
 
 	-- A small tablet (Roblox calls its screen small): the menu is top right
 	-- there too, but chat starts open, so the strip stays under the top HUD.
-	local small = join("SmallTablet", 6002, roblox.Vector2.new(800, 600), roblox.Vector2.new(1024, 600), Enum.DisplaySize.Small, 2)
+	local small = join(
+		"SmallTablet",
+		6002,
+		roblox.Vector2.new(800, 600),
+		roblox.Vector2.new(1024, 600),
+		Enum.DisplaySize.Small,
+		2
+	)
 	menuRight, stripLeft = layout(small)
-	expect(menuRight and not stripLeft, string.format("on a small tablet the goals strip is not under Roblox's chat window (menu right %s, strip left %s)", tostring(menuRight), tostring(stripLeft)))
+	expect(
+		menuRight and not stripLeft,
+		string.format(
+			"on a small tablet the goals strip is not under Roblox's chat window (menu right %s, strip left %s)",
+			tostring(menuRight),
+			tostring(stripLeft)
+		)
+	)
 	Runtime.RemovePlayer(small)
 	Runtime.Advance(2)
 
 	-- A tablet whose screen size comes very late (after the 10 seconds the
 	-- interface waits for it): the menu and the strip are put right then.
-	local late = join("LateTablet", 6004, roblox.Vector2.new(800, 600), roblox.Vector2.new(1180, 820), Enum.DisplaySize.Medium, 25 * 30)
+	local late = join(
+		"LateTablet",
+		6004,
+		roblox.Vector2.new(800, 600),
+		roblox.Vector2.new(1180, 820),
+		Enum.DisplaySize.Medium,
+		25 * 30
+	)
 	menuRight, stripLeft = layout(late)
 	local lateShop = panel(late, "Shop")
 	local lateScale = lateShop.AutoScale.Scale
 	local lw, lh = lateShop.Size.X.Offset * lateScale, lateShop.Size.Y.Offset * lateScale
 	expect(
 		not menuRight and not stripLeft and lw <= 1180 * 0.96 + 0.5 and lh <= (820 - 58) * 0.94 + 0.5,
-		string.format("a tablet whose screen size comes after the interface was built still gets the menu on the left (menu right %s, strip left %s, shop %.0fx%.0f)", tostring(menuRight), tostring(stripLeft), lw, lh)
+		string.format(
+			"a tablet whose screen size comes after the interface was built still gets the menu on the left (menu right %s, strip left %s, shop %.0fx%.0f)",
+			tostring(menuRight),
+			tostring(stripLeft),
+			lw,
+			lh
+		)
 	)
 	Runtime.RemovePlayer(late)
 	Runtime.Advance(2)
@@ -9554,21 +10973,33 @@ scenario("studio_screen", function()
 	Runtime.ProductInfo[TEST_IDS.VIP].IsForSale = false
 	Runtime.ProductInfo[TEST_IDS.VIP].PriceInRobux = nil
 	Runtime.DataStores.FailNext = 2
-	local pad = join("Tablet", 6003, roblox.Vector2.new(800, 600), roblox.Vector2.new(1180, 820), Enum.DisplaySize.Medium, 2)
+	local pad =
+		join("Tablet", 6003, roblox.Vector2.new(800, 600), roblox.Vector2.new(1180, 820), Enum.DisplaySize.Medium, 2)
 	hud = gui(pad).HUD
 	menuRight, stripLeft, shopSize = layout(pad)
 	expect(
 		not menuRight and not stripLeft and shopSize.X.Offset == 900,
-		string.format("a tablet gets the tablet layout: menu left, strip under the top HUD, standard windows (menu right %s, strip left %s, shop %s)", tostring(menuRight), tostring(stripLeft), tostring(shopSize))
+		string.format(
+			"a tablet gets the tablet layout: menu left, strip under the top HUD, standard windows (menu right %s, strip left %s, shop %s)",
+			tostring(menuRight),
+			tostring(stripLeft),
+			tostring(shopSize)
+		)
 	)
 	local sw, sh = hud.AbsoluteSize.X, hud.AbsoluteSize.Y
 	local mx, my, mw, mh = menuRect(pad, sw, 820)
-	expect(my >= 58 + sh * 0.3 + 31 and mx + mw <= sw / 2, string.format("its menu is below Roblox's chat window and off its player list (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(
+		my >= 58 + sh * 0.3 + 31 and mx + mw <= sw / 2,
+		string.format("its menu is below Roblox's chat window and off its player list (%d,%d %dx%d)", mx, my, mw, mh)
+	)
 
 	-- Until the save has loaded, the screen says so.
 	local loading = hud:FindFirstChild("Loading")
 	expect(
-		pad:GetAttribute("DataLoaded") ~= true and loading ~= nil and loading.Visible and findText(loading, "Loading your factory", nil) ~= nil,
+		pad:GetAttribute("DataLoaded") ~= true
+			and loading ~= nil
+			and loading.Visible
+			and findText(loading, "Loading your factory", nil) ~= nil,
 		"while the save is loading the screen says the factory is loading"
 	)
 	Runtime.DataStores.FailNext = 0
@@ -9601,7 +11032,10 @@ scenario("studio_screen", function()
 	Runtime.Click(menuButton(pad, "Shop"))
 	Runtime.Advance(0.6)
 	local shop = panel(pad, "Shop")
-	expect(shop.Visible and not daily.Visible and Runtime.CoreGuiOff.PlayerList == true, "and stays hidden when another window takes its place")
+	expect(
+		shop.Visible and not daily.Visible and Runtime.CoreGuiOff.PlayerList == true,
+		"and stays hidden when another window takes its place"
+	)
 	-- "Welcome back!" leaves a window the player opened alone, and no daily
 	-- reward takes its place afterwards (one is still ready here).
 	Runtime.Await(function()
@@ -9628,7 +11062,10 @@ scenario("studio_screen", function()
 	end
 	Runtime.Advance(0.6)
 	expect(
-		notices:FindFirstChild("Popup") == nil and shop.Visible and not daily.Visible and pad:GetAttribute("DailyReady") == true,
+		notices:FindFirstChild("Popup") == nil
+			and shop.Visible
+			and not daily.Visible
+			and pad:GetAttribute("DailyReady") == true,
 		"and when it is closed that window is still open, not the daily reward"
 	)
 	Runtime.Click(shop.Header.Close)
@@ -9656,8 +11093,15 @@ scenario("studio_screen", function()
 	local autoCard = shop:FindFirstChild("AutoCollect", true)
 	local autoButton = autoCard and autoCard:FindFirstChildWhichIsA("TextButton", true)
 	expect(
-		vipButton ~= nil and vipButton.Text == "Not on sale" and autoButton ~= nil and autoButton.Text == " R$ 99" and vipButton.BackgroundColor3 ~= autoButton.BackgroundColor3,
-		string.format("a pass that is not on sale says so, on a button that is not green ('%s')", tostring(vipButton and vipButton.Text))
+		vipButton ~= nil
+			and vipButton.Text == "Not on sale"
+			and autoButton ~= nil
+			and autoButton.Text == " R$ 99"
+			and vipButton.BackgroundColor3 ~= autoButton.BackgroundColor3,
+		string.format(
+			"a pass that is not on sale says so, on a button that is not green ('%s')",
+			tostring(vipButton and vipButton.Text)
+		)
 	)
 	local prompts = #Runtime.Prompts
 	if vipButton then
@@ -9692,7 +11136,14 @@ scenario("studio_screen", function()
 			end
 		end
 	end
-	expect(windows >= 9 and #open == 0, string.format("every window takes the clicks on it (%d windows; without: %s)", windows, table.concat(open, ", ")))
+	expect(
+		windows >= 9 and #open == 0,
+		string.format(
+			"every window takes the clicks on it (%d windows; without: %s)",
+			windows,
+			table.concat(open, ", ")
+		)
+	)
 	Runtime.Click(shop.Header.Close)
 	Runtime.Advance(0.6)
 
@@ -9708,12 +11159,21 @@ scenario("studio_screen", function()
 	Runtime.Advance(2)
 	local saved = DataService.Get(pad).Settings.Sounds
 	expect(
-		saved == false and pad:GetAttribute("Setting_Sounds") == false and string.find(sounds.Text, ": OFF", 1, true) ~= nil,
-		string.format("after a double click the setting shows what the server saved (saved %s, shows '%s')", tostring(saved), sounds.Text)
+		saved == false
+			and pad:GetAttribute("Setting_Sounds") == false
+			and string.find(sounds.Text, ": OFF", 1, true) ~= nil,
+		string.format(
+			"after a double click the setting shows what the server saved (saved %s, shows '%s')",
+			tostring(saved),
+			sounds.Text
+		)
 	)
 	Runtime.Click(sounds)
 	Runtime.Advance(2)
-	expect(DataService.Get(pad).Settings.Sounds == true and string.find(sounds.Text, ": ON", 1, true) ~= nil, "and a click later turns it on again")
+	expect(
+		DataService.Get(pad).Settings.Sounds == true and string.find(sounds.Text, ": ON", 1, true) ~= nil,
+		"and a click later turns it on again"
+	)
 	Runtime.Click(settings.Header.Close)
 	Runtime.Advance(0.6)
 
@@ -9729,7 +11189,10 @@ scenario("studio_screen", function()
 	local translated = line.TextSize
 	line.LocalizedText = line.Text
 	Runtime.Advance(0.5)
-	expect(translated < english and line.TextSize == english, string.format("a longer translation is fitted to the label (size %d, in English %d)", translated, english))
+	expect(
+		translated < english and line.TextSize == english,
+		string.format("a longer translation is fitted to the label (size %d, in English %d)", translated, english)
+	)
 	Runtime.Click(gifts.Header.Close)
 
 	-- No symbol Roblox's fonts draw as a blank: the arrow U+279C and the
@@ -9747,17 +11210,31 @@ scenario("studio_screen", function()
 	end
 	for _, d in game:GetDescendants() do
 		if d:IsA("LuaSourceContainer") then
-			look(d:GetFullName(), if string.find(d.Source, utf8.char(0x279C), 1, true) then utf8.char(0x279C) elseif string.find(d.Source, utf8.char(0x1FAA3), 1, true) then utf8.char(0x1FAA3) else "")
+			look(
+				d:GetFullName(),
+				if string.find(d.Source, utf8.char(0x279C), 1, true)
+					then utf8.char(0x279C)
+					elseif string.find(d.Source, utf8.char(0x1FAA3), 1, true) then utf8.char(0x1FAA3)
+					else ""
+			)
 		end
 	end
-	expect(#blank == 0 and Config.Products.CashSmall.Icon == utf8.char(0x1F9FA), string.format("no text or script uses the two symbols Roblox draws blank (%s)", table.concat(blank, "; ")))
+	expect(
+		#blank == 0 and Config.Products.CashSmall.Icon == utf8.char(0x1F9FA),
+		string.format("no text or script uses the two symbols Roblox draws blank (%s)", table.concat(blank, "; "))
+	)
 	noUnexpectedWarnings("studio_screen", { "Load attempt" })
 	report("studio_screen")
 end)
 
 scenario("phone", function()
 	-- A small landscape phone screen: the UI must still build without errors.
-	start({ TestIds = true, Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	start({
+		TestIds = true,
+		Viewport = roblox.Vector2.new(780, 360),
+		Touch = true,
+		DisplaySize = Enum.DisplaySize.Small,
+	})
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)
 	-- The menu stays clear of the movement thumbstick area (a touch in the lower
@@ -9767,7 +11244,10 @@ scenario("phone", function()
 	local function overlaps(x0: number, y0: number, x1: number, y1: number): boolean
 		return mx < x1 and mx + mw > x0 and my < y1 and my + mh > y0
 	end
-	expect(not overlaps(0, H / 3, 0.4 * W, H), string.format("the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(
+		not overlaps(0, H / 3, 0.4 * W, H),
+		string.format("the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh)
+	)
 	expect(not overlaps(W - 95, H - 90, W - 25, H - 20), "the menu is clear of the jump button")
 	expect(mx >= 0 and my >= inset and mx + mw <= W and my + mh <= H, "the menu is fully on screen")
 	for _, key in { "Shop", "Rebirth", "Daily", "Codes", "Settings" } do
@@ -9776,7 +11256,10 @@ scenario("phone", function()
 	end
 	local hud = gui(alice).HUD
 	local scale = hud.Top:FindFirstChildOfClass("UIScale")
-	expect(scale and scale.Scale < 1 and scale.Scale >= 0.6, "HUD scales down on a phone (scale " .. tostring(scale and scale.Scale) .. ")")
+	expect(
+		scale and scale.Scale < 1 and scale.Scale >= 0.6,
+		"HUD scales down on a phone (scale " .. tostring(scale and scale.Scale) .. ")"
+	)
 	-- Every window fits the screen (below the top bar) and is not shrunk past readable.
 	local usable = roblox.Vector2.new(780, 360 - 58)
 	for _, key in { "Shop", "Rebirth", "Daily", "Codes", "Settings" } do
@@ -9798,7 +11281,10 @@ scenario("phone", function()
 	-- when the screen changes later (here: the app window is resized).
 	local anchor, position = gui(alice).HUD.Menu.AnchorPoint, gui(alice).HUD.Menu.Position
 	setScreen(roblox.Vector2.new(1366, 1024), Enum.DisplaySize.Medium)
-	expect(gui(alice).HUD.Menu.AnchorPoint == anchor and gui(alice).HUD.Menu.Position == position, "the menu stays where it was placed when the screen changes")
+	expect(
+		gui(alice).HUD.Menu.AnchorPoint == anchor and gui(alice).HUD.Menu.Position == position,
+		"the menu stays where it was placed when the screen changes"
+	)
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(2)
 
@@ -9833,7 +11319,16 @@ scenario("phone", function()
 	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Medium, Enum.PreferredInput.Touch)
 	local bigTablet = join("BigTablet")
 	mx, my, mw, mh = menuRect(bigTablet, W, H)
-	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a big tablet the menu is on the left, clear of Roblox's player list (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(
+		mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H,
+		string.format(
+			"on a big tablet the menu is on the left, clear of Roblox's player list (%d,%d %dx%d)",
+			mx,
+			my,
+			mw,
+			mh
+		)
+	)
 	Runtime.RemovePlayer(bigTablet)
 	Runtime.Advance(2)
 
@@ -9844,7 +11339,10 @@ scenario("phone", function()
 	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
 	local tablet = join("Tablet")
 	mx, my, mw, mh = menuRect(tablet, W, H)
-	expect(not overlaps(0, H / 3, 0.4 * W, H), string.format("on a tablet the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(
+		not overlaps(0, H / 3, 0.4 * W, H),
+		string.format("on a tablet the menu is clear of the thumbstick area (%d,%d %dx%d)", mx, my, mw, mh)
+	)
 	expect(not overlaps(W - 170, H - 210, W - 50, H - 90), "and of the jump button")
 	expect(mx >= 0 and my >= inset and mx + mw <= W and my + mh <= H, "and fully on screen")
 	Runtime.RemovePlayer(tablet)
@@ -9855,7 +11353,10 @@ scenario("phone", function()
 	useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.KeyboardAndMouse)
 	local keyboardTablet = join("KeyboardTablet")
 	mx, my, mw, mh = menuRect(keyboardTablet, W, H)
-	expect(mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H, string.format("on a tablet used with a keyboard the menu is on the left (%d,%d %dx%d)", mx, my, mw, mh))
+	expect(
+		mx >= 0 and mx + mw <= W / 2 and my >= inset and my + mh <= H,
+		string.format("on a tablet used with a keyboard the menu is on the left (%d,%d %dx%d)", mx, my, mw, mh)
+	)
 	Runtime.RemovePlayer(keyboardTablet)
 	Runtime.Advance(2)
 
@@ -9881,7 +11382,8 @@ scenario("phone", function()
 			local label = frame:FindFirstChildOfClass("TextLabel")
 			if label then
 				local width = listWidth + label.Size.X.Offset
-				local text = textService:GetTextSize(label.Text, label.TextSize, label.Font, roblox.Vector2.new(width, 10000))
+				local text =
+					textService:GetTextSize(label.Text, label.TextSize, label.Font, roblox.Vector2.new(width, 10000))
 				height = math.max(height, label.Size.Y.Offset, text.Y)
 			end
 		end
@@ -9908,13 +11410,27 @@ scenario("phone", function()
 		return rects
 	end
 	Runtime.AdAvailability = "IsAvailable"
-	for _, size in { { 932, 430 }, { 812, 375 }, { 800, 320 }, { 780, 360 }, { 720, 330 }, { 693, 320 }, { 667, 375 }, { 640, 360 }, { 568, 320 } } do
+	for _, size in
+		{
+			{ 932, 430 },
+			{ 812, 375 },
+			{ 800, 320 },
+			{ 780, 360 },
+			{ 720, 330 },
+			{ 693, 320 },
+			{ 667, 375 },
+			{ 640, 360 },
+			{ 568, 320 },
+		}
+	do
 		W, H = size[1], size[2]
 		useDevice(roblox.Vector2.new(W, H), Enum.DisplaySize.Small, Enum.PreferredInput.Touch)
 		local phone = join("Phone" .. W)
 		local function checkLayout(expected: number)
 			Runtime.Await(function()
-				for _, text in { "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" } do
+				for _, text in
+					{ "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" }
+				do
 					TycoonService.Announce(text)
 				end
 				for i = 1, 4 do
@@ -9939,20 +11455,35 @@ scenario("phone", function()
 						table.insert(covered, hudName)
 					end
 				end
-				expect(#covered == 0, string.format("at %dx%d the %s keep off the top HUD (%s)", W, H, string.lower(name), table.concat(covered, ", ")))
+				expect(
+					#covered == 0,
+					string.format(
+						"at %dx%d the %s keep off the top HUD (%s)",
+						W,
+						H,
+						string.lower(name),
+						table.concat(covered, ", ")
+					)
+				)
 			end
 			local clashes = {}
 			local count = 0
 			for buttonName, rect in buttons do
 				count += 1
-				expect(rect[1] >= 0 and rect[2] >= inset and rect[3] <= W and rect[4] <= H, string.format("at %dx%d the %s button is on screen", W, H, buttonName))
+				expect(
+					rect[1] >= 0 and rect[2] >= inset and rect[3] <= W and rect[4] <= H,
+					string.format("at %dx%d the %s button is on screen", W, H, buttonName)
+				)
 				for otherName, otherRect in others do
 					if not apart(rect, otherRect) then
 						table.insert(clashes, buttonName .. "/" .. otherName)
 					end
 				end
 			end
-			expect(count == expected, string.format("at %dx%d all %d menu buttons are shown (%d)", W, H, expected, count))
+			expect(
+				count == expected,
+				string.format("at %dx%d all %d menu buttons are shown (%d)", W, H, expected, count)
+			)
 			-- The goals strip is top left: on screen, beside the cash counter,
 			-- above the thumbstick area, and wide enough to read.
 			local strip = hud.Goals
@@ -9963,7 +11494,12 @@ scenario("phone", function()
 				end
 			end
 			expect(
-				strip ~= nil and strip[1] >= 0 and strip[2] >= inset and strip[3] <= W / 2 and strip[3] - strip[1] >= 150 and #stripClashes == 0,
+				strip ~= nil
+					and strip[1] >= 0
+					and strip[2] >= inset
+					and strip[3] <= W / 2
+					and strip[3] - strip[1] >= 150
+					and #stripClashes == 0,
 				string.format(
 					"at %dx%d the goals strip is top left, clear of everything else (%s; %s)",
 					W,
@@ -9972,7 +11508,16 @@ scenario("phone", function()
 					table.concat(stripClashes, ", ")
 				)
 			)
-			expect(#clashes == 0, string.format("at %dx%d with %d buttons the menu covers nothing else (%s)", W, H, expected, table.concat(clashes, ", ")))
+			expect(
+				#clashes == 0,
+				string.format(
+					"at %dx%d with %d buttons the menu covers nothing else (%s)",
+					W,
+					H,
+					expected,
+					table.concat(clashes, ", ")
+				)
+			)
 		end
 		-- A new player: the strip says what to do, and there is no rebirth bar yet.
 		local _, introShowing = goalsStrip(phone)
@@ -9994,12 +11539,20 @@ scenario("phone", function()
 		local _, orderShowing = goalsStrip(phone)
 		expect(
 			orderShowing == "Order" and gui(phone).HUD.Top.RebirthProgress.Visible,
-			string.format("at %dx%d a player past the intro sees an order and the rebirth bar (%s)", W, H, tostring(orderShowing))
+			string.format(
+				"at %dx%d a player past the intro sees an order and the rebirth bar (%s)",
+				W,
+				H,
+				tostring(orderShowing)
+			)
 		)
 		-- The player past the intro has rebirthed, so the Slime Lab's button
 		-- has joined the menu.
 		local lab = menuButton(phone, "Lab")
-		expect(lab ~= nil and lab.Visible, string.format("at %dx%d the Slime Lab's button joins the menu at the first rebirth", W, H))
+		expect(
+			lab ~= nil and lab.Visible,
+			string.format("at %dx%d the Slime Lab's button joins the menu at the first rebirth", W, H)
+		)
 		Runtime.AdvanceUntil(function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
@@ -10021,7 +11574,16 @@ scenario("phone", function()
 					end
 				end
 			end
-			expect(#clashes == 0, string.format("at %dx%d%s the notices keep clear of the menu (%s)", W, H, when, table.concat(clashes, ", ")))
+			expect(
+				#clashes == 0,
+				string.format(
+					"at %dx%d%s the notices keep clear of the menu (%s)",
+					W,
+					H,
+					when,
+					table.concat(clashes, ", ")
+				)
+			)
 		end
 		local function toastsClearOfAnnouncement(when: string)
 			for _, text in { "Toast", LONG } do
@@ -10048,7 +11610,17 @@ scenario("phone", function()
 						table.insert(covered, hudName)
 					end
 				end
-				expect(#covered == 0, string.format("at %dx%d%s %s keep off the top HUD (%s)", W, H, when, kind, table.concat(covered, ", ")))
+				expect(
+					#covered == 0,
+					string.format(
+						"at %dx%d%s %s keep off the top HUD (%s)",
+						W,
+						H,
+						when,
+						kind,
+						table.concat(covered, ", ")
+					)
+				)
 				noticesClearOfMenu(when .. " with an announcement and " .. kind)
 			end
 		end
@@ -10084,7 +11656,10 @@ scenario("phone", function()
 			local boostPill = gui(phone).HUD.Top:FindFirstChild("Boost")
 			local rects = noticeRects(phone)
 			expect(
-				boostPill and boostPill.Visible and rects.Announcements[4] > rects.Announcements[2] and rects.Toasts[4] > rects.Toasts[2],
+				boostPill
+					and boostPill.Visible
+					and rects.Announcements[4] > rects.Announcements[2]
+					and rects.Toasts[4] > rects.Toasts[2],
 				string.format("(at %dx%d an announcement and %s are up when the boost timer shows)", W, H, kind)
 			)
 			for name, rect in rects do
@@ -10105,7 +11680,10 @@ scenario("phone", function()
 					)
 				)
 			end
-			expect(apart(rects.Announcements, rects.Toasts), string.format("at %dx%d %s up when a boost starts make way for the announcement", W, H, kind))
+			expect(
+				apart(rects.Announcements, rects.Toasts),
+				string.format("at %dx%d %s up when a boost starts make way for the announcement", W, H, kind)
+			)
 			noticesClearOfMenu(" when a boost starts under " .. kind)
 		end
 		toastsClearOfAnnouncement(" with a boost")
@@ -10134,8 +11712,19 @@ scenario("phone", function()
 			end
 		end
 		expect(
-			stacked >= 3 and stack[1] >= 0 and stack[3] <= W and stack[2] >= inset and stack[4] <= H and #stackCovers == 0,
-			string.format("at %dx%d a stack of %d toasts is on screen and off the top HUD (%s)", W, H, stacked, table.concat(stackCovers, ", "))
+			stacked >= 3
+				and stack[1] >= 0
+				and stack[3] <= W
+				and stack[2] >= inset
+				and stack[4] <= H
+				and #stackCovers == 0,
+			string.format(
+				"at %dx%d a stack of %d toasts is on screen and off the top HUD (%s)",
+				W,
+				H,
+				stacked,
+				table.concat(stackCovers, ", ")
+			)
 		)
 		noticesClearOfMenu(string.format(" with %d toasts and no announcement", stacked))
 		local notices = gui(phone).Notifications
@@ -10171,7 +11760,12 @@ scenario("phone", function()
 				end
 			end
 			expect(
-				rect[4] > rect[2] and rect[1] >= 0 and rect[3] <= W and rect[2] >= inset and rect[4] <= H and #covered == 0,
+				rect[4] > rect[2]
+					and rect[1] >= 0
+					and rect[3] <= W
+					and rect[2] >= inset
+					and rect[4] <= H
+					and #covered == 0,
 				string.format(
 					"when the window is resized to %dx%d the %s already up stay on screen and off the top HUD (%s)",
 					W,
@@ -10350,7 +11944,10 @@ local function snapshotTour(prefix: string)
 		save(player, name)
 		if phone then
 			local small = smallControls(gui(player).HUD)
-			expect(#small == 0, string.format("%s: every button is at least %d px (%s)", name, MIN_TAP, table.concat(small, ", ")))
+			expect(
+				#small == 0,
+				string.format("%s: every button is at least %d px (%s)", name, MIN_TAP, table.concat(small, ", "))
+			)
 		end
 	end
 	dumpGui(alice, prefix .. "_intro") -- a new player's first instruction
@@ -10525,7 +12122,16 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 		local w, h, k = guiBox(window)
 		expect(
 			window.Visible and w <= sw * 0.96 + 0.5 and h <= sh * 0.94 + 0.5 and k >= 0.6,
-			string.format("%s: the %s window fits the screen (%.0fx%.0f of %.0fx%.0f at scale %.2f)", label, key, w, h, sw, sh, k)
+			string.format(
+				"%s: the %s window fits the screen (%.0fx%.0f of %.0fx%.0f at scale %.2f)",
+				label,
+				key,
+				w,
+				h,
+				sw,
+				sh,
+				k
+			)
 		)
 		small = smallControls(window)
 		if key == "Orders" or key == "Lab" then
@@ -10539,7 +12145,16 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 				end
 			end
 		end
-		expect(#small == 0, string.format("%s: the %s window's buttons are at least %d px (%s)", label, key, MIN_TAP, table.concat(small, ", ")))
+		expect(
+			#small == 0,
+			string.format(
+				"%s: the %s window's buttons are at least %d px (%s)",
+				label,
+				key,
+				MIN_TAP,
+				table.concat(small, ", ")
+			)
+		)
 		opened[window] = true
 	end
 	-- Any other window there is (one added later, say) is measured as well,
@@ -10562,7 +12177,13 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 	end
 	expect(
 		#others == (if withVideo then 0 else 1) and #bad == 0,
-		string.format("%s: every other window fits too, with buttons of at least %d px (%d more; %s)", label, MIN_TAP, #others, table.concat(bad, ", "))
+		string.format(
+			"%s: every other window fits too, with buttons of at least %d px (%d more; %s)",
+			label,
+			MIN_TAP,
+			#others,
+			table.concat(bad, ", ")
+		)
 	)
 	-- A scrolling list cuts off what is outside it: its rows are kept far
 	-- enough inside it for their outlines (3 units, drawn outside a row).
@@ -10571,13 +12192,28 @@ local function checkPhoneWindows(player: any, label: string, withVideo: boolean)
 		if d:IsA("ScrollingFrame") then
 			lists += 1
 			local pad = d:FindFirstChildOfClass("UIPadding")
-			local least = if pad then math.min(pad.PaddingTop.Offset, pad.PaddingBottom.Offset, pad.PaddingLeft.Offset, pad.PaddingRight.Offset) else 0
+			local least = if pad
+				then math.min(
+					pad.PaddingTop.Offset,
+					pad.PaddingBottom.Offset,
+					pad.PaddingLeft.Offset,
+					pad.PaddingRight.Offset
+				)
+				else 0
 			if least < 3 then
 				table.insert(cut, string.format("%s in %s (%d)", d.Name, d.Parent.Parent.Name, least))
 			end
 		end
 	end
-	expect(lists >= 3 and #cut == 0, string.format("%s: scrolling lists keep room for their rows' outlines (%d lists; %s)", label, lists, table.concat(cut, ", ")))
+	expect(
+		lists >= 3 and #cut == 0,
+		string.format(
+			"%s: scrolling lists keep room for their rows' outlines (%d lists; %s)",
+			label,
+			lists,
+			table.concat(cut, ", ")
+		)
+	)
 	return window
 end
 
@@ -10589,16 +12225,30 @@ local function overflowingTexts(root: any): { string }
 	local function visit(inst: any)
 		for _, child in inst:GetChildren() do
 			if child:IsA("GuiObject") and child.Visible then
-				if (child:IsA("TextLabel") or child:IsA("TextButton")) and child.Text ~= "" and child.AutomaticSize == Enum.AutomaticSize.None then
+				if
+					(child:IsA("TextLabel") or child:IsA("TextButton"))
+					and child.Text ~= ""
+					and child.AutomaticSize == Enum.AutomaticSize.None
+				then
 					local w, h, k = Runtime.GuiSize(child)
 					if w and h and k and k > 0 then
 						local width, height = w / k, h / k
-						local frame = roblox.Vector2.new(if child.TextWrapped then math.max(width, 1) else 100000, 100000)
+						local frame =
+							roblox.Vector2.new(if child.TextWrapped then math.max(width, 1) else 100000, 100000)
 						local bounds = textService:GetTextSize(child.Text, child.TextSize, child.Font, frame)
 						if bounds.X > width + 2 or bounds.Y > height + 2 then -- (sizes on screen are whole pixels)
 							table.insert(
 								found,
-								string.format("%s '%s' %.0fx%.0f in %.0fx%.0f at size %d", child.Name, string.sub(child.Text, 1, 24), bounds.X, bounds.Y, width, height, child.TextSize)
+								string.format(
+									"%s '%s' %.0fx%.0f in %.0fx%.0f at size %d",
+									child.Name,
+									string.sub(child.Text, 1, 24),
+									bounds.X,
+									bounds.Y,
+									width,
+									height,
+									child.TextSize
+								)
 							)
 						end
 					end
@@ -10688,12 +12338,20 @@ local function checkLargeText(player: any, label: string)
 	for object, size in before do
 		local now = sizeNow(object)
 		if now and now ~= size then
-			table.insert(changed, string.format("%s '%s' %d, was %d", object.Name, string.sub(object.Text, 1, 20), now, size))
+			table.insert(
+				changed,
+				string.format("%s '%s' %d, was %d", object.Name, string.sub(object.Text, 1, 20), now, size)
+			)
 		end
 	end
 	expect(
 		#changed == 0,
-		string.format("%s back at the default Text Size every text has the size it had (%d changed: %s)", label, #changed, table.concat(changed, "; ", 1, math.min(#changed, 8)))
+		string.format(
+			"%s back at the default Text Size every text has the size it had (%d changed: %s)",
+			label,
+			#changed,
+			table.concat(changed, "; ", 1, math.min(#changed, 8))
+		)
 	)
 end
 
@@ -10727,7 +12385,9 @@ scenario("phone_windows", function()
 		return a[3] <= b[1] or b[3] <= a[1] or a[4] <= b[2] or b[4] <= a[2]
 	end
 	-- { width, height, safe-area insets (left and right, bottom) }
-	for _, device in { { 568, 320, 0, 0 }, { 667, 375, 0, 0 }, { 780, 360, 0, 0 }, { 932, 430, 0, 0 }, { 844, 390, 47, 21 } } do
+	for _, device in
+		{ { 568, 320, 0, 0 }, { 667, 375, 0, 0 }, { 780, 360, 0, 0 }, { 932, 430, 0, 0 }, { 844, 390, 47, 21 } }
+	do
 		local W, H, side, bottom = device[1], device[2], device[3], device[4]
 		local label = string.format("at %dx%d%s", W, H, if side > 0 then " with a notch" else "")
 		game.Workspace.CurrentCamera.ViewportSize = roblox.Vector2.new(W, H)
@@ -10736,10 +12396,16 @@ scenario("phone_windows", function()
 		Runtime.Advance(8)
 		local hud = gui(phone).HUD
 		local sw, sh = guiBox(hud)
-		expect(sw == W - 2 * side and sh == H - 58 - bottom, string.format("(%s the interface has %dx%d pixels)", label, sw, sh))
+		expect(
+			sw == W - 2 * side and sh == H - 58 - bottom,
+			string.format("(%s the interface has %dx%d pixels)", label, sw, sh)
+		)
 		-- The menu is inside the safe area, and the game knows where it is.
 		local mx, my, mw, mh = menuRect(phone, sw, H - bottom)
-		expect(mx >= 0 and mx + mw <= sw and my + mh <= H - bottom, string.format("%s the menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh))
+		expect(
+			mx >= 0 and mx + mw <= sw and my + mh <= H - bottom,
+			string.format("%s the menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh)
+		)
 		Runtime.AdvanceUntil(function()
 			local video = menuButton(phone, "Video")
 			return video ~= nil and video.Visible
@@ -10755,11 +12421,17 @@ scenario("phone_windows", function()
 		end, 5)
 		Runtime.Advance(2)
 		local lab = menuButton(phone, "Lab")
-		expect(lab ~= nil and lab.Visible and phone:GetAttribute("StarterPackOffered") == true, label .. " (the Lab button and the Starter Pack show after a rebirth)")
+		expect(
+			lab ~= nil and lab.Visible and phone:GetAttribute("StarterPackOffered") == true,
+			label .. " (the Lab button and the Starter Pack show after a rebirth)"
+		)
 		-- With the Lab's button the menu is at its fullest: still on screen, and
 		-- clear of the top HUD, the goals strip and the event banner.
 		mx, my, mw, mh = menuRect(phone, sw, H - bottom)
-		expect(mx >= 0 and mx + mw <= sw and my + mh <= H - bottom, string.format("%s the full menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh))
+		expect(
+			mx >= 0 and mx + mw <= sw and my + mh <= H - bottom,
+			string.format("%s the full menu is on screen (%d,%d %dx%d)", label, mx, my, mw, mh)
+		)
 		local banner = hud:FindFirstChild("EventBanner")
 		local pieces = topHudRects(phone, sw)
 		for name, piece in { Goals = hud.Goals, EventBanner = banner } do
@@ -10768,7 +12440,10 @@ scenario("phone_windows", function()
 			local y = 58 + piece.Position.Y.Offset - piece.AnchorPoint.Y * h
 			pieces[name] = { x, y, x + w, y + h }
 		end
-		expect(banner ~= nil and banner.Visible and hud.Goals.Visible and pieces.Boost ~= nil, label .. " (the event banner, the strip and the boost timer show)")
+		expect(
+			banner ~= nil and banner.Visible and hud.Goals.Visible and pieces.Boost ~= nil,
+			label .. " (the event banner, the strip and the boost timer show)"
+		)
 		local clashes = {}
 		local names = {}
 		for name in pieces do
@@ -10793,10 +12468,25 @@ scenario("phone_windows", function()
 				end
 			end
 		end
-		expect(#clashes == 0, string.format("%s the top HUD, the strip, the banner and the menu keep off each other (%s)", label, table.concat(clashes, ", ")))
+		expect(
+			#clashes == 0,
+			string.format(
+				"%s the top HUD, the strip, the banner and the menu keep off each other (%s)",
+				label,
+				table.concat(clashes, ", ")
+			)
+		)
 		-- The strip ends above the movement thumbstick's area (the lower two
 		-- thirds of the left of the screen).
-		expect(pieces.Goals[4] <= H / 3 + 0.5, string.format("%s the goals strip ends above the thumbstick area (%.0f of %.0f)", label, pieces.Goals[4], H / 3))
+		expect(
+			pieces.Goals[4] <= H / 3 + 0.5,
+			string.format(
+				"%s the goals strip ends above the thumbstick area (%.0f of %.0f)",
+				label,
+				pieces.Goals[4],
+				H / 3
+			)
+		)
 		local codes = checkPhoneWindows(phone, label, true)
 		-- The Rebirth window's rows end above its button.
 		local rebirth = panel(phone, "Rebirth")
@@ -10810,7 +12500,12 @@ scenario("phone_windows", function()
 		local buttonTop = rebirth.Size.Y.Offset - 106 + rebirthButton.Position.Y.Offset - rebirthButton.Size.Y.Offset
 		expect(
 			rebirth.Content:FindFirstChild("Goo") ~= nil and lowest <= buttonTop,
-			string.format("%s the Rebirth window's rows end above its button (%d, button from %d)", label, lowest, buttonTop)
+			string.format(
+				"%s the Rebirth window's rows end above its button (%d, button from %d)",
+				label,
+				lowest,
+				buttonTop
+			)
 		)
 		-- The Starter Pack's card is in the shop, with a finger-sized button.
 		local pack = panel(phone, "Shop"):FindFirstChild("StarterPack", true)
@@ -10819,7 +12514,10 @@ scenario("phone_windows", function()
 		if packButton then
 			packW, packH = guiBox(packButton)
 		end
-		expect(pack ~= nil and pack.Visible and math.min(packW, packH) >= MIN_TAP - 0.5, string.format("%s the Starter Pack's button is at least %d px (%.0fx%.0f)", label, MIN_TAP, packW, packH))
+		expect(
+			pack ~= nil and pack.Visible and math.min(packW, packH) >= MIN_TAP - 0.5,
+			string.format("%s the Starter Pack's button is at least %d px (%.0fx%.0f)", label, MIN_TAP, packW, packH)
+		)
 
 		-- A toast while a window is open sits on the window's title bar, left of
 		-- its close button: not on the window's buttons. Announcements wait.
@@ -10831,7 +12529,11 @@ scenario("phone_windows", function()
 		local rect, count = toastRect(phone)
 		local window, titleBottom, closeLeft = windowRect(codes)
 		expect(
-			count == 1 and rect[1] >= window[1] and rect[3] <= closeLeft and rect[2] >= window[2] and rect[4] <= titleBottom + 0.5,
+			count == 1
+				and rect[1] >= window[1]
+				and rect[3] <= closeLeft
+				and rect[2] >= window[2]
+				and rect[4] <= titleBottom + 0.5,
 			string.format(
 				"%s a toast over an open window stays on its title bar (%d toasts at %.0f,%.0f-%.0f,%.0f; bar %.0f,%.0f-%.0f,%.0f)",
 				label,
@@ -10853,7 +12555,13 @@ scenario("phone_windows", function()
 		rect, count = toastRect(phone)
 		expect(
 			count == 1 and not codes.Visible and rect[4] > sh / 2 and rect[4] <= sh and rect[1] >= 0 and rect[3] <= sw,
-			string.format("%s the toast goes back to the bottom when the window closes (%.0f-%.0f of %.0f)", label, rect[2], rect[4], sh)
+			string.format(
+				"%s the toast goes back to the bottom when the window closes (%.0f-%.0f of %.0f)",
+				label,
+				rect[2],
+				rect[4],
+				sh
+			)
 		)
 		expect(notices.Announcements.Visible, label .. " and announcements show again")
 		-- A stack of toasts up when a window opens moves out of its way too.
@@ -10872,7 +12580,13 @@ scenario("phone_windows", function()
 		local content = { window[1], titleBottom + 0.5, window[3], window[4] }
 		expect(
 			count >= 1 and apart(rect, content) and rect[3] <= closeLeft,
-			string.format("%s toasts up when a window opens move off its buttons (%d left, down to %.0f; bar ends %.0f)", label, count, rect[4], titleBottom)
+			string.format(
+				"%s toasts up when a window opens move off its buttons (%d left, down to %.0f; bar ends %.0f)",
+				label,
+				count,
+				rect[4],
+				titleBottom
+			)
 		)
 		Runtime.Click(shop.Header.Close)
 
@@ -10883,7 +12597,10 @@ scenario("phone_windows", function()
 		Runtime.Advance(0.6)
 		local popup = notices:FindFirstChild("Popup")
 		local small = smallControls(notices)
-		expect(popup ~= nil and #small == 0, string.format("%s a pop-up's button is at least %d px (%s)", label, MIN_TAP, table.concat(small, ", ")))
+		expect(
+			popup ~= nil and #small == 0,
+			string.format("%s a pop-up's button is at least %d px (%s)", label, MIN_TAP, table.concat(small, ", "))
+		)
 		if popup then
 			Runtime.Click(findText(popup, "OK", "TextButton")) -- (not the invisible button under its content)
 			Runtime.Advance(0.3)
@@ -10903,7 +12620,14 @@ scenario("phone_windows", function()
 		end
 		expect(
 			popup ~= nil and popup:FindFirstChild("Extra") ~= nil and #small == 0 and popupW <= sw and popupH <= sh,
-			string.format("%s the welcome-back pop-up with an offer fits, with buttons of at least %d px (%.0fx%.0f; %s)", label, MIN_TAP, popupW, popupH, table.concat(small, ", "))
+			string.format(
+				"%s the welcome-back pop-up with an offer fits, with buttons of at least %d px (%.0fx%.0f; %s)",
+				label,
+				MIN_TAP,
+				popupW,
+				popupH,
+				table.concat(small, ", ")
+			)
 		)
 		if popup then
 			popup:Destroy()
@@ -10920,7 +12644,10 @@ scenario("phone_windows", function()
 			TycoonService.Refresh(phone)
 		end, 5)
 		Runtime.Advance(1)
-		expect(findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil, label .. " the rebirth bar says to tap, not click")
+		expect(
+			findText(hud.Top, "REBIRTH READY! %(tap%)", nil) ~= nil,
+			label .. " the rebirth bar says to tap, not click"
+		)
 		Runtime.RemovePlayer(phone)
 		Runtime.Advance(2)
 	end
@@ -10972,7 +12699,11 @@ scenario("ui_fixes", function()
 	local rebirthButton = menuButton(rita, "Rebirth")
 	expect(
 		cashBefore >= rita:GetAttribute("RebirthPrice") and rebirthButton ~= nil and rebirthButton.Badge.Visible,
-		string.format("a player who joins with enough cash sees the rebirth badge (cash %d, price %d)", cashBefore, rita:GetAttribute("RebirthPrice"))
+		string.format(
+			"a player who joins with enough cash sees the rebirth badge (cash %d, price %d)",
+			cashBefore,
+			rita:GetAttribute("RebirthPrice")
+		)
 	)
 	local hud = gui(rita).HUD
 	expect(findText(hud.Top, "REBIRTH READY! %(click%)", nil) ~= nil, "on a computer the rebirth bar says to click")
@@ -10993,7 +12724,10 @@ scenario("ui_fixes", function()
 	Runtime.Advance(1)
 	expect(
 		cash(rita) < rita:GetAttribute("RebirthPrice") and not rebirthButton.Badge.Visible,
-		string.format("the badge goes when the rebirth price rises past the cash (price %.0f)", rita:GetAttribute("RebirthPrice"))
+		string.format(
+			"the badge goes when the rebirth price rises past the cash (price %.0f)",
+			rita:GetAttribute("RebirthPrice")
+		)
 	)
 
 	-- The shop's cash packs keep their amounts when a 2x boost starts and when
@@ -11038,7 +12772,9 @@ scenario("ui_fixes", function()
 	end
 	boostArrives(20)
 	expect(
-		string.find(plain, "Get $", 1, true) ~= nil and string.find(plain, "Get $1K now!", 1, true) == nil and packs() == plain,
+		string.find(plain, "Get $", 1, true) ~= nil
+			and string.find(plain, "Get $1K now!", 1, true) == nil
+			and packs() == plain,
 		string.format("cash packs show the same amounts when a boost starts ('%s', were '%s')", packs(), plain)
 	)
 	boostArrives(0)
@@ -11056,13 +12792,28 @@ scenario("ui_fixes", function()
 	local textService = game:GetService("TextService")
 	local function boostText(): (number, number)
 		local w, _, k = Runtime.GuiSize(boostLabel)
-		return textService:GetTextSize(boostLabel.Text, boostLabel.TextSize, boostLabel.Font, roblox.Vector2.new(10000, 100)).X, w / k
+		return textService:GetTextSize(
+			boostLabel.Text,
+			boostLabel.TextSize,
+			boostLabel.Font,
+			roblox.Vector2.new(10000, 100)
+		).X,
+			w / k
 	end
 	local made = boostLabel:GetAttribute("FitMaxTextSize")
 	local needs, room = boostText()
 	expect(
-		boostPill.Visible and string.find(boostLabel.Text, "1h 59m", 1, true) ~= nil and boostLabel.TextSize == made and needs <= room,
-		string.format("the boost timer's text fits its pill at full size ('%s' at %d needs %d of %d)", boostLabel.Text, boostLabel.TextSize, needs, room)
+		boostPill.Visible
+			and string.find(boostLabel.Text, "1h 59m", 1, true) ~= nil
+			and boostLabel.TextSize == made
+			and needs <= room,
+		string.format(
+			"the boost timer's text fits its pill at full size ('%s' at %d needs %d of %d)",
+			boostLabel.Text,
+			boostLabel.TextSize,
+			needs,
+			room
+		)
 	)
 	Runtime.SetPreferredTextSize(4)
 	Runtime.Advance(0.5)
@@ -11071,7 +12822,14 @@ scenario("ui_fixes", function()
 	local atFullSize = textService:GetTextSize(boostLabel.Text, made, boostLabel.Font, roblox.Vector2.new(10000, 100)).X
 	expect(
 		atFullSize > room and largeSize < made and needs <= room + 1,
-		string.format("with the largest Text Size it is made smaller to fit (%d at size %d, %d at size %d, of %d)", atFullSize, made, needs, largeSize, room)
+		string.format(
+			"with the largest Text Size it is made smaller to fit (%d at size %d, %d at size %d, of %d)",
+			atFullSize,
+			made,
+			needs,
+			largeSize,
+			room
+		)
 	)
 	Runtime.SetPreferredTextSize(1)
 	Runtime.Advance(0.5)
@@ -11088,7 +12846,10 @@ scenario("ui_fixes", function()
 			wrongPlot = entry
 		end
 	end
-	expect(wrongPlot ~= nil and wrongPlot.Args[3] == false, "the toast that names a factory's owner is sent as not to be translated")
+	expect(
+		wrongPlot ~= nil and wrongPlot.Args[3] == false,
+		"the toast that names a factory's owner is sent as not to be translated"
+	)
 
 	-- The invisible buttons that keep clicks on a window or a pop-up from
 	-- reaching the HUD behind it are no stop for gamepad or keyboard
@@ -11109,7 +12870,11 @@ scenario("ui_fixes", function()
 	local alert = gui(rita).Notifications:FindFirstChild("Popup")
 	expect(
 		sinks >= 8 and #selectable == 0 and alert ~= nil and alert:FindFirstChild("Sink") ~= nil,
-		string.format("no invisible click-catching button can be selected (%d of them; selectable: %s)", sinks, table.concat(selectable, ", "))
+		string.format(
+			"no invisible click-catching button can be selected (%d of them; selectable: %s)",
+			sinks,
+			table.concat(selectable, ", ")
+		)
 	)
 	noUnexpectedWarnings("ui_fixes")
 	report("ui_fixes")
@@ -11162,16 +12927,36 @@ scenario("pc_layout", function()
 		end
 		expect(
 			shown == 9 and menu[1] >= 0 and menu[4] <= sh and menu[2] >= sh * 0.3 + 32,
-			string.format("%s the menu's %d buttons are bottom left, below the chat window (%.0f,%.0f-%.0f,%.0f of %.0fx%.0f)", label, shown, menu[1], menu[2], menu[3], menu[4], sw, sh)
+			string.format(
+				"%s the menu's %d buttons are bottom left, below the chat window (%.0f,%.0f-%.0f,%.0f of %.0fx%.0f)",
+				label,
+				shown,
+				menu[1],
+				menu[2],
+				menu[3],
+				menu[4],
+				sw,
+				sh
+			)
 		)
 		-- The top HUD (with the boost timer and the goals strip under it) ends above the menu.
 		local strip = hud.Goals
 		local _, stripHeight = guiBox(strip)
 		local stripBottom = strip.Position.Y.Offset + stripHeight
-		expect(strip.Visible and hud.Top.Boost.Visible and stripBottom <= menu[2], string.format("%s the top HUD and the goals strip end above the menu (%.0f, menu from %.0f)", label, stripBottom, menu[2]))
+		expect(
+			strip.Visible and hud.Top.Boost.Visible and stripBottom <= menu[2],
+			string.format(
+				"%s the top HUD and the goals strip end above the menu (%.0f, menu from %.0f)",
+				label,
+				stripBottom,
+				menu[2]
+			)
+		)
 		-- Toasts and announcements.
 		Runtime.Await(function()
-			for _, text in { "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" } do
+			for _, text in
+				{ "Someone bought 2x Cash!", "Someone just reached Rebirth 5!", "Someone bought Auto Collect!" }
+			do
 				TycoonService.Announce(text)
 			end
 			for i = 1, 4 do
@@ -11181,8 +12966,21 @@ scenario("pc_layout", function()
 		Runtime.Advance(0.5)
 		local toasts, count = toastRect(pat)
 		expect(
-			count >= 3 and apart(toasts, menu) and toasts[1] >= 0 and toasts[3] <= sw and toasts[2] >= stripBottom and toasts[4] <= sh,
-			string.format("%s a stack of %d toasts is on screen, off the menu and the top HUD (%.0f,%.0f-%.0f,%.0f)", label, count, toasts[1], toasts[2], toasts[3], toasts[4])
+			count >= 3
+				and apart(toasts, menu)
+				and toasts[1] >= 0
+				and toasts[3] <= sw
+				and toasts[2] >= stripBottom
+				and toasts[4] <= sh,
+			string.format(
+				"%s a stack of %d toasts is on screen, off the menu and the top HUD (%.0f,%.0f-%.0f,%.0f)",
+				label,
+				count,
+				toasts[1],
+				toasts[2],
+				toasts[3],
+				toasts[4]
+			)
 		)
 		local list = notices.Announcements
 		local s = list.AutoScale.Scale
@@ -11196,8 +12994,18 @@ scenario("pc_layout", function()
 		local ax = list.Position.X.Scale * sw + list.Position.X.Offset - list.AnchorPoint.X * aw
 		local announcements = { ax, list.Position.Y.Offset, ax + aw, list.Position.Y.Offset + ah }
 		expect(
-			announced == 3 and list.Visible and apart(announcements, menu) and apart(announcements, toasts) and announcements[2] >= stripBottom,
-			string.format("%s %d announcements are under the top HUD, off the menu and the toasts (%.0f-%.0f)", label, announced, announcements[2], announcements[4])
+			announced == 3
+				and list.Visible
+				and apart(announcements, menu)
+				and apart(announcements, toasts)
+				and announcements[2] >= stripBottom,
+			string.format(
+				"%s %d announcements are under the top HUD, off the menu and the toasts (%.0f-%.0f)",
+				label,
+				announced,
+				announcements[2],
+				announcements[4]
+			)
 		)
 		-- Every window opens on screen and beside the menu, so its buttons stay in reach.
 		for _, key in { "Shop", "Rebirth", "Daily", "Gifts", "Codes", "Settings", "Lab", "Video", "Orders" } do
@@ -11218,8 +13026,22 @@ scenario("pc_layout", function()
 			Runtime.Advance(0.5)
 			local rect = windowRect(window)
 			expect(
-				window.Visible and apart(rect, menu) and rect[1] >= 0 and rect[3] <= sw and rect[2] >= 0 and rect[4] <= sh,
-				string.format("%s the %s window is on screen and off the menu (%.0f,%.0f-%.0f,%.0f; menu ends %.0f)", label, key, rect[1], rect[2], rect[3], rect[4], menu[3])
+				window.Visible
+					and apart(rect, menu)
+					and rect[1] >= 0
+					and rect[3] <= sw
+					and rect[2] >= 0
+					and rect[4] <= sh,
+				string.format(
+					"%s the %s window is on screen and off the menu (%.0f,%.0f-%.0f,%.0f; menu ends %.0f)",
+					label,
+					key,
+					rect[1],
+					rect[2],
+					rect[3],
+					rect[4],
+					menu[3]
+				)
 			)
 			Runtime.Click(window.Header.Close)
 		end
@@ -11235,7 +13057,12 @@ end)
 -- A phone whose screen size Roblox reports late: the interface waits for it,
 -- and windows built without it are resized when it comes.
 scenario("late_screen", function()
-	start({ TestIds = true, Viewport = roblox.Vector2.new(780, 360), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	start({
+		TestIds = true,
+		Viewport = roblox.Vector2.new(780, 360),
+		Touch = true,
+		DisplaySize = Enum.DisplaySize.Small,
+	})
 	local game = Runtime.Game()
 	local TycoonService = Runtime.Require(game.ServerScriptService.Server.Services.TycoonService)
 	local DataService = Runtime.Require(game.ServerScriptService.Server.Services.DataService)
@@ -11248,7 +13075,10 @@ scenario("late_screen", function()
 		local hud = gui(player):FindFirstChild("HUD")
 		local built = hud ~= nil and panel(player, "Shop") ~= nil
 		-- (After 10 seconds the interface is built with what is known.)
-		expect(built == (wait > 10), string.format("%s: the windows are %s yet", label, if wait > 10 then "built" else "not built"))
+		expect(
+			built == (wait > 10),
+			string.format("%s: the windows are %s yet", label, if wait > 10 then "built" else "not built")
+		)
 		game.Workspace.CurrentCamera.ViewportSize = roblox.Vector2.new(780, 360)
 		Runtime.Advance(8)
 		Runtime.Await(function()
@@ -11260,7 +13090,10 @@ scenario("late_screen", function()
 		end, 5)
 		Runtime.Advance(2)
 		local shop = panel(player, "Shop")
-		expect(shop ~= nil and shop.Size.X.Offset > 500 and shop.Size.Y.Offset > 300, string.format("%s: the Shop window has a real size (%s)", label, tostring(shop and shop.Size)))
+		expect(
+			shop ~= nil and shop.Size.X.Offset > 500 and shop.Size.Y.Offset > 300,
+			string.format("%s: the Shop window has a real size (%s)", label, tostring(shop and shop.Size))
+		)
 		checkPhoneWindows(player, label, false)
 		Runtime.RemovePlayer(player)
 		Runtime.Advance(2)
@@ -11336,7 +13169,12 @@ end)
 scenario("screens_narrow", function()
 	-- The smallest phone (iPhone SE 1st generation) with the video ad button
 	-- shown, two announcements and a few toasts.
-	start({ TestIds = true, Viewport = roblox.Vector2.new(568, 320), Touch = true, DisplaySize = Enum.DisplaySize.Small })
+	start({
+		TestIds = true,
+		Viewport = roblox.Vector2.new(568, 320),
+		Touch = true,
+		DisplaySize = Enum.DisplaySize.Small,
+	})
 	Runtime.AdAvailability = "IsAvailable"
 	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
 	Runtime.Advance(8)

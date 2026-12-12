@@ -58,7 +58,9 @@ end
 
 local function boxesTouch(pa: any, ha: any, pb: any, hb: any, slack: number): boolean
 	local d = pa - pb
-	return math.abs(d.X) <= ha.X + hb.X + slack and math.abs(d.Y) <= ha.Y + hb.Y + slack and math.abs(d.Z) <= ha.Z + hb.Z + slack
+	return math.abs(d.X) <= ha.X + hb.X + slack
+		and math.abs(d.Y) <= ha.Y + hb.Y + slack
+		and math.abs(d.Z) <= ha.Z + hb.Z + slack
 end
 
 -- Whether `other` reaches into the box at `frame` (a CFrame) with the given
@@ -170,7 +172,12 @@ function Visuals.CoveredSigns(entries: { Entry }, depth: number?): { string }
 					if p ~= sign.Part and p.Transparency < 0.9 and reachesInto(other, frame, half) then
 						table.insert(
 							problems,
-							string.format("%s covers the text on the %s face of %s", label(other), gui.Face.Name, label(sign))
+							string.format(
+								"%s covers the text on the %s face of %s",
+								label(other),
+								gui.Face.Name,
+								label(sign)
+							)
 						)
 					end
 				end
@@ -260,7 +267,10 @@ function Visuals.CoplanarFaces(entries: { Entry }, minOverlap: number?): { strin
 			table.insert(solid, { Entry = entry, Pos = entry.CFrame.Position, Half = worldHalf(entry) })
 		end
 		if part.Transparency < 1 and (isBlock(part) or isCylinder(part)) then
-			table.insert(list, { Entry = entry, Pos = entry.CFrame.Position, Half = worldHalf(entry), Faces = facesOf(entry) })
+			table.insert(
+				list,
+				{ Entry = entry, Pos = entry.CFrame.Position, Half = worldHalf(entry), Faces = facesOf(entry) }
+			)
 		end
 	end
 	for i = 1, #list do
@@ -271,7 +281,11 @@ function Visuals.CoplanarFaces(entries: { Entry }, minOverlap: number?): { strin
 				local found = false
 				for _, fa in a.Faces do
 					for _, fb in b.Faces do
-						if not found and dot(fa.Normal, fb.Normal) > 0.9999 and math.abs(dot(fb.Centre - fa.Centre, fa.Normal)) < 0.004 then
+						if
+							not found
+							and dot(fa.Normal, fb.Normal) > 0.9999
+							and math.abs(dot(fb.Centre - fa.Centre, fa.Normal)) < 0.004
+						then
 							-- fb's rectangle in fa's own 2D frame (its bounding
 							-- box there, if it is turned).
 							local d = fb.Centre - fa.Centre

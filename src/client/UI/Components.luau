@@ -197,7 +197,10 @@ local function compactSize(small: Vector2): Vector2
 	end
 	local size = usableSize()
 	local s = Components.CurrentScale()
-	return Vector2.new(math.min(small.X, math.floor(size.X * 0.96 / s)), math.min(small.Y, math.floor(size.Y * 0.94 / s)))
+	return Vector2.new(
+		math.min(small.X, math.floor(size.X * 0.96 / s)),
+		math.min(small.Y, math.floor(size.Y * 0.94 / s))
+	)
 end
 
 -- The `small` size asked for by the last Components.WindowSize, for the
@@ -572,7 +575,14 @@ Components.PanelChanged = panelChanged.Event
 
 -- Where the open window is on screen, in pixels from the top left of the space
 -- we can draw in, and where its close button starts. Nil when none is open.
-export type PanelBox = { Left: number, Top: number, Right: number, Bottom: number, HeaderBottom: number, CloseLeft: number }
+export type PanelBox = {
+	Left: number,
+	Top: number,
+	Right: number,
+	Bottom: number,
+	HeaderBottom: number,
+	CloseLeft: number,
+}
 
 local PANEL_CENTRE = Vector2.new(0.5, 0.52)
 local PANEL_MARGIN = 8 -- between a window and the menu beside it

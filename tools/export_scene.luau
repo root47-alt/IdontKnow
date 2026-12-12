@@ -381,7 +381,15 @@ local function avatar(cf, shirt, pants, wave: boolean?)
 	add("Block", cf * CFrame.new(0, 4.62, 0), Vector3.new(1.25, 1.25, 1.25), SKIN, "SmoothPlastic", 0, "Head")
 	-- Face (front is -Z).
 	for _, side in { -1, 1 } do
-		add("Ball", cf * CFrame.new(side * 0.25, 4.78, -0.6), Vector3.new(0.2, 0.2, 0.2), DARK, "SmoothPlastic", 0, "Eye")
+		add(
+			"Ball",
+			cf * CFrame.new(side * 0.25, 4.78, -0.6),
+			Vector3.new(0.2, 0.2, 0.2),
+			DARK,
+			"SmoothPlastic",
+			0,
+			"Eye"
+		)
 	end
 	add("Block", cf * CFrame.new(0, 4.38, -0.62), Vector3.new(0.5, 0.1, 0.05), DARK, "SmoothPlastic", 0, "Smile")
 end

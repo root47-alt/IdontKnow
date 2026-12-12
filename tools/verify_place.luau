@@ -66,17 +66,19 @@ local server = child(ServerScriptService, "Server", "Folder")
 child(server, "Main", "Script")
 child(server, "Codes", "ModuleScript")
 local services = child(server, "Services", "Folder")
-for _, name in {
-	"DataService",
-	"PlotService",
-	"TycoonService",
-	"MarketService",
-	"RewardsService",
-	"BonusService",
-	"LeaderboardService",
-	"AchievementService",
-	"AdRewardService",
-} do
+for _, name in
+	{
+		"DataService",
+		"PlotService",
+		"TycoonService",
+		"MarketService",
+		"RewardsService",
+		"BonusService",
+		"LeaderboardService",
+		"AchievementService",
+		"AdRewardService",
+	}
+do
 	child(services, name, "ModuleScript")
 end
 child(services, "ReferralService", "ModuleScript")
@@ -187,7 +189,12 @@ for _, item in Catalog.Items do
 			if start and sell then
 				check(
 					math.abs(start.X - line.BeltStartX) < 1 and (sell - start).Magnitude > 40,
-					item.Id .. " belt attachments are misplaced (BeltStart " .. tostring(start) .. ", SellPoint " .. tostring(sell) .. ")"
+					item.Id
+						.. " belt attachments are misplaced (BeltStart "
+						.. tostring(start)
+						.. ", SellPoint "
+						.. tostring(sell)
+						.. ")"
 				)
 				attachmentChecks += 1
 			end
@@ -293,11 +300,13 @@ local lookParts = 0
 local function checkLooks(state: string, entries: { any })
 	lookStates += 1
 	lookParts = math.max(lookParts, #entries)
-	for _, list in {
-		Visuals.HiddenInGlass(entries),
-		Visuals.CoveredSigns(entries),
-		Visuals.CoplanarFaces(entries),
-	} do
+	for _, list in
+		{
+			Visuals.HiddenInGlass(entries),
+			Visuals.CoveredSigns(entries),
+			Visuals.CoplanarFaces(entries),
+		}
+	do
 		for _, problem in list do
 			-- (The same mistake shows in many states: report it once.)
 			if not seenLooks[problem] then
@@ -385,7 +394,10 @@ end
 
 -- The client scripts expect every plot to exist from the start (they hook the
 -- plots once, after game.Loaded), which only holds with streaming off.
-check(Workspace.StreamingEnabled == false, "Workspace.StreamingEnabled must be off: the client scripts expect every plot to be there")
+check(
+	Workspace.StreamingEnabled == false,
+	"Workspace.StreamingEnabled must be off: the client scripts expect every plot to be there"
+)
 
 ---------------------------------------------------------------------------
 -- Sounds: a built-in "rbxasset://" file must be one the Roblox client still
@@ -421,7 +433,10 @@ end
 for name, id in soundIds do
 	local file = string.match(id, "^rbxasset://sounds/(.+)$")
 	if file then
-		check(table.find(SHIPPED_SOUNDS, file) ~= nil, "sound " .. name .. " uses " .. id .. ", which Roblox no longer ships")
+		check(
+			table.find(SHIPPED_SOUNDS, file) ~= nil,
+			"sound " .. name .. " uses " .. id .. ", which Roblox no longer ships"
+		)
 	else
 		check(id == "" or string.match(id, "^rbxassetid://%d+$") ~= nil, "sound " .. name .. " has an odd id: " .. id)
 	end

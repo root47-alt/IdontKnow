@@ -31,20 +31,14 @@ end
 
 local function eq(actual: any, expected: any, label: string?)
 	if actual ~= expected then
-		error(
-			string.format("%s: expected %s, got %s", label or current, tostring(expected), tostring(actual)),
-			2
-		)
+		error(string.format("%s: expected %s, got %s", label or current, tostring(expected), tostring(actual)), 2)
 	end
 end
 
 local function near(actual: number, expected: number, tolerance: number?, label: string?)
 	local tol = tolerance or 1e-6
 	if math.abs(actual - expected) > tol * math.max(1, math.abs(expected)) then
-		error(
-			string.format("%s: expected ~%s, got %s", label or current, tostring(expected), tostring(actual)),
-			2
-		)
+		error(string.format("%s: expected ~%s, got %s", label or current, tostring(expected), tostring(actual)), 2)
 	end
 end
 
@@ -111,10 +105,30 @@ test("Format.Money / Commas / Time / Multiplier", function()
 end)
 
 test("Format.Translatable: words yes, cash amounts and times no", function()
-	for _, text in { "CLAIM!", "Earn 2x cash forever!", "+10% cash forever!", "Your Day 3 reward is ready!", "♻️ Rebirth 3", "15 min\nof cash" } do
+	for _, text in
+		{
+			"CLAIM!",
+			"Earn 2x cash forever!",
+			"+10% cash forever!",
+			"Your Day 3 reward is ready!",
+			"♻️ Rebirth 3",
+			"15 min\nof cash",
+		}
+	do
 		eq(Format.Translatable(text), true, text)
 	end
-	for _, text in { Format.Money(1500), "+$5/s", " R$ 99", "37%  ($50K)", "🚀 2x CASH " .. Format.Time(299), Format.Time(45), Format.Time(7200), "Next in 4:59" } do
+	for _, text in
+		{
+			Format.Money(1500),
+			"+$5/s",
+			" R$ 99",
+			"37%  ($50K)",
+			"🚀 2x CASH " .. Format.Time(299),
+			Format.Time(45),
+			Format.Time(7200),
+			"Next in 4:59",
+		}
+	do
 		eq(Format.Translatable(text), false, text)
 	end
 end)
@@ -220,7 +234,10 @@ test("Config passes and products are well formed", function()
 	-- Roblox's fonts draw these two as a blank (seen in Studio): the arrow
 	-- U+279C and the bucket U+1FAA3.
 	local function drawn(key: string, icon: string)
-		truthy(not string.find(icon, utf8.char(0x279C), 1, true) and not string.find(icon, utf8.char(0x1FAA3), 1, true), key .. "'s icon is blank on Roblox")
+		truthy(
+			not string.find(icon, utf8.char(0x279C), 1, true) and not string.find(icon, utf8.char(0x1FAA3), 1, true),
+			key .. "'s icon is blank on Roblox"
+		)
 	end
 	for key, info in Config.GamePasses do
 		drawn(key, info.Icon)
@@ -313,7 +330,15 @@ test("Reconcile keeps good values", function()
 end)
 
 test("Reconcile keeps owed top-ups and drops broken ones", function()
-	local good = { Passes = { "DoubleCash", "VIP" }, Amounts = { 200, 150, 300 }, Paid = 100, Label = "your daily reward", ToBank = false, Transaction = "TimedReward", Sku = "DailyReward" }
+	local good = {
+		Passes = { "DoubleCash", "VIP" },
+		Amounts = { 200, 150, 300 },
+		Paid = 100,
+		Label = "your daily reward",
+		ToBank = false,
+		Transaction = "TimedReward",
+		Sku = "DailyReward",
+	}
 	local d = Logic.Reconcile({
 		OfflineFrom = 1234, -- (a field saves no longer have: ignored)
 		PendingTopUps = {
@@ -326,7 +351,14 @@ test("Reconcile keeps owed top-ups and drops broken ones", function()
 			{ Passes = {}, Amounts = {}, Paid = 1, Label = "x" },
 			{ Passes = { "VIP" }, Amounts = { 5 }, Paid = -1, Label = "x" },
 			{ Passes = { "VIP" }, Amounts = { 5 }, Paid = 1, Label = string.rep("x", 500) },
-			{ Passes = { "NightShift" }, Amounts = { 7 }, Paid = 2, Label = "your offline earnings", ToBank = true, Sku = {} },
+			{
+				Passes = { "NightShift" },
+				Amounts = { 7 },
+				Paid = 2,
+				Label = "your offline earnings",
+				ToBank = true,
+				Sku = {},
+			},
 		},
 	}, 5)
 	eq(d.OfflineFrom, nil)
@@ -550,7 +582,9 @@ test("Rebirth and machine prices: set for the first rebirths, then growing toget
 	local last = econ.RebirthEarlyPrices[early]
 	for r = early + 1, 60 do
 		local past = r - early
-		local expected = Logic.RebirthMultiplier(r) / Logic.RebirthMultiplier(early) * (1 + econ.RebirthPriceStep * past)
+		local expected = Logic.RebirthMultiplier(r)
+			/ Logic.RebirthMultiplier(early)
+			* (1 + econ.RebirthPriceStep * past)
 		near(Logic.PriceScale(r), expected, 1e-9)
 		truthy(Logic.PriceScale(r) > Logic.PriceScale(r - 1), "prices rise at rebirth " .. r)
 		eq(Logic.RebirthPrice(r), math.floor(last * expected))
@@ -603,7 +637,10 @@ test("Lab: upgrade costs and effects", function()
 			local cost = Logic.UpgradeCost(key, level)
 			truthy(cost == math.floor(cost) and cost >= 1, key .. " costs whole Goo")
 			truthy(Logic.UpgradeCost(key, level + 1) > cost, key .. " costs more each level")
-			truthy(Logic.UpgradeEffect(key, level + 1) > Logic.UpgradeEffect(key, level), key .. " does more each level")
+			truthy(
+				Logic.UpgradeEffect(key, level + 1) > Logic.UpgradeEffect(key, level),
+				key .. " does more each level"
+			)
 		end
 	end
 	near(Logic.UpgradeEffect("CashBoost", 0), 1)
@@ -686,10 +723,19 @@ test("Lab: the income each upgrade adds, and the best value", function()
 		local before = Logic.IncomePerSecond(d, ctx(), false)
 		local gain = Logic.UpgradeIncomeGain(rebirths, d.Upgrades, "DropperSpeed")
 		d.Upgrades.DropperSpeed = 3
-		near(Logic.IncomePerSecond(d, ctx(), false) / before - 1, gain, 1e-9, "Fast Drip's gain at rebirth " .. rebirths)
+		near(
+			Logic.IncomePerSecond(d, ctx(), false) / before - 1,
+			gain,
+			1e-9,
+			"Fast Drip's gain at rebirth " .. rebirths
+		)
 		truthy(gain > 0 and gain < upgrades.DropperSpeed.Step, "less than its step")
 	end
-	eq(Logic.UpgradeIncomeGain(1, { DropperSpeed = upgrades.DropperSpeed.MaxLevel }, "DropperSpeed"), 0, "nothing at the top level")
+	eq(
+		Logic.UpgradeIncomeGain(1, { DropperSpeed = upgrades.DropperSpeed.MaxLevel }, "DropperSpeed"),
+		0,
+		"nothing at the top level"
+	)
 	for _, key in { "GooBoost", "HeadStart", "KeepDecor", "Nope" } do
 		eq(Logic.UpgradeIncomeGain(5, {}, key), 0, key .. " doesn't change the income")
 	end
@@ -703,7 +749,11 @@ test("Lab: the income each upgrade adds, and the best value", function()
 		truthy(best == "CashBoost" or best == "DropperSpeed", "an income row")
 		truthy(value(owned, best) >= value(owned, other), "the better of the two")
 	end
-	eq(Logic.BestValueUpgrade(4, { CashBoost = 9, DropperSpeed = 0 }), "DropperSpeed", "a cheap Fast Drip beats a dear Richer Slime")
+	eq(
+		Logic.BestValueUpgrade(4, { CashBoost = 9, DropperSpeed = 0 }),
+		"DropperSpeed",
+		"a cheap Fast Drip beats a dear Richer Slime"
+	)
 	eq(Logic.BestValueUpgrade(4, { DropperSpeed = upgrades.DropperSpeed.MaxLevel }), "CashBoost")
 end)
 
@@ -711,12 +761,20 @@ test("Turbo Droppers is in the generators' multiplier", function()
 	local d = Logic.NewData(0)
 	d.Rebirths = 2
 	d.Upgrades.CashBoost = 10
-	near(Logic.GeneratorMultiplier(d, ctx(), true), Logic.Multiplier(d, ctx(), true), nil, "without the pass: the multiplier")
+	near(
+		Logic.GeneratorMultiplier(d, ctx(), true),
+		Logic.Multiplier(d, ctx(), true),
+		nil,
+		"without the pass: the multiplier"
+	)
 	local turbo = ctx({ TurboDroppers = true, DoubleCash = true })
 	near(Logic.GeneratorMultiplier(d, turbo, true), Logic.Multiplier(d, turbo, true) * 1.5)
 	-- A factory of generators earns its catalog income times it.
 	d.Owned.SlimePump = true
-	near(Logic.IncomePerSecond(d, turbo, true), Catalog.Get("SlimePump").Income * Logic.GeneratorMultiplier(d, turbo, true))
+	near(
+		Logic.IncomePerSecond(d, turbo, true),
+		Catalog.Get("SlimePump").Income * Logic.GeneratorMultiplier(d, turbo, true)
+	)
 end)
 
 test("Lab: Goo from a rebirth grows with rebirths, spare cash and Goo Culture", function()
@@ -800,14 +858,20 @@ test("Lab: saved, and repaired when corrupt", function()
 	local fresh = Logic.NewData(0)
 	eq(fresh.Goo, 0)
 	eq(next(fresh.Upgrades), nil)
-	local d = Logic.Reconcile({ Goo = 41.9, Upgrades = { CashBoost = 3, GooBoost = 2.9, KeepDecor = 99, HeadStart = -4, Bogus = 5 } }, 1)
+	local d = Logic.Reconcile(
+		{ Goo = 41.9, Upgrades = { CashBoost = 3, GooBoost = 2.9, KeepDecor = 99, HeadStart = -4, Bogus = 5 } },
+		1
+	)
 	eq(d.Goo, 41)
 	eq(d.Upgrades.CashBoost, 3)
 	eq(d.Upgrades.GooBoost, 2)
 	eq(d.Upgrades.KeepDecor, Config.Lab.Upgrades.KeepDecor.MaxLevel, "capped at the top level")
 	eq(d.Upgrades.HeadStart, nil)
 	eq(d.Upgrades.Bogus, nil)
-	d = Logic.Reconcile({ Goo = "lots", Upgrades = { CashBoost = "max", DropperSpeed = 0 / 0, GooBoost = math.huge } }, 1)
+	d = Logic.Reconcile(
+		{ Goo = "lots", Upgrades = { CashBoost = "max", DropperSpeed = 0 / 0, GooBoost = math.huge } },
+		1
+	)
 	eq(d.Goo, 0)
 	eq(next(d.Upgrades), nil)
 	eq(Logic.Reconcile({ Goo = -5, Upgrades = "all" }, 1).Goo, 0)
@@ -905,7 +969,7 @@ test("A mistake in one code switches off that code only", function()
 	eq(kept, 2)
 	eq(#problems, 8, "each broken code is named once")
 	for _, problem in problems do
-		truthy(string.find(problem, "code \"", 1, true), problem)
+		truthy(string.find(problem, 'code "', 1, true), problem)
 	end
 	local d = Logic.NewData(0)
 	truthy(Logic.RedeemCode(d, "1000visits", 0, 10, codes), "a code that starts with a digit can be redeemed")
@@ -929,7 +993,10 @@ test("Codes", function()
 	local rich = Logic.NewData(0)
 	rich.Rebirths = 2
 	eq(Logic.RedeemCode(rich, "SLIME", 0, 1e9, Codes).Cash, math.floor(Codes.SLIME.CapShare * Logic.RebirthPrice(2)))
-	eq(Logic.RedeemCode(rich, "RELEASE", 0, 0, Codes).Cash, math.floor(Codes.RELEASE.FloorShare * Logic.RebirthPrice(2)))
+	eq(
+		Logic.RedeemCode(rich, "RELEASE", 0, 0, Codes).Cash,
+		math.floor(Codes.RELEASE.FloorShare * Logic.RebirthPrice(2))
+	)
 	-- (a code can still give a fixed amount of cash)
 	eq(Logic.RedeemCode(rich, "FIXED", 0, 1e9, { FIXED = { Minimum = 500 } }).Cash, 500)
 	local again, reason = Logic.RedeemCode(d, "SLIME", 0, 10, Codes)
@@ -997,7 +1064,14 @@ test("Offline earnings stay between two shares of the next rebirth", function()
 			for _, away in { 120, 600, 3600, 7200, 5 * 3600, 20 * 3600 } do
 				local free = Logic.OfflineEarnings(seen, seen + away, income, false, rebirths)
 				local withPass = Logic.OfflineEarnings(seen, seen + away, income, true, rebirths)
-				local label = string.format("R%d, $%.3g/s, %ds away: free %d, Night Shift %d", rebirths, income, away, free, withPass)
+				local label = string.format(
+					"R%d, $%.3g/s, %ds away: free %d, Night Shift %d",
+					rebirths,
+					income,
+					away,
+					free,
+					withPass
+				)
 				truthy(withPass > free, label)
 				if away <= cfg.FreeMaxHours * 3600 then
 					truthy(math.abs(withPass - passRatio * free) <= passRatio + 1, label)
@@ -1021,7 +1095,10 @@ test("Offline earnings stay between two shares of the next rebirth", function()
 			truthy(trips <= once, "short trips with Night Shift pay no more than one long one")
 		end
 	end
-	eq(Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0), math.floor(cfg.FloorSharePerHour * Logic.RebirthPrice(0)))
+	eq(
+		Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0),
+		math.floor(cfg.FloorSharePerHour * Logic.RebirthPrice(0))
+	)
 	-- The pass's own words match the numbers.
 	local text = Config.GamePasses.NightShift.Description
 	-- (Not "60% instead of 25%": at the cap the pay isn't a share of the
@@ -1051,7 +1128,10 @@ test("Rewards stay finite whatever a damaged save says", function()
 			Logic.ReturnReward(Codes.RELEASE, income, d.Rebirths),
 		}
 		for index, amount in amounts do
-			truthy(amount == amount and amount >= 0 and amount < math.huge, "amount " .. index .. " is finite at " .. rebirths .. " rebirths")
+			truthy(
+				amount == amount and amount >= 0 and amount < math.huge,
+				"amount " .. index .. " is finite at " .. rebirths .. " rebirths"
+			)
 		end
 		local claimed = Logic.ClaimDaily(d, 1000, income)
 		truthy(claimed and d.Cash < math.huge and d.TotalEarned < math.huge, "claiming keeps the cash finite")
@@ -1089,7 +1169,11 @@ test("Rewards for coming back are worth having right after a rebirth", function(
 		-- Cash packs too: each is worth its full share of the next rebirth.
 		for _, key in { "CashSmall", "CashMedium", "CashLarge", "StarterPack" } do
 			local product = Config.Products[key]
-			eq(Logic.CashPackAmount(product, income, d.Rebirths), math.floor(product.CapShare * price), key .. " right after a rebirth")
+			eq(
+				Logic.CashPackAmount(product, income, d.Rebirths),
+				math.floor(product.CapShare * price),
+				key .. " right after a rebirth"
+			)
 		end
 		local offline = Logic.OfflineEarnings(1000, 1000 + 16 * 3600, income, false, d.Rebirths)
 		truthy(offline >= 0.15 * price and offline <= 0.4 * price + 1, "a night away: 15-40% of the next rebirth")
@@ -1117,7 +1201,10 @@ test("Rewards for coming back are worth having right after a rebirth", function(
 	eq(Config.Daily.Rewards[7].CapShare, 1)
 	truthy(week <= 3.5, "a week of daily rewards is worth a few rebirths at most")
 	-- The saved factory survives a save and load, and garbage is dropped.
-	local saved = Logic.Reconcile({ LastFactory = { A_Dropper1 = true, Bogus = true, A_Dropper2 = 1 }, BadgesOwed = { FullFactory = true, Nope = true, Welcome = "yes" } }, 5)
+	local saved = Logic.Reconcile({
+		LastFactory = { A_Dropper1 = true, Bogus = true, A_Dropper2 = 1 },
+		BadgesOwed = { FullFactory = true, Nope = true, Welcome = "yes" },
+	}, 5)
 	eq(saved.LastFactory.A_Dropper1, true)
 	eq(saved.LastFactory.Bogus, nil)
 	eq(saved.LastFactory.A_Dropper2, nil)
@@ -1141,7 +1228,13 @@ local function hourOfStaying(income: number, rebirths: number): (number, number)
 	return gifts, income * 3600
 end
 
-local function hourOfRejoining(income: number, rebirths: number, play: number, away: number, nightShift: boolean): number
+local function hourOfRejoining(
+	income: number,
+	rebirths: number,
+	play: number,
+	away: number,
+	nightShift: boolean
+): number
 	local total, t = 0, 0
 	while t + play + away <= 3600 do
 		for index, def in Config.Gifts do
@@ -1204,7 +1297,15 @@ test("Leaving and rejoining over and over earns less than staying", function()
 						end
 					end
 				end
-				truthy(again < gifts, string.format("rejoining every %ds for the first gifts pays %d; staying pays %d", play, again, gifts))
+				truthy(
+					again < gifts,
+					string.format(
+						"rejoining every %ds for the first gifts pays %d; staying pays %d",
+						play,
+						again,
+						gifts
+					)
+				)
 			end
 		end
 		-- With no factory, only the floors pay: an hour away is worth less
@@ -1337,7 +1438,16 @@ test("Referrals are saved, and garbage in a save is repaired", function()
 	eq(kept.Referral.Welcomed, true)
 	eq(kept.Referral.Credited, true)
 	eq(kept.Referral.Rewards, 3)
-	for _, junk in { "x", 5, true, {}, { By = "7", Welcomed = 1, Credited = "yes", Rewards = -2 }, { By = 0 / 0, Rewards = math.huge } } do
+	for _, junk in
+		{
+			"x",
+			5,
+			true,
+			{},
+			{ By = "7", Welcomed = 1, Credited = "yes", Rewards = -2 },
+			{ By = 0 / 0, Rewards = math.huge },
+		}
+	do
 		local d = Logic.Reconcile({ Referral = junk }, 0)
 		eq(d.Referral.By, 0)
 		eq(d.Referral.Welcomed, false)
@@ -1361,7 +1471,9 @@ test("Leaderboard earnings come back as the amount that went in", function()
 		local old = math.floor(math.log10(amount + 1) * 1e7)
 		eq(Format.Money(Logic.DecodeEarned(old)), Format.Money(amount), "10^" .. exponent .. " stored rounded down")
 	end
-	for _, amount in { 1, 5, 12, 999, 1234, 1500, 2500, 12_300, 250_000, 999_000, 1_230_000, 15_600_000, 7.5e8, 3.21e14 } do
+	for _, amount in
+		{ 1, 5, 12, 999, 1234, 1500, 2500, 12_300, 250_000, 999_000, 1_230_000, 15_600_000, 7.5e8, 3.21e14 }
+	do
 		eq(Format.Money(Logic.DecodeEarned(Logic.EncodeEarned(amount))), Format.Money(amount), tostring(amount))
 	end
 	-- Never off by more than the 6 digits it keeps, and the order is kept.
@@ -1419,7 +1531,10 @@ test("Cash packs are minutes of income, between two shares of the next rebirth",
 	local ladder = { Config.Products.CashSmall, Config.Products.CashMedium, Config.Products.CashLarge }
 	for i, product in ladder do
 		truthy(product.FloorShare * 10 <= product.CapShare, product.Name .. ": floor and cap")
-		truthy(product.FloorShare * Logic.RebirthPrice(0) <= product.Minimum, product.Name .. ": the minimum before the first rebirth")
+		truthy(
+			product.FloorShare * Logic.RebirthPrice(0) <= product.Minimum,
+			product.Name .. ": the minimum before the first rebirth"
+		)
 		local smaller = ladder[i - 1]
 		if smaller then
 			truthy(product.SuggestedPrice > smaller.SuggestedPrice)
@@ -1455,7 +1570,10 @@ test("Cash packs say how far they go towards the next rebirth", function()
 	eq(Format.RebirthCover(300001, 300000), "More than your next rebirth")
 	-- A pack's cash is rounded down to whole cash; its card still says its share.
 	eq(Logic.RebirthPrice(10), 86_063_999)
-	eq(Format.RebirthCover(Logic.CashPackAmount(Config.Products.CashSmall, 1e12, 10), Logic.RebirthPrice(10)), "Covers 20% of your next rebirth")
+	eq(
+		Format.RebirthCover(Logic.CashPackAmount(Config.Products.CashSmall, 1e12, 10), Logic.RebirthPrice(10)),
+		"Covers 20% of your next rebirth"
+	)
 	for rebirths = 0, 100 do
 		local price = Logic.RebirthPrice(rebirths)
 		local function card(key: string): string
@@ -1490,13 +1608,20 @@ test("The Starter Pack is offered late, once, and survives a bad save", function
 		for _, income in { 0, 1, 50, 1e12, 0 / 0, math.huge, -5 } do
 			eq(Logic.CashPackAmount(pack, income, rebirths), price, "a whole rebirth at Rebirth " .. rebirths)
 		end
-		eq(Format.RebirthCover(Logic.CashPackAmount(pack, 0, rebirths), Logic.RebirthPrice(rebirths)), "Covers 100% of your next rebirth")
+		eq(
+			Format.RebirthCover(Logic.CashPackAmount(pack, 0, rebirths), Logic.RebirthPrice(rebirths)),
+			"Covers 100% of your next rebirth"
+		)
 	end
 	local early = Logic.NewData(0)
 	early.Owned.A_Dropper1 = true
 	early.Cash = Logic.RebirthPrice(0)
 	truthy(Logic.Rebirth(early, ctx()))
-	eq(Logic.CashPackAmount(pack, Logic.ReturnIncome(early, ctx()), early.Rebirths), math.floor(Logic.RebirthPrice(1)), "after an early rebirth")
+	eq(
+		Logic.CashPackAmount(pack, Logic.ReturnIncome(early, ctx()), early.Rebirths),
+		math.floor(Logic.RebirthPrice(1)),
+		"after an early rebirth"
+	)
 	truthy(
 		Logic.CashPackAmount(barrel, Logic.ReturnIncome(early, ctx()), early.Rebirths) < Logic.RebirthPrice(1) / 2,
 		"(where a Barrel is still small: it only promises 'up to')"
@@ -1510,7 +1635,10 @@ test("The Starter Pack is offered late, once, and survives a bad save", function
 		truthy(#info.Description <= #pack.Description, key .. "'s description fits")
 	end
 	truthy(pack.BoostSeconds > barrel.BoostSeconds, "and more 2x time")
-	truthy(pack.BoostSeconds >= 2 * boost.BoostSeconds and pack.SuggestedPrice <= 2 * boost.SuggestedPrice + 1, "as much 2x as two Boosts")
+	truthy(
+		pack.BoostSeconds >= 2 * boost.BoostSeconds and pack.SuggestedPrice <= 2 * boost.SuggestedPrice + 1,
+		"as much 2x as two Boosts"
+	)
 	for key, info in Config.Products do
 		truthy(key == "StarterPack" or not info.OneTime, key .. " is not a one-time product")
 	end
@@ -1536,7 +1664,10 @@ test("Monetization settings keep to Roblox's rules", function()
 	-- unbalance the economy: no more than a third of the income it stands for.
 	local reward = Config.Products[Config.Ads.Reward]
 	truthy(reward and reward.IncomeMinutes and not reward.OneTime, "the ad reward is a cash pack")
-	truthy(Config.Ads.CooldownSeconds >= 3 * reward.IncomeMinutes * 60, "an ad's cash is at most a third of the income in its wait")
+	truthy(
+		Config.Ads.CooldownSeconds >= 3 * reward.IncomeMinutes * 60,
+		"an ad's cash is at most a third of the income in its wait"
+	)
 	truthy(reward.CapShare <= 0.25 and not reward.BoostSeconds, "and at most a quarter of a rebirth, with no 2x time")
 	-- A free gift opens when a visit reaches 10 minutes, the play time Roblox's
 	-- Daily Engagement Reward counts. (The biggest ones still come later, so
@@ -1570,11 +1701,17 @@ test("Monetization settings keep to Roblox's rules", function()
 	local free = Logic.OfflineEarnings(1, 1 + 2 * 3600, 1e9, false, 5)
 	local night = Logic.OfflineEarnings(1, 1 + 2 * 3600, 1e9, true, 5)
 	near(night / free, 2.4, 1e-6, "2.4 times the offline cash for the same time away, at the cap too")
-	truthy(string.find(passes.VIP.Description, "+" .. math.floor((econ.VipMultiplier - 1) * 100 + 0.5) .. "%", 1, true), "VIP names its bonus")
+	truthy(
+		string.find(passes.VIP.Description, "+" .. math.floor((econ.VipMultiplier - 1) * 100 + 0.5) .. "%", 1, true),
+		"VIP names its bonus"
+	)
 	truthy(string.find(passes.VIP.Description, "name tag", 1, true), "and its name tag")
 	-- (Roblox's 2027 chat update ends chat tags that games add.)
 	truthy(not string.find(string.lower(passes.VIP.Description), "chat", 1, true), "VIP doesn't promise a chat tag")
-	truthy(not string.find(passes.DoubleCash.Description, "ALL", 1, true), "2x Cash doesn't promise to double capped rewards")
+	truthy(
+		not string.find(passes.DoubleCash.Description, "ALL", 1, true),
+		"2x Cash doesn't promise to double capped rewards"
+	)
 	truthy(Config.Offers.MinMinutesPlayed >= 5, "no offers in the first 5 minutes")
 end)
 
@@ -1717,7 +1854,10 @@ test("Orders: the chain is well formed", function()
 			truthy(item, "order " .. i .. " names an item that exists: " .. tostring(def.Item))
 			-- An earlier order asked for the rebirths the item needs, so the
 			-- chain never waits on something the player can't buy yet.
-			truthy(item.Button ~= nil and item.MinRebirth <= rebirthsAsked, "order " .. i .. " can be done when it comes up")
+			truthy(
+				item.Button ~= nil and item.MinRebirth <= rebirthsAsked,
+				"order " .. i .. " can be done when it comes up"
+			)
 		end
 	end
 	for id, def in Orders.Daily do
@@ -2060,7 +2200,11 @@ test("Orders: a daily order for free gifts is only asked while enough gifts are 
 		local same = Logic.NewData(0)
 		same.Rebirths = 1
 		Orders.Roll(same, now, 50)
-		eq(table.concat(plenty.Orders.Picks, ","), table.concat(same.Orders.Picks, ","), "all gifts left: the usual orders")
+		eq(
+			table.concat(plenty.Orders.Picks, ","),
+			table.concat(same.Orders.Picks, ","),
+			"all gifts left: the usual orders"
+		)
 		if table.find(plenty.Orders.Picks, "Gifts") then
 			asked += 1
 		end
@@ -2070,7 +2214,11 @@ test("Orders: a daily order for free gifts is only asked while enough gifts are 
 			d.Orders.Gifts = gifts - left
 			Orders.Roll(d, now, 50, left)
 			eq(#d.Orders.Picks, 3, "three orders whatever is left")
-			eq(table.find(d.Orders.Picks, "Gifts") ~= nil, left >= 3 and table.find(plenty.Orders.Picks, "Gifts") ~= nil, "day " .. day .. ", " .. left .. " gifts left")
+			eq(
+				table.find(d.Orders.Picks, "Gifts") ~= nil,
+				left >= 3 and table.find(plenty.Orders.Picks, "Gifts") ~= nil,
+				"day " .. day .. ", " .. left .. " gifts left"
+			)
 			local seen = {}
 			for slot, id in d.Orders.Picks do
 				truthy(not seen[id], "no order twice")
@@ -2199,21 +2347,41 @@ test("Orders: saved, repaired and sent to the client", function()
 		change(raw.Orders)
 		return Logic.Reconcile(raw, now).Orders
 	end
-	eq(daily(function(o)
-		o.Picks[2] = "Nope"
-	end).Day, 0, "an unknown order")
-	eq(daily(function(o)
-		o.Picks[2] = o.Picks[1]
-	end).Day, 0, "the same order twice")
-	eq(daily(function(o)
-		o.Goal[3] = 0
-	end).Day, 0, "an order with no goal")
-	eq(daily(function(o)
-		o.Base = nil
-	end).Day, 0, "no baselines")
-	eq(daily(function(o)
-		o.Day = 1e12
-	end).Day, 20_001, "a day far in the future is pulled back, so the orders change again")
+	eq(
+		daily(function(o)
+			o.Picks[2] = "Nope"
+		end).Day,
+		0,
+		"an unknown order"
+	)
+	eq(
+		daily(function(o)
+			o.Picks[2] = o.Picks[1]
+		end).Day,
+		0,
+		"the same order twice"
+	)
+	eq(
+		daily(function(o)
+			o.Goal[3] = 0
+		end).Day,
+		0,
+		"an order with no goal"
+	)
+	eq(
+		daily(function(o)
+			o.Base = nil
+		end).Day,
+		0,
+		"no baselines"
+	)
+	eq(
+		daily(function(o)
+			o.Day = 1e12
+		end).Day,
+		20_001,
+		"a day far in the future is pulled back, so the orders change again"
+	)
 	local repaired = daily(function(o)
 		o.Picks[2] = "Nope"
 	end)
@@ -2243,7 +2411,13 @@ test("Orders: the strip shows a finished order first, then the one closest to do
 	end
 	eq(Orders.Focus({}), nil)
 	eq(Orders.Focus({ entry(0, "7", 1, 4) }).Slot, 0)
-	local view = { entry(0, "7", 1, 4), entry(1, "Earn", 800, 1000), entry(2, "Play", 100, 600), entry(3, "Gifts", 0, 3), entry(4, "Bonus", 0, 3) }
+	local view = {
+		entry(0, "7", 1, 4),
+		entry(1, "Earn", 800, 1000),
+		entry(2, "Play", 100, 600),
+		entry(3, "Gifts", 0, 3),
+		entry(4, "Bonus", 0, 3),
+	}
 	eq(Orders.Focus(view).Slot, 1, "80% done beats 25%")
 	view[3].Progress = 600
 	eq(Orders.Focus(view).Slot, 2, "a finished order comes first")
@@ -2531,7 +2705,12 @@ test("Orders are goals, not a second income: claiming them all barely shortens a
 		local most = if r == 1 then 0.2 else 0.25
 		truthy(
 			saved <= most,
-			string.format("claiming every order shortens Rebirth %d by at most %d%% (%.0f%%)", r - 1, most * 100, saved * 100)
+			string.format(
+				"claiming every order shortens Rebirth %d by at most %d%% (%.0f%%)",
+				r - 1,
+				most * 100,
+				saved * 100
+			)
 		)
 		truthy(with[r] <= plain[r], "and never makes it longer")
 	end
@@ -2546,7 +2725,10 @@ test("Orders are goals, not a second income: claiming them all barely shortens a
 		if not seenRebirth then
 			beforeRebirth += boost
 		end
-		truthy((def.Reward.IncomeMinutes or 0) <= 0.5, "an order's cash is seconds of income, not minutes: " .. def.Title)
+		truthy(
+			(def.Reward.IncomeMinutes or 0) <= 0.5,
+			"an order's cash is seconds of income, not minutes: " .. def.Title
+		)
 	end
 	truthy(beforeRebirth <= 120, "the chain gives at most 2 minutes of 2x before the first rebirth order")
 	truthy(chainBoost <= 10 * 60, "and at most 10 minutes in all: " .. chainBoost .. " s")
@@ -2619,7 +2801,10 @@ test("An order finished before a rebirth and claimed after it is not lost", func
 	eq(Logic.RewardIncome(d, c), 0, "(the new factory makes nothing yet)")
 	local claimedAfter = Logic.ClaimOrder(d, 0, 1000, Logic.ReturnIncome(d, c))
 	truthy(claimedFirst and claimedAfter)
-	truthy(claimedAfter.Cash >= claimedFirst.Cash, "it pays no less after the rebirth: " .. claimedAfter.Cash .. " and " .. claimedFirst.Cash)
+	truthy(
+		claimedAfter.Cash >= claimedFirst.Cash,
+		"it pays no less after the rebirth: " .. claimedAfter.Cash .. " and " .. claimedFirst.Cash
+	)
 	truthy(claimedAfter.Cash > Orders.Chain[15].Reward.Minimum - 1)
 	-- And never much: cash is worth most right after a rebirth.
 	for _, rebirths in { 1, 3, 8 } do
@@ -2630,7 +2815,10 @@ test("An order finished before a rebirth and claimed after it is not lost", func
 		late.Owned.C_Line = true
 		local reward = Logic.ClaimOrder(late, 0, 1000, Logic.ReturnIncome(late, c))
 		local price = Logic.RebirthPrice(late.Rebirths)
-		truthy(reward and reward.Cash == math.floor(Orders.CASH_CAP_SHARE * price), "0.2% of the next rebirth at Rebirth " .. late.Rebirths)
+		truthy(
+			reward and reward.Cash == math.floor(Orders.CASH_CAP_SHARE * price),
+			"0.2% of the next rebirth at Rebirth " .. late.Rebirths
+		)
 	end
 end)
 
@@ -2642,7 +2830,10 @@ test("Look checks: slime hidden in glass, covered sign text and flickering faces
 		local list = {}
 		for _, d in model:GetDescendants() do
 			if d:IsA("BasePart") then
-				table.insert(list, { Part = d, CFrame = if transform then transform * d.CFrame else d.CFrame, Owner = "Test" })
+				table.insert(
+					list,
+					{ Part = d, CFrame = if transform then transform * d.CFrame else d.CFrame, Owner = "Test" }
+				)
 			end
 		end
 		return list
@@ -2652,7 +2843,14 @@ test("Look checks: slime hidden in glass, covered sign text and flickering faces
 
 	-- 1. A tank: see-through slime inside glass is hidden, opaque slime is not.
 	local tank = B.model(nil, "Tank")
-	B.cylinder(tank, CF.new(0, 5, 0), 4, 4, B.Palette.Glass, { Name = "Glass", Material = Enum.Material.Glass, Transparency = 0.5 })
+	B.cylinder(
+		tank,
+		CF.new(0, 5, 0),
+		4,
+		4,
+		B.Palette.Glass,
+		{ Name = "Glass", Material = Enum.Material.Glass, Transparency = 0.5 }
+	)
 	local slime = B.cylinder(tank, CF.new(0, 4.6, 0), 3, 3.4, B.Palette.Slime, { Name = "Slime", Transparency = 0.1 })
 	eq(#Visuals.HiddenInGlass(entries(tank, turned)), 1)
 	slime.Transparency = 0

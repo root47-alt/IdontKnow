@@ -1065,7 +1065,13 @@ function Logic.GiftStatus(claimed: { [number]: boolean }, played: number): (numb
 	return ready, nextWait
 end
 
-function Logic.ClaimGift(data: PlayerData, claimed: { [number]: boolean }, index: any, played: number, income: number): (Reward?, string?)
+function Logic.ClaimGift(
+	data: PlayerData,
+	claimed: { [number]: boolean },
+	index: any,
+	played: number,
+	income: number
+): (Reward?, string?)
 	if type(index) ~= "number" or index % 1 ~= 0 or not Config.Gifts[index] then
 		return nil, "That gift doesn't exist."
 	end
@@ -1174,7 +1180,12 @@ function Logic.CheckCodes(raw: any): ({ [string]: Config.CodeReward }, { string 
 	for key, def in raw do
 		local name = tostring(key)
 		if type(key) ~= "string" or Logic.NormalizeCode(key) ~= key then
-			table.insert(problems, 'code "' .. name .. '" can\'t be typed by players: use capital letters, digits and _ only (no spaces or dashes)')
+			table.insert(
+				problems,
+				'code "'
+					.. name
+					.. "\" can't be typed by players: use capital letters, digits and _ only (no spaces or dashes)"
+			)
 			continue
 		end
 		if type(def) ~= "table" then

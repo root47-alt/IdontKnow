@@ -111,7 +111,8 @@ local function ensureLeaderstats(player: Player): (IntValue, StringValue)
 		cash.Parent = folder
 		folder.Parent = player
 	end
-	return (folder :: Instance):WaitForChild("Rebirths") :: IntValue, (folder :: Instance):WaitForChild("Cash") :: StringValue
+	return (folder :: Instance):WaitForChild("Rebirths") :: IntValue,
+		(folder :: Instance):WaitForChild("Cash") :: StringValue
 end
 
 local function updateNameTag(player: Player)
@@ -372,7 +373,12 @@ local function onRebirth(player: Player): (boolean, string)
 	end
 	-- (Sent on its own and not translated: the amount is different every time.)
 	if result.Goo > 0 then
-		TycoonService.Notify(player, "🧪 You got " .. Format.Number(result.Goo) .. " Goo for the Slime Lab!", "reward", false)
+		TycoonService.Notify(
+			player,
+			"🧪 You got " .. Format.Number(result.Goo) .. " Goo for the Slime Lab!",
+			"reward",
+			false
+		)
 	end
 	return true, "Rebirth complete! Your factory now earns " .. mult .. " cash." .. unlock
 end

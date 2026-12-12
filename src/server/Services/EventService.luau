@@ -54,7 +54,12 @@ function EventService.Start()
 		if problem then
 			local name = if type(event) == "table" and type(event.Name) == "string" then event.Name else "?"
 			warn(
-				string.format("[EventService] Config.Events entry %d (%s) is skipped: %s.", index :: number, tostring(name), tostring(problem))
+				string.format(
+					"[EventService] Config.Events entry %d (%s) is skipped: %s.",
+					index :: number,
+					tostring(name),
+					tostring(problem)
+				)
 			)
 		end
 	end

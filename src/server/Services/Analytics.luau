@@ -153,7 +153,10 @@ end
 -- reports everything that still waits: the funnel ends there.
 local function step(player: Player, data: PlayerData, index: number)
 	local bit = bit32.lshift(1, index - 1)
-	if bit32.btest(bit32.bor(data.Funnel, data.FunnelHeld), bit) or (index ~= JOINED and not bit32.btest(data.Funnel, 1)) then
+	if
+		bit32.btest(bit32.bor(data.Funnel, data.FunnelHeld), bit)
+		or (index ~= JOINED and not bit32.btest(data.Funnel, 1))
+	then
 		return
 	end
 	data.FunnelHeld = bit32.bor(data.FunnelHeld, bit)
@@ -179,7 +182,15 @@ end
 
 -- `balance`: the player's cash right after this flow, when data.Cash has
 -- moved on since (a rebirth's Head Start cash follows its sink at once).
-local function flow(player: Player, data: PlayerData, source: boolean, transaction: Transaction, sku: string, amount: number, balance: number?)
+local function flow(
+	player: Player,
+	data: PlayerData,
+	source: boolean,
+	transaction: Transaction,
+	sku: string,
+	amount: number,
+	balance: number?
+)
 	if not (amount > 0 and amount < math.huge) then
 		return
 	end
@@ -226,7 +237,9 @@ local function flush(player: Player, force: boolean?)
 		end
 		local amount = math.floor(entry.Amount)
 		entry.Amount -= amount
-		local flowType = if entry.Source then Enum.AnalyticsEconomyFlowType.Source else Enum.AnalyticsEconomyFlowType.Sink
+		local flowType = if entry.Source
+			then Enum.AnalyticsEconomyFlowType.Source
+			else Enum.AnalyticsEconomyFlowType.Sink
 		local balance = math.max(0, math.floor(entry.Balance))
 		send(function()
 			AnalyticsService:LogEconomyEvent(player, flowType, CURRENCY, amount, balance, entry.Transaction, entry.Sku)

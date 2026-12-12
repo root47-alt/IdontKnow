@@ -141,7 +141,10 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 	local rowStep = rowHeight + ROW_GAP
 	local rowCount = 1 + Orders.BONUS_SLOT
 	local needed = rowCount * rowStep + HEADER_HEIGHT
-	local size = Components.WindowSize(Vector2.new(700, 452), Vector2.new(900, Components.PanelChrome().Y + needed + 2 * Components.ScrollerInset))
+	local size = Components.WindowSize(
+		Vector2.new(700, 452),
+		Vector2.new(900, Components.PanelChrome().Y + needed + 2 * Components.ScrollerInset)
+	)
 	local panel = Components.Panel(screen, "📋 Factory Orders", Theme.Colors.Blue, size)
 	local c: GuiObject = panel.Content
 	local rowWidth = UDim.new(1, 0)
@@ -238,7 +241,15 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 				claim(slot)
 			end,
 		})
-		return { Frame = frame, Number = number, Title = title, Reward = reward, Fill = fill, BarText = barText, Button = button }
+		return {
+			Frame = frame,
+			Number = number,
+			Title = title,
+			Reward = reward,
+			Fill = fill,
+			BarText = barText,
+			Button = button,
+		}
 	end
 
 	local rows: { [number]: Row } = {}
@@ -255,7 +266,11 @@ local function buildWindow(screen: ScreenGui): Components.Panel
 		ZIndex = 22,
 	})
 	for slot = 1, Orders.BONUS_SLOT do
-		rows[slot] = makeRow(if slot == Orders.BONUS_SLOT then "Bonus" else "Daily" .. tostring(slot), rowHeight + HEADER_HEIGHT + (slot - 1) * rowStep, slot)
+		rows[slot] = makeRow(
+			if slot == Orders.BONUS_SLOT then "Bonus" else "Daily" .. tostring(slot),
+			rowHeight + HEADER_HEIGHT + (slot - 1) * rowStep,
+			slot
+		)
 	end
 
 	local function showRow(row: Row, entry: Orders.Entry)
@@ -546,7 +561,9 @@ function Goals.Start()
 				barFill.BackgroundColor3 = Theme.Colors.Green
 				Components.SetText(
 					barText,
-					if choice.Seconds < math.huge then "Ready in " .. Format.Time(math.ceil(choice.Seconds)) else "Coming up"
+					if choice.Seconds < math.huge
+						then "Ready in " .. Format.Time(math.ceil(choice.Seconds))
+						else "Coming up"
 				)
 				strip:SetAttribute("Showing", "Wait")
 			else
@@ -558,7 +575,10 @@ function Goals.Start()
 			local reward = Orders.RewardOf(focus)
 			show("Tap", Theme.Colors.Gold:Lerp(Theme.Colors.Green, (math.sin(os.clock() * 5) + 1) / 2))
 			Components.SetText(title, "✅ " .. Orders.Title(focus))
-			Components.SetText(tapLine, "Claim: " .. (if reward then Orders.RewardText(reward) else "your reward") .. "!")
+			Components.SetText(
+				tapLine,
+				"Claim: " .. (if reward then Orders.RewardText(reward) else "your reward") .. "!"
+			)
 			strip:SetAttribute("Showing", "Claim")
 		elseif focus then
 			local reward = Orders.RewardOf(focus)

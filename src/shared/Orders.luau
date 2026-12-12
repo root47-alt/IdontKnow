@@ -39,7 +39,17 @@ export type Reward = {
 --   Rebirths  rebirths
 --   Daily     daily rewards claimed (1 once any was)
 --   PlayTime  seconds played
-export type Kind = "Own" | "Droppers" | "Earned" | "Income" | "Built" | "Collects" | "Gifts" | "Rebirths" | "Daily" | "PlayTime"
+export type Kind =
+	"Own"
+	| "Droppers"
+	| "Earned"
+	| "Income"
+	| "Built"
+	| "Collects"
+	| "Gifts"
+	| "Rebirths"
+	| "Daily"
+	| "PlayTime"
 
 export type ChainDef = {
 	Title: string,
@@ -132,7 +142,13 @@ Orders.Chain = {
 	{ Title = "Open 5 free gifts", Kind = "Gifts", Goal = 5, Reward = boost(45) },
 	{ Title = "Build the Heat Ray", Kind = "Own", Item = "C_Upgrader1", Goal = 1, Reward = cash(0.15, 5_000) },
 	{ Title = "Reach Rebirth 2", Kind = "Rebirths", Goal = 2, Reward = boost(60) },
-	{ Title = "Build the Golden Slime Statue", Kind = "Own", Item = "GoldStatue", Goal = 1, Reward = cash(0.25, 20_000) },
+	{
+		Title = "Build the Golden Slime Statue",
+		Kind = "Own",
+		Item = "GoldStatue",
+		Goal = 1,
+		Reward = cash(0.25, 20_000),
+	},
 	{ Title = "Reach Rebirth 3", Kind = "Rebirths", Goal = 3, Reward = boost(90) },
 	{ Title = "Build the Slime Rocket", Kind = "Own", Item = "SlimeRocket", Goal = 1, Reward = cash(0.25, 50_000) },
 	{ Title = "Play for 2 hours", Kind = "PlayTime", Goal = 2 * 3600, Reward = boost(180) },
@@ -223,7 +239,13 @@ function Orders.Reconcile(raw: any, now: number): State
 	local today = math.floor(math.max(0, now) / Orders.DAY_SECONDS)
 	local day = count("Day", 0, today + 1)
 	local picks, base, goal, claimed = raw.Picks, raw.Base, raw.Goal, raw.Claimed
-	if day <= 0 or type(picks) ~= "table" or type(base) ~= "table" or type(goal) ~= "table" or type(claimed) ~= "table" then
+	if
+		day <= 0
+		or type(picks) ~= "table"
+		or type(base) ~= "table"
+		or type(goal) ~= "table"
+		or type(claimed) ~= "table"
+	then
 		return state
 	end
 	local seen: { [string]: boolean } = {}
@@ -567,7 +589,10 @@ function Orders.View(data: Data): { Entry }
 	if #state.Picks == Orders.DAILY_SLOTS then
 		for slot, id in state.Picks do
 			local p, g = Orders.DailyProgress(data, slot)
-			table.insert(list, { Slot = slot, Key = id, Progress = math.floor(p), Goal = g, Claimed = state.Claimed[slot] == true })
+			table.insert(
+				list,
+				{ Slot = slot, Key = id, Progress = math.floor(p), Goal = g, Claimed = state.Claimed[slot] == true }
+			)
 		end
 		table.insert(list, {
 			Slot = Orders.BONUS_SLOT,

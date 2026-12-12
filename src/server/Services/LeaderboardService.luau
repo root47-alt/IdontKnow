@@ -74,7 +74,9 @@ local function getNames(userIds: { number }): { [number]: string }
 		if ok and type(infos) == "table" then
 			for _, info in infos :: { any } do
 				if type(info) == "table" and type(info.Id) == "number" then
-					local name = if type(info.DisplayName) == "string" and info.DisplayName ~= "" then info.DisplayName else info.Username
+					local name = if type(info.DisplayName) == "string" and info.DisplayName ~= ""
+						then info.DisplayName
+						else info.Username
 					if type(name) == "string" and name ~= "" then
 						names[info.Id] = name
 						nameCache[info.Id] = name
@@ -111,7 +113,8 @@ local function findBoard(name: string): (Frame?, TextLabel?)
 	end
 	local list = board:FindFirstChild("List", true)
 	local status = board:FindFirstChild("Status", true)
-	return (if list and list:IsA("Frame") then list else nil), (if status and status:IsA("TextLabel") then status else nil)
+	return (if list and list:IsA("Frame") then list else nil),
+		(if status and status:IsA("TextLabel") then status else nil)
 end
 
 local function makeRow(list: Frame, rank: number, name: string, value: string)
@@ -126,7 +129,11 @@ local function makeRow(list: Frame, rank: number, name: string, value: string)
 	corner.CornerRadius = UDim.new(0, 8)
 	corner.Parent = row
 
-	local medal = if rank == 1 then "🥇" elseif rank == 2 then "🥈" elseif rank == 3 then "🥉" else "#" .. tostring(rank)
+	local medal = if rank == 1
+		then "🥇"
+		elseif rank == 2 then "🥈"
+		elseif rank == 3 then "🥉"
+		else "#" .. tostring(rank)
 
 	local function label(text: string, x: number, width: number, align: Enum.TextXAlignment, color: Color3)
 		local l = Instance.new("TextLabel")

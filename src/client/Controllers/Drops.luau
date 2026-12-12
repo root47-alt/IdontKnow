@@ -368,7 +368,9 @@ local function onHeartbeat(dt: number)
 			end
 		else
 			blob.Distance += line.Speed * dt
-			while blob.NextUpgrader <= #line.Upgraders and blob.Distance >= line.Upgraders[blob.NextUpgrader].Distance do
+			while
+				blob.NextUpgrader <= #line.Upgraders and blob.Distance >= line.Upgraders[blob.NextUpgrader].Distance
+			do
 				local upgrader = line.Upgraders[blob.NextUpgrader]
 				blob.Part.Color = blob.Part.Color:Lerp(upgrader.Color, 0.55)
 				blob.Part.Material = Enum.Material.Neon

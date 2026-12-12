@@ -146,7 +146,12 @@ local function payInviter(inviter: Player, data: PlayerData, count: number, frie
 	end
 	local boost = Format.Time(paid * Config.Referral.InviterBoostSeconds) .. " of 2x cash"
 	if friend then
-		TycoonService.Notify(inviter, "🎁 " .. friend .. " joined from your invite! You get " .. boost .. "!", "reward", false)
+		TycoonService.Notify(
+			inviter,
+			"🎁 " .. friend .. " joined from your invite! You get " .. boost .. "!",
+			"reward",
+			false
+		)
 	elseif paid == 1 then
 		TycoonService.Notify(inviter, "🎁 A friend you invited started playing! You get " .. boost .. "!", "reward")
 	else
@@ -202,7 +207,9 @@ local function settle(player: Player, data: PlayerData): boolean
 		Analytics.Referral(player, "Invitee")
 		TycoonService.Notify(
 			player,
-			"🎁 Welcome gift: " .. Format.Time(Config.Referral.InviteeBoostSeconds) .. " of 2x cash! Thank your friend for the invite.",
+			"🎁 Welcome gift: "
+				.. Format.Time(Config.Referral.InviteeBoostSeconds)
+				.. " of 2x cash! Thank your friend for the invite.",
 			"reward"
 		)
 		TycoonService.Refresh(player)

@@ -115,7 +115,8 @@ local function buildRebirth(screen: ScreenGui)
 	fill.BackgroundColor3 = Theme.Colors.Purple
 	Components.Corner(fill, 20)
 	fill.Parent = barBack
-	local barText = Components.Label({ Parent = barBack, Text = "", Size = UDim2.fromScale(1, 1), TextSize = 24, ZIndex = 2 })
+	local barText =
+		Components.Label({ Parent = barBack, Text = "", Size = UDim2.fromScale(1, 1), TextSize = 24, ZIndex = 2 })
 	-- What the rebirth gives for the Slime Lab (more with cash to spare).
 	local gooLine = Components.Label({
 		Parent = c,
@@ -170,7 +171,10 @@ local function buildRebirth(screen: ScreenGui)
 		local nextMult = num("NextRebirthMultiplier")
 		local current = 1 + 0.5 * rebirths
 		Components.SetText(title, string.format("Rebirth %d  ➡  %d", rebirths, rebirths + 1))
-		Components.SetText(mult, string.format("%s cash  ➡  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult)))
+		Components.SetText(
+			mult,
+			string.format("%s cash  ➡  %s cash", Format.Multiplier(current), Format.Multiplier(nextMult))
+		)
 		-- (Past the rebirths that open something, machines cost more after
 		-- each rebirth: say so before the player rebirths.)
 		Components.SetText(unlock, UNLOCKS[rebirths + 1] or "A bigger multiplier! Machines cost more too.")
@@ -271,7 +275,10 @@ local function buildLab(screen: ScreenGui)
 	local buyHeight = Components.ButtonHeight(56)
 	local ROW, GAP, TOP = buyHeight + 12, 6, 44
 	local height = TOP + #keys * (ROW + GAP) - GAP
-	local size = Components.WindowSize(Vector2.new(720, height + 100), Vector2.new(900, height + Components.PanelChrome().Y + 2 * Components.ScrollerInset))
+	local size = Components.WindowSize(
+		Vector2.new(720, height + 100),
+		Vector2.new(900, height + Components.PanelChrome().Y + 2 * Components.ScrollerInset)
+	)
 	local panel = Components.Panel(screen, "🧪 Slime Lab", Theme.Colors.Teal, size)
 	local c = panel.Content
 	local list: GuiObject = c
@@ -740,7 +747,12 @@ local function buildGifts(screen: ScreenGui)
 	local openHeight = Components.ButtonHeight(56)
 	local columns = 4
 	local cellGap = 10
-	local cellWidth = if small then math.floor((size.X - Components.PanelChrome().X - 14 - 2 * Components.ScrollerInset - (columns - 1) * cellGap) / columns) else 150
+	local cellWidth = if small
+		then math.floor(
+			(size.X - Components.PanelChrome().X - 14 - 2 * Components.ScrollerInset - (columns - 1) * cellGap)
+				/ columns
+		)
+		else 150
 	local cellHeight = if small then openHeight + 50 else 180
 	Components.Label({
 		Parent = c,
@@ -1346,7 +1358,10 @@ local function buildSettings(screen: ScreenGui)
 				if not ok then
 					return
 				end
-				if status == Enum.GroupMembershipStatus.Joined or status == Enum.GroupMembershipStatus.AlreadyMember then
+				if
+					status == Enum.GroupMembershipStatus.Joined
+					or status == Enum.GroupMembershipStatus.AlreadyMember
+				then
 					-- Roblox can take a moment to show a new member, so the
 					-- server looks now and again a few times over half a minute.
 					Notify.Toast("Checking your group membership...", "info")

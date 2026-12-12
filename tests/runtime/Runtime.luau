@@ -1097,7 +1097,7 @@ local InstanceLib = {}
 function InstanceLib.new(className: string, parent: any?): any
 	local ok, inst = pcall(RInstance.new, className)
 	if not ok then
-		error("Unable to create an Instance of type \"" .. tostring(className) .. "\"", 2)
+		error('Unable to create an Instance of type "' .. tostring(className) .. '"', 2)
 	end
 	prime(inst)
 	table.insert(fresh, inst)
@@ -1119,7 +1119,14 @@ Runtime.Instance = InstanceLib
 
 local TweenInfoLib = {}
 
-function TweenInfoLib.new(time: number?, style: any?, direction: any?, repeatCount: number?, reverses: boolean?, delay: number?)
+function TweenInfoLib.new(
+	time: number?,
+	style: any?,
+	direction: any?,
+	repeatCount: number?,
+	reverses: boolean?,
+	delay: number?
+)
 	return table.freeze({
 		Time = time or 1,
 		EasingStyle = style or Enum.EasingStyle.Quad,
@@ -1282,7 +1289,11 @@ local function netCopy(value: any, where: string, toClient: boolean, depth: numb
 			elseif type(k) == "number" then
 				hasNumber = true
 			else
-				record(Runtime.Warnings, where .. ": table key of type " .. typeof(k) .. " does not survive remotes", "WARN")
+				record(
+					Runtime.Warnings,
+					where .. ": table key of type " .. typeof(k) .. " does not survive remotes",
+					"WARN"
+				)
 			end
 		end
 		if hasString and hasNumber then
@@ -1430,12 +1441,15 @@ local function callAcross(ctx: Context, latency: number, fn: (...any) -> ...any,
 	end
 	local args = table.pack(...)
 	local done, results = false, nil :: any
-	taskLib.delay(latency, newThread(function()
-		results = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
-		taskLib.delay(latency, function()
-			done = true
-		end)
-	end, ctx))
+	taskLib.delay(
+		latency,
+		newThread(function()
+			results = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
+			taskLib.delay(latency, function()
+				done = true
+			end)
+		end, ctx)
+	)
 	yieldUntil(function()
 		return done
 	end)
@@ -1752,11 +1766,14 @@ function Runtime.AddPlayer(options: PlayerOptions?): any
 	getEvent(players, "PlayerAdded"):FireFiltered(function(ctx)
 		return ctx ~= nil and ctx.Kind == "client"
 	end, player)
-	taskLib.delay(opts.CharacterDelay or 0.5, newThread(function()
-		if player.Parent == players then
-			spawnCharacter(player)
-		end
-	end, serverContext))
+	taskLib.delay(
+		opts.CharacterDelay or 0.5,
+		newThread(function()
+			if player.Parent == players then
+				spawnCharacter(player)
+			end
+		end, serverContext)
+	)
 	return player
 end
 
@@ -2085,7 +2102,10 @@ roblox.implementMethod("GroupService", "GetGroupsAsync", function(_service, user
 	end
 	local list = {}
 	for groupId, rank in Runtime.Groups[userId] or {} do
-		table.insert(list, { Id = groupId, Name = "Group " .. groupId, Rank = rank, Role = "Member", IsPrimary = false })
+		table.insert(
+			list,
+			{ Id = groupId, Name = "Group " .. groupId, Rank = rank, Role = "Member", IsPrimary = false }
+		)
 	end
 	return list
 end)
@@ -2169,7 +2189,10 @@ local function analyticsEvent(method: string, player: any, fields: any, args: { 
 		end
 		for key, value in fields do
 			if not analyticsFieldKeys[key] then
-				error(method .. ": custom fields are keyed by Enum.AnalyticsCustomFieldKeys names, not " .. tostring(key), 3)
+				error(
+					method .. ": custom fields are keyed by Enum.AnalyticsCustomFieldKeys names, not " .. tostring(key),
+					3
+				)
 			end
 			if type(value) ~= "string" or #value == 0 then
 				error(method .. ": custom field values must be non-empty strings", 3)
@@ -2221,13 +2244,17 @@ local function analyticsName(method: string, what: string, value: any, optional:
 	end
 end
 
-roblox.implementMethod("AnalyticsService", "LogOnboardingFunnelStepEvent", function(_service, player, step, stepName, fields)
-	if type(step) ~= "number" or step % 1 ~= 0 or step < 1 or step > 100 then
-		error("LogOnboardingFunnelStepEvent: step must be a whole number from 1 to 100, got " .. tostring(step), 2)
+roblox.implementMethod(
+	"AnalyticsService",
+	"LogOnboardingFunnelStepEvent",
+	function(_service, player, step, stepName, fields)
+		if type(step) ~= "number" or step % 1 ~= 0 or step < 1 or step > 100 then
+			error("LogOnboardingFunnelStepEvent: step must be a whole number from 1 to 100, got " .. tostring(step), 2)
+		end
+		analyticsName("LogOnboardingFunnelStepEvent", "stepName", stepName, true)
+		analyticsEvent("LogOnboardingFunnelStepEvent", player, fields, { step, stepName })
 	end
-	analyticsName("LogOnboardingFunnelStepEvent", "stepName", stepName, true)
-	analyticsEvent("LogOnboardingFunnelStepEvent", player, fields, { step, stepName })
-end)
+)
 
 roblox.implementMethod(
 	"AnalyticsService",
@@ -2914,7 +2941,9 @@ function Runtime.Load(placePath: string)
 	input.TouchEnabled = Runtime.TouchDevice
 	input.KeyboardEnabled = not Runtime.TouchDevice
 	input.MouseEnabled = not Runtime.TouchDevice
-	input.PreferredInput = if Runtime.TouchDevice then Enum.PreferredInput.Touch else Enum.PreferredInput.KeyboardAndMouse
+	input.PreferredInput = if Runtime.TouchDevice
+		then Enum.PreferredInput.Touch
+		else Enum.PreferredInput.KeyboardAndMouse
 	if Runtime.DisplaySize then
 		game:GetService("GuiService").ViewportDisplaySize = Runtime.DisplaySize
 	end

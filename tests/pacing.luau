@@ -290,7 +290,14 @@ for i = 1, REBIRTHS do
 		table.insert(cells, string.format("%.1f (%.1f)", run.Minutes, run.BuiltMinutes))
 	end
 	print(
-		string.format("| %d | %s | %s | %s | %s |", i, Format.Money(best[i].Price), table.concat(cells, " | "), Format.Number(best[i].Goo), best[i].Lab)
+		string.format(
+			"| %d | %s | %s | %s | %s |",
+			i,
+			Format.Money(best[i].Price),
+			table.concat(cells, " | "),
+			Format.Number(best[i].Goo),
+			best[i].Lab
+		)
 	)
 end
 print("")
@@ -309,39 +316,77 @@ print(
 print("(Lab levels: Richer Slime / Fast Drip / Goo Culture / Head Start / Slime-proof Decor.)")
 print("")
 
-check(best[1].Minutes >= 15 and best[1].Minutes <= 25, string.format("the first rebirth takes 15-25 minutes (%.1f)", best[1].Minutes))
+check(
+	best[1].Minutes >= 15 and best[1].Minutes <= 25,
+	string.format("the first rebirth takes 15-25 minutes (%.1f)", best[1].Minutes)
+)
 local noneTotal = 0
 for i = 1, REBIRTHS do
 	local b, d, n = best[i], double[i], none[i]
 	if i >= 2 then
-		check(b.Minutes >= 10 and b.Minutes <= 25, string.format("best: rebirth %d takes 10-25 minutes (%.1f)", i, b.Minutes))
+		check(
+			b.Minutes >= 10 and b.Minutes <= 25,
+			string.format("best: rebirth %d takes 10-25 minutes (%.1f)", i, b.Minutes)
+		)
 	end
-	check(d.Minutes <= b.Minutes * 2 / 3, string.format("2x Cash: rebirth %d is a third quicker (%.1f, %.1f)", i, d.Minutes, b.Minutes))
+	check(
+		d.Minutes <= b.Minutes * 2 / 3,
+		string.format("2x Cash: rebirth %d is a third quicker (%.1f, %.1f)", i, d.Minutes, b.Minutes)
+	)
 	noneTotal += n.Minutes
 	if i >= 2 and i <= #OLD_GAME then
 		check(
 			noneTotal <= OLD_GAME[i],
-			string.format("none: reaches rebirth %d no later than in the old game (%.1f min, %.1f)", i, noneTotal, OLD_GAME[i])
+			string.format(
+				"none: reaches rebirth %d no later than in the old game (%.1f min, %.1f)",
+				i,
+				noneTotal,
+				OLD_GAME[i]
+			)
 		)
 	end
 	if i <= 15 then
 		check(n.Minutes <= 45, string.format("none: rebirth %d takes 45 minutes at most (%.1f)", i, n.Minutes))
 	end
 	if i <= 20 then
-		check(turns[i].Minutes <= 35, string.format("turns: rebirth %d takes 35 minutes at most (%.1f)", i, turns[i].Minutes))
-		check(comfort[i].Minutes <= 35, string.format("comfort: rebirth %d takes 35 minutes at most (%.1f)", i, comfort[i].Minutes))
-		check(star[i].Minutes <= 35, string.format("star: rebirth %d takes 35 minutes at most (%.1f)", i, star[i].Minutes))
+		check(
+			turns[i].Minutes <= 35,
+			string.format("turns: rebirth %d takes 35 minutes at most (%.1f)", i, turns[i].Minutes)
+		)
+		check(
+			comfort[i].Minutes <= 35,
+			string.format("comfort: rebirth %d takes 35 minutes at most (%.1f)", i, comfort[i].Minutes)
+		)
+		check(
+			star[i].Minutes <= 35,
+			string.format("star: rebirth %d takes 35 minutes at most (%.1f)", i, star[i].Minutes)
+		)
 	end
 	if i >= 3 then
 		for name, run in { best = b, none = n } do
 			local share = run.BuiltMinutes / run.Minutes
-			check(share >= 0.4, string.format("%s: buying machines fills 40%% of rebirth %d or more (%d%%)", name, i, math.floor(share * 100)))
+			check(
+				share >= 0.4,
+				string.format(
+					"%s: buying machines fills 40%% of rebirth %d or more (%d%%)",
+					name,
+					i,
+					math.floor(share * 100)
+				)
+			)
 		end
 	end
 end
 for _, level in { 1, 3 } do -- (rebirth 2 opens a decoration)
 	local with, without = newMachinesPayOff(level)
-	print(string.format("Rebirth %d's new machines: %.1f min to the next rebirth with them, %.1f min without.", level, with, without))
+	print(
+		string.format(
+			"Rebirth %d's new machines: %.1f min to the next rebirth with them, %.1f min without.",
+			level,
+			with,
+			without
+		)
+	)
 	check(with < without, string.format("rebirth %d's new machines get a player to the next rebirth sooner", level))
 end
 
@@ -365,7 +410,10 @@ do
 				local seconds = (price + carried) / gain
 				carried = 0
 				table.insert(parts, string.format("%s %.0fs", item.Name, seconds))
-				check(seconds <= 180, string.format("%s pays for itself within 3 minutes at Rebirth 1 (%.0fs)", item.Name, seconds))
+				check(
+					seconds <= 180,
+					string.format("%s pays for itself within 3 minutes at Rebirth 1 (%.0fs)", item.Name, seconds)
+				)
 			end
 		end
 	end
@@ -393,7 +441,10 @@ do
 			worst = math.min(worst, drip / cash)
 		end
 	end
-	check(worst >= 1 / 3, string.format("Fast Drip is never under a third of Richer Slime's value for its Goo (worst: %.2f)", worst))
+	check(
+		worst >= 1 / 3,
+		string.format("Fast Drip is never under a third of Richer Slime's value for its Goo (worst: %.2f)", worst)
+	)
 end
 
 -- The first rebirth for a free player who takes everything the game hands
@@ -477,7 +528,10 @@ do
 	)
 	check(
 		withExtras >= 15 and withExtras <= 25,
-		string.format("the first rebirth takes 15-25 minutes for a player who claims every free reward (%.1f)", withExtras)
+		string.format(
+			"the first rebirth takes 15-25 minutes for a player who claims every free reward (%.1f)",
+			withExtras
+		)
 	)
 	check(withExtras <= plain, "and free rewards never slow it down")
 end
@@ -511,7 +565,9 @@ do
 	end
 	local ROWS = { "CashSmall", "CashMedium", "CashLarge", "StarterPack", "Boost30" }
 	print("")
-	print("Minutes of play saved by one purchase (and per Robux), bought right after a rebirth | with the factory built:")
+	print(
+		"Minutes of play saved by one purchase (and per Robux), bought right after a rebirth | with the factory built:"
+	)
 	print("")
 	print("| Bought at | " .. table.concat(ROWS, " | ") .. " |")
 	print("| --- | --- | --- | --- | --- | --- |")
@@ -524,11 +580,20 @@ do
 			local atStart = base - minutesWith(level, key, "start")
 			local whenBuilt = base - minutesWith(level, key, "built")
 			perRobux[key] = atStart / price
-			table.insert(cells, string.format("%.0f (%.2f) / %.0f (%.2f)", atStart, atStart / price, whenBuilt, whenBuilt / price))
+			table.insert(
+				cells,
+				string.format("%.0f (%.2f) / %.0f (%.2f)", atStart, atStart / price, whenBuilt, whenBuilt / price)
+			)
 			-- Never a wasted purchase, whenever it is made.
 			check(
 				whenBuilt / price >= (if key == "CashSmall" then 0 else 0.25) and atStart >= 5,
-				string.format("%s at Rebirth %d is worth buying at any moment (%.1f and %.1f min saved)", key, level, atStart, whenBuilt)
+				string.format(
+					"%s at Rebirth %d is worth buying at any moment (%.1f and %.1f min saved)",
+					key,
+					level,
+					atStart,
+					whenBuilt
+				)
 			)
 		end
 		print(string.format("| Rebirth %d | %s |", level, table.concat(cells, " | ")))
@@ -544,7 +609,11 @@ do
 		)
 		check(
 			perRobux.StarterPack > perRobux.CashLarge and perRobux.StarterPack > perRobux.Boost30,
-			string.format("at Rebirth %d the Starter Pack is the best deal in the shop (%.2f)", level, perRobux.StarterPack)
+			string.format(
+				"at Rebirth %d the Starter Pack is the best deal in the shop (%.2f)",
+				level,
+				perRobux.StarterPack
+			)
 		)
 	end
 end

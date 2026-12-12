@@ -20,7 +20,15 @@ rojo build default.project.json -o "$PLACE"
 rojo sourcemap default.project.json -o sourcemap.json
 
 step "Checking formatting"
-stylua --check src/ tools/ tests/
+# A stylua built without Luau support skips every .luau file and still
+# passes, so first make sure this one can read Luau.
+if printf 'local x: number = 1\nreturn x\n' | stylua --check --syntax Luau - >/dev/null 2>&1; then
+	stylua --check src/ tools/ tests/
+	echo "Formatting is clean."
+else
+	echo "Skipped: this stylua can't read Luau files. Install a release from"
+	echo "https://github.com/JohnnyMorganz/StyLua/releases (or: cargo install stylua --features luau)."
+fi
 
 step "Linting"
 selene src/

@@ -76,7 +76,10 @@ local function fetchPrice(card: Card)
 		for try = 1, PRICE_TRIES do
 			lastAsked[cacheKey] = os.clock()
 			local ok, info = pcall(function()
-				return MarketplaceService:GetProductInfoAsync(id, if card.IsPass then Enum.InfoType.GamePass else Enum.InfoType.Product)
+				return MarketplaceService:GetProductInfoAsync(
+					id,
+					if card.IsPass then Enum.InfoType.GamePass else Enum.InfoType.Product
+				)
 			end)
 			if ok and type(info) == "table" and info.IsForSale == false then
 				notForSale[cacheKey] = true
@@ -143,13 +146,17 @@ function Shop.Refresh()
 			local info = card.Info :: Config.ProductInfo
 			if info.IncomeMinutes then
 				local rebirths = player:GetAttribute("Rebirths")
-				local amount = Logic.CashPackAmount(info, incomeNumber, if type(rebirths) == "number" then rebirths else 0)
+				local amount =
+					Logic.CashPackAmount(info, incomeNumber, if type(rebirths) == "number" then rebirths else 0)
 				Components.SetText(reward, "Get " .. Format.Money(amount) .. " now!")
 				-- Cash is for rebirths in the end, and a rebirth takes what is left
 				-- over: say how far this pack goes towards the next one.
 				local cover = card.CoverLabel
 				if cover then
-					Components.SetText(cover, Format.RebirthCover(amount, if type(rebirthPrice) == "number" then rebirthPrice else 0))
+					Components.SetText(
+						cover,
+						Format.RebirthCover(amount, if type(rebirthPrice) == "number" then rebirthPrice else 0)
+					)
 				end
 			elseif info.BoostSeconds then
 				Components.SetText(reward, "Lasts " .. Format.Time(info.BoostSeconds))
@@ -244,7 +251,13 @@ local function makeCard(parent: Instance, key: string, info: any, isPass: boolea
 	local outline = Components.Stroke(frame, 3)
 	frame.Parent = parent
 
-	Components.Label({ Parent = frame, Text = info.Icon, Size = layout.IconSize, Position = layout.IconPosition, TextSize = 46 })
+	Components.Label({
+		Parent = frame,
+		Text = info.Icon,
+		Size = layout.IconSize,
+		Position = layout.IconPosition,
+		TextSize = 46,
+	})
 	Components.Label({
 		Parent = frame,
 		Text = info.Name,

@@ -499,7 +499,14 @@ function PlotService.Start()
 			local origin = model:FindFirstChild("Origin")
 			local items = model:FindFirstChild("Items")
 			local buttons = model:FindFirstChild("Buttons")
-			if origin and origin:IsA("BasePart") and items and items:IsA("Folder") and buttons and buttons:IsA("Folder") then
+			if
+				origin
+				and origin:IsA("BasePart")
+				and items
+				and items:IsA("Folder")
+				and buttons
+				and buttons:IsA("Folder")
+			then
 				local id = model:GetAttribute("PlotId")
 				table.insert(plots, {
 					Id = if type(id) == "number" then id else #plots + 1,
@@ -546,11 +553,8 @@ function PlotService.Start()
 			-- (set Max Players to the number of plots when publishing).
 			table.insert(waiting, player)
 			player:SetAttribute("WaitingForPlot", true)
-			Net.Event("Notify"):FireClient(
-				player,
-				"All factories are taken! You will get one as soon as somebody leaves.",
-				"info"
-			)
+			Net.Event("Notify")
+				:FireClient(player, "All factories are taken! You will get one as soon as somebody leaves.", "info")
 		end
 		player.CharacterAdded:Connect(function(character)
 			onCharacterAdded(player, character)
