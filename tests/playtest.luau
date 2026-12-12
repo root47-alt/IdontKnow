@@ -8993,6 +8993,62 @@ scenario("live_boards", function()
 	studioBoards("live_boards", false)
 end)
 
+-- Signs over the buy buttons and the collect pad hang on an upright point
+-- straight above the pad. In real Roblox a BillboardGui's StudsOffsetWorldSpace
+-- turns with the part it is on, and these pads are cylinders lying on their
+-- side: a world offset put the prices in the floor (seen in Studio).
+scenario("sign_points", function()
+	local game = start()
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	Runtime.Advance(8)
+	local function check(label: string, pad: any, gui: any, height: number)
+		local point = pad and pad:FindFirstChild("SignPoint")
+		local ok = point ~= nil and point:IsA("Attachment") and gui ~= nil and gui.Adornee == point
+		local world = if ok then pad.CFrame * point.CFrame else nil
+		local offset = if world then world.Position - pad.CFrame.Position else nil
+		ok = ok
+			and offset ~= nil
+			and math.abs(offset.X) < 0.01
+			and math.abs(offset.Z) < 0.01
+			and math.abs(offset.Y - height) < 0.01
+			and world.UpVector.Y > 0.999
+			and gui.StudsOffsetWorldSpace.Magnitude < 1e-6
+			and gui:FindFirstChild("Card") ~= nil
+		return ok, label
+	end
+	local bad: { string } = {}
+	local signs = 0
+	for _, plot in game.Workspace.Plots:GetChildren() do
+		local collect = plot:FindFirstChild("CollectPad", true)
+		local ok, label =
+			check(plot.Name .. " collect pad", collect, collect and collect:FindFirstChild("CollectGui"), 4.4)
+		signs += 1
+		if not ok then
+			table.insert(bad, label)
+		end
+		local buttons = plot:FindFirstChild("Buttons")
+		for _, button in if buttons then buttons:GetChildren() else {} do
+			local pad = button:FindFirstChild("Pad")
+			local okB, labelB = check(plot.Name .. " " .. button.Name, pad, pad and pad:FindFirstChild("Label"), 3.6)
+			signs += 1
+			if not okB then
+				table.insert(bad, labelB)
+			end
+		end
+	end
+	expect(signs >= 9, "there are signs to check (" .. signs .. ")")
+	expect(
+		#bad == 0,
+		"every sign hangs upright, straight above its pad, with no world offset and a dark card"
+			.. (if #bad > 0 then " (not: " .. table.concat(bad, ", ") .. ")" else "")
+	)
+	-- Alice's own plot has buy buttons: at least one turned plot is covered
+	-- by the collect pads, and her buttons by the button check.
+	expect(plotOf(alice):FindFirstChild("Buttons") ~= nil, "Alice's plot has its buy buttons")
+	noUnexpectedWarnings("sign_points")
+	report("sign_points")
+end)
+
 scenario("nostore", function()
 	-- A live server where DataStoreService itself is down: nobody may play on a
 	-- blank save that won't be kept (it would look like their progress was wiped).

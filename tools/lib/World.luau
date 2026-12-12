@@ -121,16 +121,36 @@ local function buildPlot(parent: any, i: number): any
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 	})
+	-- The sign hangs on an upright point straight above the pad: in Roblox a
+	-- BillboardGui's StudsOffsetWorldSpace turns with the part it is on, and
+	-- this pad is a cylinder lying on its side.
+	local signPoint = B.Instance.new("Attachment")
+	signPoint.Name = "SignPoint"
+	signPoint.CFrame = pad.CFrame:ToObjectSpace(B.CFrame.new(pad.CFrame.Position + Vector3.new(0, 4.4, 0)))
+	signPoint.Parent = pad
 	local gui = B.Instance.new("BillboardGui")
 	gui.Name = "CollectGui"
+	gui.Adornee = signPoint
 	gui.Size = UDim2.fromScale(9, 3.6)
-	gui.StudsOffsetWorldSpace = Vector3.new(0, 4.4, 0)
 	gui.MaxDistance = 90
 	gui.LightInfluence = 0
 	gui.Parent = pad
+	-- A dark card behind the words, readable over a bright floor.
+	local card = B.Instance.new("Frame")
+	card.Name = "Card"
+	card.BackgroundColor3 = B.Color3.fromRGB(24, 26, 36)
+	card.BackgroundTransparency = 0.25
+	card.BorderSizePixel = 0
+	card.Size = UDim2.fromScale(1, 1)
+	card.ZIndex = 1
+	local corner = B.Instance.new("UICorner")
+	corner.CornerRadius = B.UDim.new(0.25, 0)
+	corner.Parent = card
+	card.Parent = gui
 	local title = B.Instance.new("TextLabel")
 	title.Name = "Title"
 	title.BackgroundTransparency = 1
+	title.ZIndex = 2
 	title.Size = UDim2.fromScale(1, 0.45)
 	title.FontFace = B.FONT
 	title.TextScaled = true
@@ -141,6 +161,7 @@ local function buildPlot(parent: any, i: number): any
 	local amount = B.Instance.new("TextLabel")
 	amount.Name = "Amount"
 	amount.BackgroundTransparency = 1
+	amount.ZIndex = 2
 	amount.Position = UDim2.fromScale(0, 0.45)
 	amount.Size = UDim2.fromScale(1, 0.55)
 	amount.FontFace = B.FONT

@@ -58,6 +58,9 @@ local STANDING_SECONDS = 0.75
 local STANDING_SLACK = 1.5
 
 local BUTTON_COLOR = Color3.fromRGB(80, 230, 120)
+-- How high a button's sign hangs above its pad, and the card behind its words.
+local SIGN_HEIGHT = 3.6
+local SIGN_CARD_COLOR = Color3.fromRGB(24, 26, 36)
 local BUTTON_RIM = Color3.fromRGB(40, 44, 60)
 local FREE_TEXT = "FREE"
 
@@ -269,18 +272,40 @@ local function makeButton(plot: Plot, item: Catalog.Item, price: number)
 	anchor.Name = "GuideTarget"
 	anchor.Parent = pad
 
+	-- The sign hangs on an upright point straight above the pad. (In Roblox a
+	-- BillboardGui's StudsOffsetWorldSpace turns with the part it is on: on
+	-- this disc, a cylinder lying on its side, it put the price in the floor.)
+	local signPoint = Instance.new("Attachment")
+	signPoint.Name = "SignPoint"
+	signPoint.CFrame = pad.CFrame:ToObjectSpace(CFrame.new(pad.CFrame.Position + Vector3.new(0, SIGN_HEIGHT, 0)))
+	signPoint.Parent = pad
+
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "Label"
-	gui.Adornee = pad
+	gui.Adornee = signPoint
 	gui.Size = UDim2.fromScale(9, 3.2)
-	gui.StudsOffsetWorldSpace = Vector3.new(0, 3.6, 0)
 	gui.MaxDistance = 70
 	gui.LightInfluence = 0
 	gui.Parent = pad
 
+	-- A dark card behind the words: light text alone is hard to read over the
+	-- bright factory floor.
+	local card = Instance.new("Frame")
+	card.Name = "Card"
+	card.BackgroundColor3 = SIGN_CARD_COLOR
+	card.BackgroundTransparency = 0.25
+	card.BorderSizePixel = 0
+	card.Size = UDim2.fromScale(1, 1)
+	card.ZIndex = 1
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.25, 0)
+	corner.Parent = card
+	card.Parent = gui
+
 	local nameLabel = Instance.new("TextLabel")
 	nameLabel.Name = "ItemName"
 	nameLabel.BackgroundTransparency = 1
+	nameLabel.ZIndex = 2
 	nameLabel.Size = UDim2.fromScale(1, 0.5)
 	nameLabel.Font = Enum.Font.FredokaOne
 	nameLabel.TextScaled = true
@@ -292,6 +317,7 @@ local function makeButton(plot: Plot, item: Catalog.Item, price: number)
 	local priceLabel = Instance.new("TextLabel")
 	priceLabel.Name = "Price"
 	priceLabel.BackgroundTransparency = 1
+	priceLabel.ZIndex = 2
 	priceLabel.Position = UDim2.fromScale(0, 0.5)
 	priceLabel.Size = UDim2.fromScale(1, 0.5)
 	priceLabel.Font = Enum.Font.FredokaOne

@@ -342,7 +342,7 @@ doesn't run on the machine I work on. Every build:
   The look checks run on the map and on every plot as players see it: not
   owned, new, fully built, and plot 1 after each purchase. Buy buttons, which
   the server makes while the game runs, are not covered);
-- runs 59 **simulated playtests**. The real game scripts run on a stand-in for
+- runs 60 **simulated playtests**. The real game scripts run on a stand-in for
   the Roblox engine, with servers, players, button clicks, network delay,
   failing or unavailable DataStores (outages, a save lost while loading,
   server shutdowns with saves still being written, players hopping to another
