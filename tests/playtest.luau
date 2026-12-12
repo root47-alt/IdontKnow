@@ -2105,6 +2105,20 @@ scenario("progression", function()
 		return alice:GetAttribute("OwnsEverything") == true
 	end, 60 * 60)
 	expect(reached, "every item, including the Slime Rocket, can be bought at Rebirth 3")
+	-- With nothing left to buy, the next rebirth is all there is to aim for:
+	-- the rebirth bar shows, though she is far from 80% of its price.
+	Runtime.Advance(0.5)
+	local nextPrice = alice:GetAttribute("RebirthPrice")
+	expect(
+		cash(alice) < nextPrice * 0.8
+			and gui(alice).HUD.Top.RebirthProgress.Visible
+			and menuButton(alice, "Rebirth").Caption.Text == "Rebirth",
+		string.format(
+			"owning everything, she sees the rebirth bar with $%d of the $%d a rebirth costs",
+			cash(alice),
+			nextPrice
+		)
+	)
 	expect(
 		hasItem(alice, "SlimeRocket") and hasItem(alice, "GoldStatue") and hasItem(alice, "C_Upgrader2"),
 		"late items are built"
@@ -9124,6 +9138,17 @@ scenario("join_camera", function()
 	arrives(alice, "Alice, after a respawn,")
 	local bob = Runtime.AddPlayer({ Name = "Bob", Client = true })
 	arrives(bob, "Bob, new on plot 2,")
+	-- Somebody who joins a full server waits in the hub, and is moved to a
+	-- plot when one frees up: the camera turns then.
+	local others = {}
+	for i = 1, 6 do
+		table.insert(others, Runtime.AddPlayer({ Name = "Player" .. i }))
+	end
+	local carol = Runtime.AddPlayer({ Name = "Carol", Client = true })
+	Runtime.Advance(12) -- (longer than the camera waits for her to reach a plot)
+	expect(carol:GetAttribute("PlotId") == nil, "(Carol waits for a plot: all 8 are taken)")
+	Runtime.RemovePlayer(others[1])
+	arrives(carol, "Carol, given a plot after waiting,")
 	noUnexpectedWarnings("join_camera")
 	report("join_camera")
 end)
