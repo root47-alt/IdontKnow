@@ -312,7 +312,7 @@ local function onRebirth(player: Player): (boolean, string)
 	if not ok or not result then
 		return false, reason or "You can't rebirth yet."
 	end
-	Analytics.Rebirthed(player, data, wallet, result.StartCash)
+	Analytics.Rebirthed(player, data, wallet, result.StartCash, result.PlaySeconds)
 	PlotService.Rebuild(player, data)
 	TycoonService.Refresh(player)
 	updateNameTag(player)

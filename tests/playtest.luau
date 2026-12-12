@@ -1121,6 +1121,28 @@ scenario("first_minute", function()
 	)
 	Runtime.RemovePlayer(alice)
 	Runtime.Advance(3)
+	-- The funnel reaches Roblox in step order, even though Alice bought two
+	-- machines with her daily reward before she collected anything: Roblox
+	-- would otherwise count "Collected cash" as done at her first purchase.
+	local function funnelInOrder(player: any): (boolean, string)
+		local last, ok = 0, true
+		for _, e in analyticsFor(player, "LogOnboardingFunnelStepEvent") do
+			ok = ok and e.Args[1] > last
+			last = e.Args[1]
+		end
+		return ok and last >= 5, funnelOf(player)
+	end
+	local aliceBoughtFirst = false
+	for _, e in analyticsFor(alice, "LogEconomyEvent") do
+		if e.Args[5] == "Shop" then
+			aliceBoughtFirst = true
+		elseif e.Args[6] == "Collect" then
+			break
+		end
+	end
+	local aliceOrdered, aliceFunnel = funnelInOrder(alice)
+	expect(aliceBoughtFirst, "(Alice paid for a machine before she first collected)")
+	expect(aliceOrdered, "analytics: her funnel steps still arrive in order, up to the upgrader: " .. aliceFunnel)
 	-- (Simulated clients share one world: Alice's beam would still be there.)
 	local oldBeam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
 	if oldBeam then
@@ -1137,6 +1159,8 @@ scenario("first_minute", function()
 	expect(#beaRun.Backwards == 0 and #beaRun.PadForNothing == 0, "nor sent to the pad for nothing, or back and forth")
 	Runtime.RemovePlayer(bea)
 	Runtime.Advance(3)
+	local beaOrdered, beaFunnel = funnelInOrder(bea)
+	expect(beaOrdered, "analytics: Bea's funnel steps arrive in order too: " .. beaFunnel)
 	oldBeam = Runtime.Game().Workspace.Terrain:FindFirstChild("GuideBeam")
 	if oldBeam then
 		oldBeam:Destroy()
@@ -1621,6 +1645,12 @@ scenario("orders", function()
 		danaFlows["+Gameplay/Order"] == danaFull and table.concat(customEventsOf(dana, "OrderClaimed"), ", ") == "Order 5 = 1",
 		string.format("analytics: the order and its top-up are reported, the claim once (%s)", tostring(danaFlows["+Gameplay/Order"]))
 	)
+	local _, danaEarned, danaSpent = cashFlowsOf(dana)
+	local danaSaved = savedData(2101).Data.Cash
+	expect(
+		math.abs(danaEarned - danaSpent - danaSaved) < 1,
+		string.format("analytics: every dollar of hers adds up, top-up included (%d in, %d out, %d saved)", danaEarned, danaSpent, danaSaved)
+	)
 	noUnexpectedWarnings("orders")
 	report("orders")
 end)
@@ -1750,9 +1780,15 @@ scenario("progression", function()
 	local minutesOk = #rebirths == 3
 	for i, text in rebirths do
 		local value = tonumber(string.match(text, "^Rebirth " .. i .. " = (%d+)$"))
-		minutesOk = minutesOk and value ~= nil and math.abs(value - played[i]) <= 1
+		-- The minutes that rebirth took: since the one before it.
+		local took = played[i] - (played[i - 1] or 0)
+		minutesOk = minutesOk and value ~= nil and math.abs(value - took) <= 1
 	end
-	expect(minutesOk, "each rebirth is reported with its level and the minutes played: " .. table.concat(rebirths, ", "))
+	expect(minutesOk, "each rebirth is reported with its level and the minutes it took: " .. table.concat(rebirths, ", "))
+	expect(
+		#played == 3 and played[3] - played[1] > 3,
+		string.format("(the later rebirths took minutes of their own: %.1f, %.1f, %.1f)", played[1], played[2], played[3])
+	)
 	noUnexpectedWarnings("progression")
 	report("progression")
 end)
@@ -2154,6 +2190,23 @@ scenario("lab", function()
 	Runtime.Advance(2)
 	local shopAfter = cashFlowsOf(again)["-Shop/A_Dropper2"] or 0
 	expect(shopAfter - shopBefore == 25, "the dearer dropper is reported at the price she paid ($" .. tostring(shopAfter - shopBefore) .. ")")
+	-- A rebirth takes all the cash: it reports none left, and the Head Start
+	-- cash that follows it is reported after it, as cash that came in.
+	local rebirthSinks, rebirthLeft, headStart = 0, 0, 0
+	for _, e in analyticsFor(again, "LogEconomyEvent") do
+		local flowType, amount, balance, transaction, sku = e.Args[1], e.Args[3], e.Args[4], e.Args[5], e.Args[6]
+		if transaction == "Rebirth" then
+			rebirthSinks += 1
+			rebirthLeft += balance
+		elseif sku == "HeadStart" and flowType == "Source" then
+			headStart += amount
+		end
+	end
+	expect(headStart > 0, "(Zoe's Head Start cash is reported: $" .. headStart .. ")")
+	expect(
+		rebirthSinks > 0 and rebirthLeft == 0,
+		string.format("analytics: a rebirth reports no cash left after it, Head Start or not (%d left over %d reports)", rebirthLeft, rebirthSinks)
+	)
 	noUnexpectedWarnings("lab")
 	report("lab")
 end)
@@ -4737,6 +4790,16 @@ scenario("rewards", function()
 		vicSave and vicSave.Data.BadgesOwed and vicSave.Data.BadgesOwed.FullFactory == true and not hasBadge(4205, TEST_IDS.FullFactory),
 		"a badge Roblox could not award is noted in the save"
 	)
+	-- Vic's cash: what his save started with and his daily reward came in,
+	-- the rebirth took all of it, and nothing from before the rebirth was
+	-- reported as cash afterwards.
+	local vicFlows, vicEarned, vicSpent = cashFlowsOf(vic)
+	expect(
+		math.abs(Logic.RebirthPrice(0) + vicEarned - vicSpent - vicSave.Data.Cash) < 1
+			and (vicFlows["+TimedReward/DailyReward"] or 0) > 0
+			and vicFlows["-Rebirth/Rebirth"] == Logic.RebirthPrice(0) + vicFlows["+TimedReward/DailyReward"],
+		string.format("analytics: every dollar of Vic's adds up through the rebirth (%d in, %d out, %d saved)", vicEarned, vicSpent, vicSave.Data.Cash)
+	)
 	Runtime.BadgeErrors[TEST_IDS.FullFactory] = nil
 	local vicBack = Runtime.AddPlayer({ Name = "Vic", UserId = 4205 })
 	Runtime.Advance(5)
@@ -4770,6 +4833,16 @@ scenario("rewards", function()
 		"each badge that could not be awarded is reported once"
 	)
 	noUnexpectedWarnings("rewards", { "Could not award badge Millionaire", "Could not award badge FullFactory", "Could not check pass" })
+	-- Uma's daily reward and its top-up are reported as one source, and her
+	-- cash adds up.
+	Runtime.RemovePlayer(uma)
+	Runtime.Advance(3)
+	local umaFlows, umaEarned, umaSpent = cashFlowsOf(uma)
+	local umaSaved = savedData(4204).Data.Cash
+	expect(
+		umaFlows["+TimedReward/DailyReward"] == umaFull and math.abs(umaEarned - umaSpent - umaSaved) < 1,
+		string.format("analytics: Uma's reward is reported with its top-up, and every dollar adds up (%d in, %d out, %d saved)", umaEarned, umaSpent, umaSaved)
+	)
 	report("rewards")
 end)
 
@@ -6997,6 +7070,118 @@ scenario("save_carried_hop", function()
 	expect(#Runtime.Kicks == 0, "nobody was kicked")
 	noUnexpectedWarnings("save_carried_hop", { "Save for", "Load attempt", "Could not save", "Leaderboard" })
 	report("save_carried_hop")
+end)
+
+scenario("top_ups_early_load", function()
+	-- A save that is ready before MarketService has started asking Roblox
+	-- about the player's passes (handlers run in no set order, and a load
+	-- need not wait). Top-ups owed from the last visit must not be settled as
+	-- "pass not owned" just because nobody has asked yet.
+	start({ TestIds = true })
+	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
+	local stores = Runtime.DataStores.Stores
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	Runtime.AddPlayer({ Name = "Bob", UserId = 9302 }) -- keeps the server alive
+	for _, reversed in { false, true } do
+		local userId = if reversed then 9312 else 9311
+		local name = if reversed then "handlers reversed" else "handlers in order"
+		Runtime.PassOutageUntil = math.huge
+		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true }
+		stores[SAVE_STORE]["Player_" .. userId] = { Data = { Cash = 0, Owned = SMALL_FACTORY } }
+		local pia = Runtime.AddPlayer({ Name = "Pia", UserId = userId })
+		Runtime.Advance(40, 0.5) -- the pass checks give up waiting
+		local claimed = Runtime.Await(function()
+			return Runtime.Game().ReplicatedStorage.Remotes.ClaimDaily.OnServerInvoke(pia)
+		end, 5)
+		local owed = #DataService.Get(pia).PendingTopUps
+		local paid = cash(pia)
+		expect(claimed == true and owed >= 1 and paid > 0, name .. ": (a daily reward paid during the pass outage is owed a top-up)")
+		Runtime.RemovePlayer(pia)
+		Runtime.Advance(5)
+		expect(#savedData(userId).Data.PendingTopUps == owed, name .. ": (it is in her save)")
+		-- The DataStore answers at once: her save is loaded inside the
+		-- PlayerAdded handler that asked for it.
+		Runtime.DataStores.Latency = 0
+		Runtime.ReverseHandlers = reversed
+		pia = Runtime.AddPlayer({ Name = "Pia", UserId = userId })
+		Runtime.ReverseHandlers = false
+		expect(pia:GetAttribute("DataLoaded") == true, name .. ": (her save loaded without waiting)")
+		Runtime.DataStores.Latency = 0.15
+		Runtime.Advance(2)
+		local data = DataService.Get(pia)
+		expect(data ~= nil and #data.PendingTopUps == owed, name .. ": the owed top-up is still there after the rejoin")
+		Runtime.PassOutageUntil = 0
+		Runtime.AdvanceUntil(function()
+			return pia:GetAttribute("Pass_DoubleCash") == true
+		end, 120, 0.5)
+		Runtime.Advance(3)
+		expect(
+			notified(pia, "for your daily reward") == 1 and cash(pia) > paid and #DataService.Get(pia).PendingTopUps == 0,
+			string.format("%s: it is paid once Roblox says she owns 2x Cash ($%d, then $%d)", name, paid, cash(pia))
+		)
+		Runtime.RemovePlayer(pia)
+		Runtime.Advance(5)
+	end
+	report("top_ups_early_load")
+end)
+
+scenario("referral_queue_leave", function()
+	-- Rewards wait in the referral store for an inviter who was offline. They
+	-- are taken out when the inviter joins: if the inviter has left again by
+	-- the time the store answers, they must go back, not vanish.
+	start()
+	local stores = Runtime.DataStores.Stores
+	local QUEUE = "SlimeFactory_Referrals_v1/global"
+	stores[QUEUE] = stores[QUEUE] or {}
+	stores[SAVE_STORE] = stores[SAVE_STORE] or {}
+	Runtime.AddPlayer({ Name = "Bob", UserId = 9702 }) -- keeps the server alive
+	local function visit(userId: number, stay: number): any
+		local ivy = Runtime.AddPlayer({ Name = "Ivy", UserId = userId })
+		Runtime.AdvanceUntil(function()
+			return ivy:GetAttribute("DataLoaded") == true
+		end, 10, 0.05)
+		Runtime.Advance(stay, 0.05)
+		Runtime.RemovePlayer(ivy)
+		Runtime.Advance(8)
+		return ivy
+	end
+	local function late(player: any): number
+		local count = 0
+		for _, e in Runtime.AnalyticsLog do
+			if e.UserId == player.UserId and e.Phase == "Gone" then
+				count += 1
+			end
+		end
+		return count
+	end
+	for i, stay in { 5, 0.25, 0.05 } do
+		local userId = 9710 + i
+		stores[QUEUE]["Inviter_" .. userId] = 2
+		stores[SAVE_STORE]["Player_" .. userId] = { Data = { Cash = 100, Stats = { Joins = 4 } } }
+		local ivy = visit(userId, stay)
+		local saved = savedData(userId).Data
+		local queued = stores[QUEUE]["Inviter_" .. userId] or 0
+		expect(
+			saved.Referral.Rewards + queued == 2,
+			string.format("leaving %.2f s after loading loses no reward (%d saved, %d still waiting)", stay, saved.Referral.Rewards, queued)
+		)
+		expect(
+			saved.BoostSeconds > 0 == (saved.Referral.Rewards > 0),
+			"a reward counted in the save came with its boost"
+		)
+		expect(late(ivy) == 0, "nothing is reported for a player who has already left")
+		if queued > 0 then
+			-- What went back is paid on the next visit.
+			visit(userId, 5)
+			saved = savedData(userId).Data
+			expect(
+				saved.Referral.Rewards == 2 and (stores[QUEUE]["Inviter_" .. userId] or 0) == 0 and saved.BoostSeconds > 0,
+				"rewards put back in the queue are paid on the next visit"
+			)
+		end
+	end
+	noUnexpectedWarnings("referral_queue_leave")
+	report("referral_queue_leave")
 end)
 
 scenario("nostore", function()

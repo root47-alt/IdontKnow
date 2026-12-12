@@ -1145,17 +1145,25 @@ function MarketService.Start()
 		thankFor(player, key, true)
 	end)
 
-	-- What a previous visit left owed. (The passes are being checked by now:
-	-- that starts the moment the player joins.)
+	-- The pass checks start the moment the player joins, or when their save
+	-- loads if that comes first (handlers run in no set order, and a load
+	-- need not wait): whichever it is, once for each player.
+	local function startPassChecks(player: Player)
+		if not unknownPasses[player] and player.Parent == Players then
+			checkPasses(player)
+		end
+	end
+	-- What a previous visit left owed. The checks must have started first:
+	-- a pass nobody has asked Roblox about would count as "not owned", and
+	-- everything owed for it would be dropped.
 	DataService.OnLoaded(function(player, data)
+		task.spawn(startPassChecks, player)
 		restoreTopUps(player, data)
 	end)
 
-	Players.PlayerAdded:Connect(function(player)
-		checkPasses(player)
-	end)
+	Players.PlayerAdded:Connect(startPassChecks)
 	for _, player in Players:GetPlayers() do
-		task.spawn(checkPasses, player)
+		task.spawn(startPassChecks, player)
 	end
 	-- A prompt still open when the player leaves never reports back. An "owned"
 	-- answer held for it counts as owned before, so a player who owned the pass

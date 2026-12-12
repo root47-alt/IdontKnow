@@ -23,6 +23,9 @@ export type Stats = {
 	Joins: number,
 	ItemsBought: number,
 	RobuxSpent: number,
+	-- PlayTime at the player's latest rebirth (0 before the first), so the
+	-- time each rebirth took can be told apart from the total.
+	RebirthAt: number,
 }
 
 export type PendingTopUp = {
@@ -69,6 +72,9 @@ export type PlayerData = {
 	-- The onboarding funnel steps reported to Roblox's analytics, one bit
 	-- each (see Analytics), so each is reported once, whatever the visit.
 	Funnel: number,
+	-- Funnel steps the player has reached that wait for an earlier step to
+	-- be reported first (see Analytics).
+	FunnelHeld: number,
 	-- Rewards paid before Roblox said whether the player owns some game
 	-- passes that would make them bigger (see MarketService.TopUpLater). Kept
 	-- in the save so the difference is still paid if the player leaves first.
@@ -125,6 +131,7 @@ export type RewardSize = {
 export type RebirthResult = {
 	Goo: number, -- Goo for the Slime Lab
 	StartCash: number, -- cash from the Head Start upgrade
+	PlaySeconds: number, -- play time since the previous rebirth (or the first join)
 	Kept: number, -- decorations kept by the Slime-proof Decor upgrade
 }
 
@@ -141,8 +148,13 @@ export type Reward = {
 local DATA_VERSION = 1
 -- More rebirths than anyone can reach: a damaged save is cut down to it.
 local MAX_REBIRTHS = 10_000
+-- The same for Slime Lab upgrades with no top level (MaxLevel = 0): past
+-- this a damaged save could make income or an upgrade's cost infinite.
+local MAX_UPGRADE_LEVEL = 1_000
 
 local Logic = {}
+
+Logic.MAX_UPGRADE_LEVEL = MAX_UPGRADE_LEVEL
 
 Logic.DATA_VERSION = DATA_VERSION
 Logic.SETTING_KEYS = { "Music", "Sounds", "Guide" }
@@ -183,10 +195,11 @@ function Logic.NewData(now: number): PlayerData
 		Receipts = {},
 		StarterPack = false,
 		Settings = { Music = true, Sounds = true, Guide = true },
-		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0 },
+		Stats = { PlayTime = 0, Joins = 0, ItemsBought = 0, RobuxSpent = 0, RebirthAt = 0 },
 		Goo = 0,
 		Upgrades = {},
 		Funnel = 0,
+		FunnelHeld = 0,
 		PendingTopUps = {},
 		LastFactory = {},
 		BadgesOwed = {},
@@ -277,11 +290,13 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 	num("BoostSeconds", 0)
 	num("AdReadyAt", 0)
 	num("Funnel", 0)
+	num("FunnelHeld", 0)
 	num("Goo", 0)
 	data.Goo = math.floor(data.Goo)
 	data.Rebirths = math.min(math.floor(data.Rebirths), MAX_REBIRTHS)
 	data.DailyStreak = math.floor(data.DailyStreak)
 	data.Funnel = math.floor(data.Funnel)
+	data.FunnelHeld = math.floor(data.FunnelHeld)
 
 	if type(raw.Owned) == "table" then
 		for id, owned in raw.Owned do
@@ -332,17 +347,18 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 			local level = raw.Upgrades[key]
 			if isFiniteNumber(level) and level >= 1 then
 				level = math.floor(level)
-				data.Upgrades[key] = if info.MaxLevel > 0 then math.min(level, info.MaxLevel) else level
+				data.Upgrades[key] = math.min(level, if info.MaxLevel > 0 then info.MaxLevel else MAX_UPGRADE_LEVEL)
 			end
 		end
 	end
 	if type(raw.Stats) == "table" then
-		for _, key in { "PlayTime", "Joins", "ItemsBought", "RobuxSpent" } do
+		for _, key in { "PlayTime", "Joins", "ItemsBought", "RobuxSpent", "RebirthAt" } do
 			local v = raw.Stats[key]
 			if isFiniteNumber(v) then
 				(data.Stats :: any)[key] = math.max(0, v)
 			end
 		end
+		data.Stats.RebirthAt = math.min(data.Stats.RebirthAt, data.Stats.PlayTime)
 	end
 	if type(raw.PendingTopUps) == "table" then
 		-- (ipairs: a list with a hole in it ends there.)
@@ -363,7 +379,7 @@ function Logic.Reconcile(raw: any, now: number): PlayerData
 			referral.By = math.floor(by)
 		end
 		if isFiniteNumber(rewards) and rewards > 0 then
-			referral.Rewards = math.floor(rewards)
+			referral.Rewards = math.min(math.floor(rewards), Config.Referral.MaxRewards)
 		end
 		referral.Welcomed = raw.Referral.Welcomed == true
 		referral.Credited = raw.Referral.Credited == true
@@ -558,7 +574,7 @@ function Logic.TryBuyUpgrade(data: PlayerData, key: any): (boolean, string?)
 		return false, "That upgrade does not exist."
 	end
 	local level = Logic.UpgradeLevel(data, key)
-	if info.MaxLevel > 0 and level >= info.MaxLevel then
+	if level >= (if info.MaxLevel > 0 then info.MaxLevel else MAX_UPGRADE_LEVEL) then
 		return false, "That upgrade is at its top level!"
 	end
 	local cost = Logic.UpgradeCost(key, level)
@@ -839,8 +855,10 @@ function Logic.Rebirth(data: PlayerData): (boolean, string?, RebirthResult?)
 	local result: RebirthResult = {
 		Goo = Logic.RebirthGoo(data),
 		StartCash = Logic.HeadStartCash(data),
+		PlaySeconds = math.max(0, data.Stats.PlayTime - data.Stats.RebirthAt),
 		Kept = 0,
 	}
+	data.Stats.RebirthAt = data.Stats.PlayTime
 	local owned = Catalog.DefaultOwned()
 	for _, id in Logic.KeptDecor(data) do
 		owned[id] = true

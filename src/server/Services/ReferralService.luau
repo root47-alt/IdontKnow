@@ -114,6 +114,28 @@ local function takeQueued(userId: number): number
 	return if done then taken else 0
 end
 
+-- Puts back rewards that were taken from the queue but could not be paid
+-- (the player left while the store was answering): they wait for next time.
+local function returnQueued(userId: number, count: number)
+	local queue = getStore()
+	if not queue then
+		return
+	end
+	for try = 1, STORE_TRIES do
+		local ok = pcall(function()
+			queue:UpdateAsync(keyFor(userId), function(old: any): any
+				local waiting = if type(old) == "number" and old == old and old > 0 then old else 0
+				return math.min(Config.Referral.MaxRewards, waiting + count)
+			end)
+		end)
+		if ok then
+			return
+		end
+		task.wait(2 * try)
+	end
+	warn("[ReferralService] Could not put " .. count .. " referral reward(s) back in the queue for " .. userId)
+end
+
 local function payInviter(inviter: Player, data: PlayerData, count: number, friend: string?)
 	local paid = Logic.PayReferrals(data, count)
 	if paid <= 0 then
@@ -196,8 +218,15 @@ local function onDataLoaded(player: Player, data: PlayerData)
 			return
 		end
 		local count = takeQueued(player.UserId)
-		if count > 0 and DataService.Get(player) == data then
+		if count <= 0 then
+			return
+		end
+		-- Only a live session's save is sure to be written again. (No waiting
+		-- between this check and the payment.)
+		if player.Parent == Players and DataService.Get(player) == data then
 			payInviter(player, data, count, nil)
+		else
+			returnQueued(player.UserId, count)
 		end
 	end)
 

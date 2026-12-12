@@ -10,7 +10,8 @@
 	  first rebirth. Roblox counts each step once for each player.
 	* Economy: every way cash comes in (income, rewards, codes, cash packs) and
 	  goes out (items, rebirths), as the currency "Cash".
-	* Custom events: rebirths (with the play time each took), Slime Lab
+	* Custom events: rebirths (with the minutes of play since the rebirth
+	  before, or since the first visit for Rebirth 1), Slime Lab
 	  upgrades, daily rewards, free gifts, codes, referral rewards and Factory
 	  Orders claimed. (Goo, the Lab's currency, is not cash and is not reported
 	  as one.)
@@ -143,15 +144,31 @@ end
 -- Reports a funnel step for a player who started the funnel as a new player
 -- (step 1), once: Roblox only counts the first, but every one counts toward
 -- the limit. (data.Funnel keeps which were reported, from visit to visit.)
+--
+-- Roblox marks every earlier step as done when a later one arrives. A new
+-- player can buy machines with their first daily reward before they ever
+-- collect, so a purchase step would hide whether they learned to collect.
+-- Steps after "Collected cash" therefore wait (in data.FunnelHeld, which is
+-- saved) until that step has been reported, then go in order. A rebirth
+-- reports everything that still waits: the funnel ends there.
 local function step(player: Player, data: PlayerData, index: number)
 	local bit = bit32.lshift(1, index - 1)
-	if bit32.btest(data.Funnel, bit) or (index ~= JOINED and not bit32.btest(data.Funnel, 1)) then
+	if bit32.btest(bit32.bor(data.Funnel, data.FunnelHeld), bit) or (index ~= JOINED and not bit32.btest(data.Funnel, 1)) then
 		return
 	end
-	data.Funnel = bit32.bor(data.Funnel, bit)
-	sendSoon(player, function()
-		AnalyticsService:LogOnboardingFunnelStepEvent(player, index, STEPS[index])
-	end)
+	data.FunnelHeld = bit32.bor(data.FunnelHeld, bit)
+	local collected = bit32.btest(bit32.bor(data.Funnel, data.FunnelHeld), bit32.lshift(1, COLLECTED - 1))
+	local finished = bit32.btest(data.FunnelHeld, bit32.lshift(1, REBIRTHED - 1))
+	for i = 1, #STEPS do
+		local held = bit32.lshift(1, i - 1)
+		if bit32.btest(data.FunnelHeld, held) and (i <= COLLECTED or collected or finished) then
+			data.FunnelHeld = bit32.band(data.FunnelHeld, bit32.bnot(held))
+			data.Funnel = bit32.bor(data.Funnel, held)
+			sendSoon(player, function()
+				AnalyticsService:LogOnboardingFunnelStepEvent(player, i, STEPS[i])
+			end)
+		end
+	end
 end
 
 local function event(player: Player, name: string, value: number, field: string)
@@ -160,7 +177,9 @@ local function event(player: Player, name: string, value: number, field: string)
 	end)
 end
 
-local function flow(player: Player, data: PlayerData, source: boolean, transaction: Transaction, sku: string, amount: number)
+-- `balance`: the player's cash right after this flow, when data.Cash has
+-- moved on since (a rebirth's Head Start cash follows its sink at once).
+local function flow(player: Player, data: PlayerData, source: boolean, transaction: Transaction, sku: string, amount: number, balance: number?)
 	if not (amount > 0 and amount < math.huge) then
 		return
 	end
@@ -173,7 +192,7 @@ local function flow(player: Player, data: PlayerData, source: boolean, transacti
 	end
 	changes += 1
 	entry.Amount += amount
-	entry.Balance = data.Cash
+	entry.Balance = balance or data.Cash
 	entry.Order = changes
 end
 
@@ -272,15 +291,18 @@ function Analytics.Updated(player: Player, data: PlayerData)
 end
 
 -- The player rebirthed, which took all their cash (`wallet`); `startCash`
--- is what the Head Start upgrade then gave them.
-function Analytics.Rebirthed(player: Player, data: PlayerData, wallet: number, startCash: number)
-	flow(player, data, false, "Rebirth", "Rebirth", wallet)
+-- is what the Head Start upgrade then gave them (already in data.Cash), and
+-- `playSeconds` the play time since their previous rebirth.
+function Analytics.Rebirthed(player: Player, data: PlayerData, wallet: number, startCash: number, playSeconds: number)
+	-- The rebirth left nothing; the Head Start cash came after it.
+	flow(player, data, false, "Rebirth", "Rebirth", wallet, math.max(0, data.Cash - startCash))
 	flow(player, data, true, "Gameplay", "HeadStart", startCash)
 	if data.Rebirths == 1 then
 		step(player, data, REBIRTHED)
 	end
-	-- The play time it took, in minutes: the dashboard averages it by level.
-	event(player, "Rebirth", math.floor(data.Stats.PlayTime / 60 + 0.5), label("Rebirth", data.Rebirths, 20))
+	-- The minutes of play this rebirth took (since the one before, or since
+	-- the first visit): the dashboard averages it by level.
+	event(player, "Rebirth", math.floor(playSeconds / 60 + 0.5), label("Rebirth", data.Rebirths, 20))
 end
 
 -- The player bought a level of a Slime Lab upgrade (with Goo, not cash).

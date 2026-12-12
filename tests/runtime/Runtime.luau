@@ -1843,7 +1843,12 @@ end
 
 local function dataRequest(): ()
 	DataStores.Requests += 1
-	taskLib.wait(DataStores.Latency)
+	-- (Latency 0: the request answers at once, without yielding. Roblox never
+	-- does, but it shows what happens when a load finishes before the other
+	-- PlayerAdded handlers have run.)
+	if DataStores.Latency > 0 then
+		taskLib.wait(DataStores.Latency)
+	end
 	if DataStores.FailNext > 0 then
 		DataStores.FailNext -= 1
 		error(DataStores.FailMessage, 0)

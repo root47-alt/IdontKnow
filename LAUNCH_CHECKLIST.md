@@ -238,19 +238,24 @@ game is published and people play; the charts can take a day to fill in.
   step: joined, built a dropper, collected cash, bought an item, bought an
   upgrader, opened conveyor 2, could afford a rebirth, rebirthed (on any
   visit: a player who comes back carries on from the step they reached).
-  Where the numbers drop most is the step to make easier.
+  The steps always arrive in this order: a new player who buys machines with
+  their first daily reward is only counted for those once they have also
+  collected cash. Where the numbers drop most is the step to make easier.
 - **Economy**: where the cash comes from (factory income, daily rewards, free
-  gifts, codes, cash packs and the Starter Pack, video ads) and where it goes (each machine,
-  rebirths).
-- **Explore** (custom events): rebirths (with the minutes played to reach each
-  level), Slime Lab upgrades bought (`LabUpgrade`, with the level reached),
+  gifts, codes, cash packs and the Starter Pack, video ads, Factory Orders as
+  `Order` and `DailyOrder`, and the Slime Lab's Head Start as `HeadStart`)
+  and where it goes (each machine, rebirths).
+- **Explore** (custom events): rebirths (`Rebirth`: the minutes of play that
+  rebirth took, counted from the rebirth before it, or from the first visit
+  for Rebirth 1), Factory Orders claimed (`OrderClaimed`), Slime Lab upgrades
+  bought (`LabUpgrade`, with the level reached),
   daily reward streak days, free gifts opened, codes redeemed and referral
   rewards paid (to the invited player and to the inviter).
 
 If people leave in the first few minutes, make early machines cheaper
 (`Shared → Catalog`). If they stop before the first rebirth, lower
 `Config.Economy.RebirthBasePrice`. If later rebirths take much longer than
-20 minutes (the `Rebirth` event shows the minutes played), lower
+20 minutes (the `Rebirth` event shows the minutes each one took), lower
 `Config.Economy.RebirthPriceStep` a little (it makes rebirths and machines
 cost more from the 5th rebirth on) or make Richer Slime cheaper in
 `Config.Lab`, and check with `lune run tests/pacing.luau`. Change one thing

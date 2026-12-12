@@ -463,6 +463,60 @@ test("Rebirth", function()
 	eq(d.Goo, Config.Lab.GooBase)
 end)
 
+test("Rebirth tells how long it took, counted from the rebirth before", function()
+	local d = Logic.NewData(0)
+	d.Stats.PlayTime = 1200
+	d.Cash = Logic.RebirthPrice(0)
+	local _, _, first = Logic.Rebirth(d)
+	eq(first.PlaySeconds, 1200, "the first counts from the first visit")
+	eq(d.Stats.RebirthAt, 1200)
+	d.Stats.PlayTime = 2100
+	d.Cash = Logic.RebirthPrice(1)
+	local _, _, second = Logic.Rebirth(d)
+	eq(second.PlaySeconds, 900, "later ones from the rebirth before")
+	eq(d.Stats.RebirthAt, 2100)
+	-- A damaged save can't make it negative or put it in the future.
+	local r = Logic.Reconcile({ Stats = { PlayTime = 100, RebirthAt = 5000 } }, 1)
+	eq(r.Stats.RebirthAt, 100)
+	eq(Logic.Reconcile({ Stats = { PlayTime = 100, RebirthAt = "x" } }, 1).Stats.RebirthAt, 0)
+	eq(Logic.Reconcile({ Stats = { PlayTime = 100 } }, 1).Stats.RebirthAt, 0)
+end)
+
+test("Reconcile caps what would make income or prices infinite", function()
+	for _, huge in { 5000, 2 ^ 53, 1e18, 1e308 } do
+		local d = Logic.Reconcile({
+			Rebirths = huge,
+			Upgrades = { CashBoost = huge, GooBoost = huge, DropperSpeed = huge, HeadStart = huge, KeepDecor = huge },
+			Referral = { Rewards = huge },
+			FunnelHeld = 6.5,
+			Owned = { A_Dropper1 = true, A_Upgrader1 = true },
+		}, 1)
+		truthy(d.Rebirths <= 10000)
+		eq(d.Upgrades.CashBoost, Logic.MAX_UPGRADE_LEVEL, "an upgrade with no top level is capped")
+		for key, info in Config.Lab.Upgrades do
+			if info.MaxLevel > 0 then
+				eq(d.Upgrades[key], info.MaxLevel)
+			end
+			local cost = Logic.UpgradeCost(key, d.Upgrades[key])
+			truthy(cost == cost and cost < math.huge, key .. "'s next level has a finite cost")
+		end
+		eq(d.Referral.Rewards, Config.Referral.MaxRewards)
+		eq(d.FunnelHeld, 6)
+		local ctx = Logic.NewContext()
+		ctx.DoubleCash, ctx.VIP = true, true
+		local income = Logic.IncomePerSecond(d, ctx, true)
+		truthy(income == income and income > 0 and income < math.huge, "income stays finite")
+		local price = Logic.RebirthPrice(d.Rebirths)
+		truthy(price == price and price < math.huge, "the rebirth price stays finite")
+		local head = Logic.HeadStartCash(d)
+		truthy(head == head and head < math.huge)
+		-- The capped level can't be bought past.
+		d.Goo = math.huge
+		eq(Logic.TryBuyUpgrade(d, "CashBoost"), false)
+	end
+	eq(Logic.NewData(1).FunnelHeld, 0)
+end)
+
 test("Rebirth and machine prices: set for the first rebirths, then growing together", function()
 	local econ = Config.Economy
 	eq(Logic.RebirthPrice(0), econ.RebirthBasePrice)
