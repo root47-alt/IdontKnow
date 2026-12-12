@@ -9094,6 +9094,40 @@ scenario("sign_points", function()
 	report("sign_points")
 end)
 
+-- A new character appears in the hub, on a spawn pad that faces -Z, and is
+-- moved to the plot a moment later. Roblox's camera keeps looking the way the
+-- pad faced, which on plot 1 is out of the gate (seen in Studio): the client
+-- turns it into the factory once, and leaves it alone after that.
+scenario("join_camera", function()
+	local game = start()
+	Runtime.CameraFollowsPlayer = false -- (the stand-in's camera would hide what the game does)
+	local camera = game.Workspace.CurrentCamera
+	local function arrives(player: any, what: string)
+		camera.CFrame = roblox.CFrame.new(0, 10, 0)
+		Runtime.Advance(3)
+		local spawnPad = plotOf(player):FindFirstChild("Spawn").CFrame
+		local view = camera.CFrame
+		expect(
+			view.LookVector:Dot(spawnPad.LookVector) > 0.95
+				and (view.Position - spawnPad.Position).Magnitude < 16
+				and camera.CameraType == Enum.CameraType.Custom,
+			what .. " looks into the factory"
+		)
+	end
+	local alice = Runtime.AddPlayer({ Name = "Alice", Client = true })
+	arrives(alice, "Alice, new on plot 1,")
+	local own = roblox.Vector3.new(1, 2, 3)
+	camera.CFrame = roblox.CFrame.new(own)
+	Runtime.Advance(12)
+	expect(camera.CFrame.Position == own, "and the camera is hers from then on")
+	alice:LoadCharacter()
+	arrives(alice, "Alice, after a respawn,")
+	local bob = Runtime.AddPlayer({ Name = "Bob", Client = true })
+	arrives(bob, "Bob, new on plot 2,")
+	noUnexpectedWarnings("join_camera")
+	report("join_camera")
+end)
+
 scenario("nostore", function()
 	-- A live server where DataStoreService itself is down: nobody may play on a
 	-- blank save that won't be kept (it would look like their progress was wiped).

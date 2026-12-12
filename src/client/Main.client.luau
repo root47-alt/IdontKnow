@@ -8,6 +8,7 @@ end
 local Controllers = script.Parent:WaitForChild("Controllers")
 
 local order = {
+	"JoinCamera",
 	"Sound",
 	"Notify",
 	"Hud",
