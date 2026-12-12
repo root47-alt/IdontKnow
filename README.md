@@ -62,6 +62,13 @@ and this project folder on your computer). It creates the 5 passes and 5
 products below on Roblox, with their names, descriptions and suggested prices,
 and writes their IDs into `src/shared/Config.luau`:
 
+0. Get Lune once (it's one small program, free): download
+   [lune-0.11.2-windows-x86_64.zip](https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-windows-x86_64.zip)
+   (on a Mac, `lune-0.11.2-macos-aarch64.zip` from the
+   [same release](https://github.com/lune-org/lune/releases/tag/v0.11.2)),
+   and put the `lune.exe` (or `lune`) from it in the project folder. In
+   PowerShell, a program in the current folder is run as `.\lune.exe`, so
+   type `.\lune.exe run ...` where the commands below say `lune run ...`.
 1. Publish the game once (see above), then make an API key at
    <https://create.roblox.com/dashboard/credentials>. Give it these four
    permissions, for this experience only: `game-pass:read`, `game-pass:write`,

@@ -9,3 +9,7 @@ sourcemap.json
 .DS_Store
 Thumbs.db
 /.cache/
+# Lune or Rojo copied into the project folder to run the tools
+/lune.exe
+/lune
+/rojo.exe

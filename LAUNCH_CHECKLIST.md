@@ -96,6 +96,10 @@ allowance) and lets Roblox translate everything else.
       the game itself sells it once per player.
       There are two ways:
   - **Fast path, one command** (needs Lune and the project folder):
+    0. Get Lune once: download
+       [lune-0.11.2-windows-x86_64.zip](https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-windows-x86_64.zip)
+       and put `lune.exe` from it in the project folder (in PowerShell,
+       run it as `.\lune.exe run ...`).
     1. Make an API key at <https://create.roblox.com/dashboard/credentials>
        with `game-pass:read`, `game-pass:write`, `developer-product:read`
        and `developer-product:write`, limited to this experience.
@@ -106,8 +110,9 @@ allowance) and lets Roblox translate everything else.
        bash: `export ROBLOX_API_KEY="paste-the-key-here"`), then run
        `lune run tools/create_store_items.luau YOUR_UNIVERSE_ID`. Add
        `--dry-run` first to see what it would do.
-    4. Rebuild the place with Rojo (`tools/build.sh`), or paste the
-       `Id = …,` lines the tool prints into Studio's Config. Publish again.
+    4. Paste the `Id = …,` lines the tool prints into Studio's
+       **ReplicatedStorage → Shared → Config** (or, if you have Rojo,
+       rebuild the place with `tools/build.sh`). Publish again.
 
     Running it twice is safe: items that already exist are reused. You can
     delete the API key afterwards.
