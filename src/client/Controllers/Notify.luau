@@ -262,14 +262,16 @@ function Notify.Announce(text: string)
 	fadeOutAndDestroy(frame, 5)
 end
 
-function Notify.CashPopup(amount: number)
+-- `quiet`: a smaller pop-up, for cash that keeps coming in while the player
+-- stands on the collect pad.
+function Notify.CashPopup(amount: number, quiet: boolean?)
 	local label = Components.Label({
 		Parent = screen,
 		Text = "+" .. Format.Money(amount),
 		Size = UDim2.fromOffset(400, 80),
 		Position = UDim2.fromScale(0.5, 0.62),
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		TextSize = 64,
+		TextSize = if quiet then 36 else 64,
 		Color = Theme.Colors.Money,
 		ZIndex = 30,
 	})
@@ -519,9 +521,12 @@ function Notify.Start()
 	Net.Event("Announce").OnClientEvent:Connect(function(text: string)
 		Notify.Announce(text)
 	end)
-	Net.Event("CashPopup").OnClientEvent:Connect(function(amount: number)
-		Sound.Play("Collect")
-		Notify.CashPopup(amount)
+	Net.Event("CashPopup").OnClientEvent:Connect(function(amount: number, quiet: boolean?)
+		-- (No coin sound for the quiet ones: they repeat every few seconds.)
+		if quiet ~= true then
+			Sound.Play("Collect")
+		end
+		Notify.CashPopup(amount, quiet == true)
 	end)
 	-- The Night Shift line shows at most once a visit.
 	local nightShiftOffered = false

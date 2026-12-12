@@ -33,7 +33,8 @@ local PlotService = {}
 
 -- Set by TycoonService.
 PlotService.OnButtonTouched = nil :: ((player: Player, itemId: string) -> ())?
-PlotService.OnCollectTouched = nil :: ((player: Player) -> ())?
+-- `standing`: not a fresh touch, the player is still on the pad.
+PlotService.OnCollectTouched = nil :: ((player: Player, standing: boolean) -> ())?
 -- The player is still standing on a buy button they touched earlier (called
 -- every STANDING_SECONDS): buys it if they can afford it by now.
 PlotService.OnButtonStanding = nil :: ((player: Player, itemId: string) -> ())?
@@ -52,6 +53,9 @@ local wrongPlotNotice: { [Player]: number } = {}
 local COLLECT = ""
 local standing: { [Player]: { [BasePart]: string } } = {}
 local STANDING_SECONDS = 0.75
+-- How far past the pad's edge the middle of the character may be (a foot on
+-- the pad puts the body's middle about this far out).
+local STANDING_SLACK = 1.5
 
 local BUTTON_COLOR = Color3.fromRGB(80, 230, 120)
 local BUTTON_RIM = Color3.fromRGB(40, 44, 60)
@@ -116,16 +120,25 @@ local function onPad(player: Player, pad: BasePart): boolean
 	if not pad:IsDescendantOf(workspace) then
 		return false
 	end
-	-- The pad's box in world space (pads can be turned: a round pad is a
-	-- cylinder lying on its side).
-	local cf, size = pad.CFrame, pad.Size
-	local right, up, look = cf.RightVector, cf.UpVector, cf.LookVector
-	local halfX = (math.abs(right.X) * size.X + math.abs(up.X) * size.Y + math.abs(look.X) * size.Z) / 2
-	local halfY = (math.abs(right.Y) * size.X + math.abs(up.Y) * size.Y + math.abs(look.Y) * size.Z) / 2
-	local halfZ = (math.abs(right.Z) * size.X + math.abs(up.Z) * size.Y + math.abs(look.Z) * size.Z) / 2
-	local offset = root.CFrame.Position - cf.Position
-	local slack = 1.5
-	return math.abs(offset.X) <= halfX + slack and math.abs(offset.Z) <= halfZ + slack and offset.Y >= 0 and offset.Y <= halfY + 9
+	-- Measured in the pad's own space, as a circle: the pads are flat discs
+	-- (cylinders whose X axis points up), on plots that are turned, so a box
+	-- along the world's axes would reach far past the disc's edge.
+	local p = pad.CFrame:PointToObjectSpace(root.CFrame.Position)
+	local size = pad.Size
+	local height, across, along, thick = p.X, p.Y, p.Z, size.X
+	local radius = math.min(size.Y, size.Z) / 2
+	if math.abs(pad.CFrame.UpVector.Y) > math.abs(pad.CFrame.RightVector.Y) then
+		-- (A pad that was not rolled over: its Y axis points up.)
+		height, across, thick = p.Y, p.X, size.Y
+		radius = math.min(size.X, size.Z) / 2
+		if pad.CFrame.UpVector.Y < 0 then
+			height = -height
+		end
+	elseif pad.CFrame.RightVector.Y < 0 then
+		height = -height
+	end
+	local reach = radius + STANDING_SLACK
+	return across * across + along * along <= reach * reach and height >= 0 and height <= thick / 2 + 9
 end
 
 local function standOn(player: Player, pad: BasePart, what: string)
@@ -151,7 +164,7 @@ local function checkStanding()
 			elseif what == COLLECT then
 				local callback = PlotService.OnCollectTouched
 				if callback and debounce(player, "Collect", 0.5) then
-					callback(player)
+					callback(player, true)
 				end
 			else
 				local callback = PlotService.OnButtonStanding
@@ -521,7 +534,7 @@ function PlotService.Start()
 				end
 				local callback = PlotService.OnCollectTouched
 				if callback then
-					callback(player)
+					callback(player, false)
 				end
 			end)
 		end

@@ -284,7 +284,17 @@ local function onButtonStanding(player: Player, itemId: string)
 	end
 end
 
-local function onCollectTouched(player: Player)
+-- Cash collected while standing on the pad and not shown yet, and when the
+-- last small pop-up for it went out. A player who stays on the pad collects
+-- about once a second: a big pop-up and a coin sound each time would be a
+-- lot, so those collects are added up and shown now and then, quietly.
+local QUIET_POPUP_SECONDS = 4
+local quietCash: { [Player]: number } = {}
+local quietShownAt: { [Player]: number } = {}
+
+-- `standing`: the player is still on the pad (see PlotService), as opposed
+-- to stepping onto it.
+local function onCollectTouched(player: Player, standing: boolean)
 	local data = DataService.Get(player)
 	if not data then
 		return
@@ -297,8 +307,29 @@ local function onCollectTouched(player: Player)
 			onCollected(player, data, false)
 		end
 	end
+	if standing then
+		local waiting = (quietCash[player] or 0) + amount
+		local shownAt = quietShownAt[player] or os.clock()
+		quietShownAt[player] = shownAt
+		if waiting >= 1 and os.clock() - shownAt >= QUIET_POPUP_SECONDS then
+			-- (true: a small pop-up, without the coin sound)
+			Net.Event("CashPopup"):FireClient(player, waiting, true)
+			waiting = 0
+			quietShownAt[player] = os.clock()
+		end
+		quietCash[player] = waiting
+		if amount >= 1 then
+			TycoonService.Refresh(player)
+		end
+		return
+	end
+	-- A fresh step onto the pad: the big pop-up, with anything that was
+	-- still waiting to be shown.
+	local shown = amount + (quietCash[player] or 0)
+	quietCash[player] = nil
+	quietShownAt[player] = os.clock()
 	if amount >= 1 then
-		Net.Event("CashPopup"):FireClient(player, amount)
+		Net.Event("CashPopup"):FireClient(player, shown)
 		TycoonService.Refresh(player)
 	end
 end
@@ -452,6 +483,8 @@ function TycoonService.Start()
 			passes[player] = nil
 			lastError[player] = nil
 			lastRemote[player] = nil
+			quietCash[player] = nil
+			quietShownAt[player] = nil
 		end)
 	end)
 

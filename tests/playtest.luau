@@ -7495,10 +7495,19 @@ scenario("standing_still", function()
 	start()
 	local DataService = Runtime.Require(Runtime.Game().ServerScriptService.Server.Services.DataService)
 	local remotes = Runtime.Game().ReplicatedStorage.Remotes
-	local ada = Runtime.AddPlayer({ Name = "Ada" })
+	local ada = Runtime.AddPlayer({ Name = "Ada", Client = true })
 	Runtime.Advance(5)
 	touchButton(ada, "A_Dropper1")
 	local pad = plotOf(ada).CollectPad
+	local function coinSounds(): number
+		local count = 0
+		for _, name in Runtime.SoundsPlayed do
+			if name == "Collect" then
+				count += 1
+			end
+		end
+		return count
+	end
 	local function bank(): number
 		return plotOf(ada):GetAttribute("Bank") or 0
 	end
@@ -7510,18 +7519,55 @@ scenario("standing_still", function()
 	Runtime.Advance(10)
 	expect(once > 0 and cash(ada) == once and bank() > 5, "a touch in passing collects once: cash then waits on the pad")
 
-	-- Standing on the pad keeps collecting.
+	-- Standing on the pad keeps collecting, quietly: stepping on gives the
+	-- big pop-up and the coin sound, then the cash that keeps coming in is
+	-- added up and shown small every few seconds, without the sound.
+	local popupsBefore, soundsBefore = #remotesTo(ada, "CashPopup"), coinSounds()
 	Runtime.Touch(pad, ada, false, true)
 	Runtime.Advance(10)
 	local standing = cash(ada)
 	expect(standing > once + 8 and bank() < 2, string.format("a player who stays on the pad keeps collecting ($%d, then $%d)", once, standing))
-	expect(#remotesTo(ada, "CashPopup") >= 5, "with the cash popups that go with it")
+	local popups = remotesTo(ada, "CashPopup")
+	local loud, quiet, shown = 0, 0, 0
+	for i = popupsBefore + 1, #popups do
+		if popups[i].Args[2] == true then
+			quiet += 1
+		else
+			loud += 1
+		end
+		shown += popups[i].Args[1]
+	end
+	local gained = standing - once
+	expect(coinSounds() > 0, "(the coin sound plays for a collect)")
+	expect(
+		loud == 1 and quiet >= 1 and quiet <= 3,
+		string.format("stepping on shows one big pop-up, and standing a small one every few seconds (%d big, %d small in 10 s)", loud, quiet)
+	)
+	expect(coinSounds() == soundsBefore + 1, "the coin sound plays once, for the step onto the pad (" .. (coinSounds() - soundsBefore) .. ")")
+	expect(
+		shown <= gained + 0.01 and gained - shown < 5,
+		string.format("the small pop-ups add up what came in between them ($%d shown of $%d)", shown, gained)
+	)
+	local labels = 0
+	for _, d in gui(ada):GetDescendants() do
+		if d:IsA("TextLabel") and d.TextSize == 36 and string.sub(d.Text, 1, 2) == "+$" then
+			labels += 1
+		end
+	end
+	Runtime.Advance(4.2)
+	local small = false
+	for _, d in gui(ada):GetDescendants() do
+		small = small or (d:IsA("TextLabel") and string.sub(d.Text, 1, 2) == "+$" and d.TextSize < 64)
+	end
+	expect(small or labels > 0, "the standing pop-up is drawn smaller than the usual one")
 	-- A dead character collects nothing.
 	local humanoid = ada.Character:FindFirstChildOfClass("Humanoid")
 	local health = humanoid.Health
 	humanoid.Health = 0
+	Runtime.Advance(1)
+	local atDeath = cash(ada)
 	Runtime.Advance(5)
-	expect(cash(ada) == standing, "but not while the character is dead")
+	expect(cash(ada) == atDeath, "but not while the character is dead")
 	humanoid.Health = health
 	Runtime.Advance(2)
 	-- Walking off stops it.
@@ -7572,6 +7618,67 @@ scenario("standing_still", function()
 	)
 	Runtime.Advance(5)
 	expect(notified(ben, "Not enough cash") == errors and #Runtime.Kicks == 0, "with no more error messages")
+
+	-- "On the button" means on its disc, on every plot: Ben's factory stands
+	-- square to the map, Cy's is turned 45 degrees. A step of 4.5 studs off
+	-- the button's middle (2 studs past its edge) is off it, whichever way.
+	touchButton(cy, "A_Dropper1")
+	expect(ben:GetAttribute("PlotId") == 1 and cy:GetAttribute("PlotId") == 2, "(Ben has a square plot, Cy a turned one)")
+	local function dearest(player: any): any
+		local best = nil
+		for _, b in plotOf(player).Buttons:GetChildren() do
+			local p = b:GetAttribute("Price")
+			if p > cash(player) and (best == nil or p < best:GetAttribute("Price")) then
+				best = b
+			end
+		end
+		return best
+	end
+	local function afford(player: any, amount: number)
+		local data = DataService.Get(player)
+		data.Cash = amount
+		Runtime.Advance(3)
+	end
+	for _, case in { { ben, "a square plot" }, { cy, "a turned plot" } } do
+		local player, where = case[1], case[2]
+		for _, step in { roblox.Vector3.new(3.2, 0, 3.2), roblox.Vector3.new(4.5, 0, 0), roblox.Vector3.new(0, 0, -4.5), roblox.Vector3.new(-3.2, 0, 3.2) } do
+			DataService.Get(player).Cash = 0
+			Runtime.Advance(1)
+			local target = dearest(player)
+			local id, cost = target.Name, target:GetAttribute("Price")
+			local middle = target.Pad.CFrame.Position
+			Runtime.Touch(target.Pad, player, false, true)
+			Runtime.Advance(1.5)
+			player.Character:PivotTo(roblox.CFrame.new(middle + roblox.Vector3.new(0, 3, 0) + step))
+			Runtime.Advance(1)
+			afford(player, cost + 50)
+			expect(
+				not hasItem(player, id) and DataService.Get(player).Cash == cost + 50,
+				string.format("on %s, a player who stepped %.1f studs off a button doesn't get it bought behind their back (%s)", where, step.Magnitude, id)
+			)
+		end
+		-- Still on the disc, near its edge: that does count.
+		DataService.Get(player).Cash = 0
+		Runtime.Advance(1)
+		local target = dearest(player)
+		local id, cost = target.Name, target:GetAttribute("Price")
+		local middle = target.Pad.CFrame.Position
+		Runtime.Touch(target.Pad, player, false, true)
+		player.Character:PivotTo(roblox.CFrame.new(middle + roblox.Vector3.new(1.4, 3, 1.4)))
+		Runtime.Advance(1.5)
+		afford(player, cost + 50)
+		expect(hasItem(player, id) and DataService.Get(player).Cash == 50, "on " .. where .. ", a player still on the button's disc does get it (" .. id .. ")")
+	end
+	-- The collect pad is a disc too: 5.5 studs from its middle is off it.
+	local cyPad = plotOf(cy).CollectPad
+	DataService.Get(cy).Cash = 0
+	Runtime.Touch(cyPad, cy, false, true)
+	Runtime.Advance(3)
+	cy.Character:PivotTo(roblox.CFrame.new(cyPad.CFrame.Position + roblox.Vector3.new(3.9, 3, 3.9)))
+	Runtime.Advance(2)
+	local cyLeft = DataService.Get(cy).Cash
+	Runtime.Advance(8)
+	expect(DataService.Get(cy).Cash == cyLeft, "a player who stepped off the turned plot's collect pad stops collecting")
 	noUnexpectedWarnings("standing_still")
 	report("standing_still")
 end)

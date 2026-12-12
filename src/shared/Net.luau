@@ -13,7 +13,7 @@ local Net = {}
 
 Net.Events = {
 	"Notify", -- server -> client: (text: string, kind: string, translate: boolean)
-	"CashPopup", -- server -> client: (amount: number)
+	"CashPopup", -- server -> client: (amount: number, quiet: boolean?)
 	"ItemBuilt", -- server -> client: (itemId: string)
 	"Rebirthed", -- server -> all: (player: Player, rebirths: number)
 	"OfflineEarnings", -- server -> client: (amount: number, seconds: number, withNightShift: number?)
