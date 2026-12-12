@@ -1587,12 +1587,10 @@ scenario("orders", function()
 	-- the reward is topped up once it can, announced and reported.
 	Runtime.PassOutageUntil = math.huge
 	Runtime.OwnedPasses[2101] = { [TEST_IDS.DoubleCash] = true }
-	local owned = {}
-	for _, item in Runtime.Require(game.ReplicatedStorage.Shared.Catalog).Items do
-		if item.MinRebirth == 0 then
-			owned[item.Id] = true
-		end
-	end
+	-- (Her factory is small: an order's cash is seconds of income, at most a
+	-- sliver of the next rebirth, and a big factory is at that limit with
+	-- or without the pass.)
+	local owned = { A_Dropper1 = true, A_Dropper2 = true, A_Upgrader1 = true, A_Dropper3 = true, A_Dropper4 = true }
 	local order5 = Orders.Chain[5].Reward
 	Runtime.DataStores.Stores[SAVE_STORE]["Player_2101"] =
 		{ Data = { Cash = 0, TotalEarned = 600, Owned = owned, Orders = { Index = 5 } } }
@@ -1609,7 +1607,8 @@ scenario("orders", function()
 		return dana:GetAttribute("Pass_DoubleCash") == true
 	end, 120)
 	Runtime.Advance(1)
-	local danaFull = Logic.IncomeReward(dana:GetAttribute("Income") or 0, order5.IncomeMinutes, order5.Minimum)
+	local danaSize = { IncomeMinutes = order5.IncomeMinutes, Minimum = order5.Minimum, CapShare = Orders.CASH_CAP_SHARE }
+	local danaFull = Logic.ReturnReward(danaSize, dana:GetAttribute("Income") or 0, 0)
 	expect(
 		danaFull > danaPaid and cash(dana) == danaFull,
 		string.format("an order's cash is topped up for a pass Roblox confirms later (%d, then %d, expected %d)", danaPaid, cash(dana), danaFull)
@@ -2347,7 +2346,9 @@ scenario("monetization", function()
 	expect(notified(carol, "Roblox is slow") == 1, "the player is told passes they own may take a moment")
 	local baseIncome = carol:GetAttribute("Income") or 0
 	local packMinutes = Config.Products.CashSmall.IncomeMinutes
-	local packBase = math.floor(baseIncome * packMinutes * 60)
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local smallPack = Config.Products.CashSmall
+	local packBase = Logic.CashPackAmount(smallPack, baseIncome, 0)
 	expect(
 		baseIncome > 0 and cash(carol) - cashBefore == packBase,
 		string.format("the pack is paid once, at the income confirmed so far (paid %d at %.2f/s)", cash(carol) - cashBefore, baseIncome)
@@ -2387,7 +2388,7 @@ scenario("monetization", function()
 	expect(notified(carol, "pass is on") == 2, "and she is told about each")
 	local income = carol:GetAttribute("Income") or 0
 	expect(
-		income == 2 * baseIncome and cash(carol) - cashBefore == math.floor(income * packMinutes * 60) + math.floor(income * dailyMinutes * 60),
+		income == 2 * baseIncome and cash(carol) - cashBefore == Logic.CashPackAmount(smallPack, income, 0) + math.floor(income * dailyMinutes * 60),
 		string.format("the pack and the daily reward are topped up to the 2x Cash rate (%d)", cash(carol) - cashBefore)
 	)
 	local away = DataService.GetLoadedAt(carol) - DataService.GetLastSeenAtLoad(carol)
@@ -2413,7 +2414,6 @@ scenario("monetization", function()
 	store["Player_2006"] = { Data = { Cash = 0, Owned = { A_Dropper1 = true } } }
 	local frank = Runtime.AddPlayer({ Name = "Frank", UserId = 2006 })
 	-- Kate can afford a rebirth, and does one while her cash pack waits.
-	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
 	store["Player_2011"] = {
 		Data = { Cash = Logic.RebirthPrice(2), Rebirths = 2, Owned = { A_Dropper1 = true }, LastSeen = now - 3600 },
 	}
@@ -2489,10 +2489,11 @@ scenario("monetization", function()
 	Runtime.AdvanceUntil(function()
 		return katePack.Done
 	end, 30)
-	local packMin = Config.Products.CashSmall.Minimum
-	local kateWorth = math.max(math.floor(kateIncome * packMinutes * 60), packMin)
+	-- (She had 2 rebirths when she bought it; after the third the same pack
+	-- would be worth more.)
+	local kateWorth = Logic.CashPackAmount(smallPack, kateIncome, 2)
 	expect(
-		granted(katePack) and kateWorth > packMin and cash(kate) == kateWorth,
+		granted(katePack) and kateWorth < Logic.CashPackAmount(smallPack, kate:GetAttribute("Income") or 0, 3) and cash(kate) == kateWorth,
 		string.format("a cash pack is worth the factory as it was when bought, even after a rebirth while it waited (%d)", cash(kate))
 	)
 	Runtime.Advance(1)
@@ -2563,7 +2564,7 @@ scenario("monetization", function()
 	Runtime.Advance(3)
 	local jillSave = savedData(2010)
 	local jillBank = jillSave and jillSave.Data.Bank or 0
-	local vipOffline = math.floor(1.2 * 3600 * Config.Offline.FreeRate)
+	local vipOffline = math.floor(Config.Economy.VipMultiplier * 3600 * Config.Offline.FreeRate)
 	expect(
 		jillBank >= vipOffline and jillBank <= vipOffline + 15,
 		string.format("a player who leaves first gets offline earnings with the passes confirmed so far (%d, expected about %d)", jillBank, vipOffline)
@@ -2864,7 +2865,7 @@ scenario("monetization", function()
 	local carolFlows = cashFlowsOf(carol)
 	expect(
 		bobFlows["+TimedReward/DailyReward"] == bobDaily + bobTopUp
-			and carolFlows["+IAP/CashSmall"] == math.floor(2 * baseIncome * packMinutes * 60)
+			and carolFlows["+IAP/CashSmall"] == Logic.CashPackAmount(Config.Products.CashSmall, 2 * baseIncome, 0)
 			and carolFlows["+TimedReward/DailyReward"] == math.floor(2 * baseIncome * dailyMinutes * 60),
 		string.format(
 			"analytics: rewards and cash packs topped up later are reported with the top-up (%s, %s, %s)",
@@ -2937,12 +2938,12 @@ scenario("fake_pass_reports", function()
 	-- pass; Paige really buys 2x Cash. Nobody can tell them apart yet, so
 	-- both are trusted: the passes are on, but nobody else is told.
 	Runtime.PassOutageUntil = math.huge
-	store["Player_3002"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_3002"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true } } }
 	local cheat = Runtime.AddPlayer({ Name = "Cheat", UserId = 3002 })
 	-- (Paige and Rita have the same factory as Cheat. Rita really buys 2x Cash
 	-- too, but Roblox will be slow to show her purchase.)
-	store["Player_3006"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
-	store["Player_3008"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true } } }
+	store["Player_3006"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true } } }
+	store["Player_3008"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true } } }
 	local paige = Runtime.AddPlayer({ Name = "Paige", UserId = 3006 })
 	local rita = Runtime.AddPlayer({ Name = "Rita", UserId = 3008 })
 	Runtime.Advance(3)
@@ -2982,9 +2983,11 @@ scenario("fake_pass_reports", function()
 	end, 60)
 	Runtime.Advance(1)
 	-- (The faked Auto Collect puts a few seconds of income in his cash too.)
-	local vaultWorth = math.max(math.floor(baseIncome * Config.Products.CashLarge.IncomeMinutes * 60), Config.Products.CashLarge.Minimum)
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local vaultWorth = Logic.CashPackAmount(Config.Products.CashLarge, baseIncome, 10)
+	local vaultDouble = Logic.CashPackAmount(Config.Products.CashLarge, baseIncome * Config.Economy.DoubleCashMultiplier, 10)
 	expect(
-		baseIncome > 0 and vaultWorth > Config.Products.CashLarge.Minimum and cash(cheat) >= vaultWorth and cash(cheat) < vaultWorth * 1.05,
+		baseIncome > 0 and vaultDouble > vaultWorth * 1.9 and cash(cheat) >= vaultWorth and cash(cheat) < vaultWorth * 1.05,
 		string.format("a cash pack isn't made bigger by passes that are only trusted (%d, expected %d)", cash(cheat), vaultWorth)
 	)
 
@@ -2995,7 +2998,8 @@ scenario("fake_pass_reports", function()
 	Runtime.Advance(100)
 	expect(passesOn(cheat) == 0, string.format("passes switched on by a faked report are switched off when Roblox says they aren't owned (%d still on)", passesOn(cheat)))
 	expect(
-		(cheat:GetAttribute("Income") or 0) == baseIncome and cash(cheat) < vaultWorth * 1.05 and notified(cheat, "now that your passes are on") == 0,
+		-- (The Vault's own 2x boost is running; no pass adds to it.)
+		(cheat:GetAttribute("Income") or 0) == baseIncome * Config.Economy.BoostMultiplier and cash(cheat) < vaultWorth * 1.05 and notified(cheat, "now that your passes are on") == 0,
 		"and nothing is topped up for them"
 	)
 	expect(announcedBuying(cheat) == 0, "a faked purchase is never announced to the server")
@@ -3008,7 +3012,6 @@ scenario("fake_pass_reports", function()
 			and notified(paige, "so it is off for now") == 0,
 		"a real purchase made while Roblox was down stays on, and is announced once Roblox confirms it"
 	)
-	local vaultDouble = math.floor(baseIncome * Config.Economy.DoubleCashMultiplier * Config.Products.CashLarge.IncomeMinutes * 60)
 	expect(
 		cash(paige) == vaultDouble and notified(paige, "for your " .. Config.Products.CashLarge.Name) == 1,
 		string.format("a cash pack bought while her pass was only trusted is topped up to its 2x Cash value once Roblox confirms it (%d, expected %d)", cash(paige), vaultDouble)
@@ -3056,7 +3059,7 @@ scenario("fake_pass_reports", function()
 	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
 	local function awayCheat(name: string, userId: number): any
 		store["Player_" .. userId] = {
-			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 12 * 3600 },
+			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - 12 * 3600 },
 		}
 		local player = Runtime.AddPlayer({ Name = name, UserId = userId })
 		Runtime.Advance(3)
@@ -3101,7 +3104,7 @@ scenario("fake_pass_reports", function()
 		-- the faked Auto Collect moving it to his cash, are not at stake.)
 		local got = slySave.Bank + slySave.Cash
 		expect(
-			trusted == 5 and got >= fair and got <= fair + 1000,
+			trusted == 5 and got >= fair and got <= fair * 1.01,
 			string.format("[%s] a cheat who leaves before offline earnings are paid gets the no-pass amount (%d, fair %d)", order, got, fair)
 		)
 	end
@@ -3114,8 +3117,9 @@ scenario("fake_pass_reports", function()
 	Runtime.RemovePlayer(slyBack)
 	Runtime.Advance(3)
 	local slyAfter = savedData(3031).Data
+	-- (His factory earned for those 30 seconds; the passes would add far more.)
 	expect(
-		notified(slyBack, "for your offline earnings") == 0 and #slyAfter.PendingTopUps == 0 and slyAfter.Bank + slyAfter.Cash <= slyBefore + 1000,
+		notified(slyBack, "for your offline earnings") == 0 and #slyAfter.PendingTopUps == 0 and slyAfter.Bank + slyAfter.Cash <= slyBefore + 31 * baseIncome,
 		string.format("and nothing more on his next visit (%d, was %d)", slyAfter.Bank + slyAfter.Cash, slyBefore)
 	)
 
@@ -3202,7 +3206,6 @@ scenario("top_ups_kept", function()
 	local store = stores[SAVE_STORE]
 	local HOURS = 12
 	local nightSeconds = math.min(HOURS, Config.Offline.NightShiftMaxHours) * 3600
-	local vaultMinutes = Config.Products.CashLarge.IncomeMinutes
 
 	-- Olga owns 2x Cash and Night Shift. She comes back after 12 hours while
 	-- Roblox's pass check is down, buys a Vault of Cash, and leaves before
@@ -3210,7 +3213,7 @@ scenario("top_ups_kept", function()
 	Runtime.PassOutageUntil = math.huge
 	Runtime.OwnedPasses[3001] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 	local lastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
-	store["Player_3001"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = lastSeen } }
+	store["Player_3001"] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = lastSeen } }
 	local olga = Runtime.AddPlayer({ Name = "Olga", UserId = 3001 })
 	Runtime.Advance(3)
 	local vault = Runtime.Spawn(function()
@@ -3227,9 +3230,13 @@ scenario("top_ups_kept", function()
 		return vault.Done and #remotesTo(olga, "OfflineEarnings") > 0
 	end, 60)
 	Runtime.Advance(2)
-	local income = olga:GetAttribute("Income") or 0
-	local vaultPaid = math.floor(income * vaultMinutes * 60)
-	local vaultOwed = math.floor(income * Config.Economy.DoubleCashMultiplier * vaultMinutes * 60)
+	-- (The Vault's 2x boost is running by now; rewards are sized without it.)
+	local income = (olga:GetAttribute("Income") or 0) / Config.Economy.BoostMultiplier
+	-- (Her Vault is between its two shares of the rebirth, where 2x Cash doubles it.)
+	-- (Her factory has a Slime Pump, which keeps paying into the bank while
+	-- she is in the game: the bank checks below allow 1% for that.)
+	local vaultPaid = Logic.CashPackAmount(Config.Products.CashLarge, income, 10)
+	local vaultOwed = Logic.CashPackAmount(Config.Products.CashLarge, income * Config.Economy.DoubleCashMultiplier, 10)
 	-- (Offline earnings are kept between two shares of the next rebirth's
 	-- price, so they are worked out with the game's own rule.)
 	local away = HOURS * 3600
@@ -3237,7 +3244,7 @@ scenario("top_ups_kept", function()
 	local offlineOwed = Logic.OfflineEarnings(1000, 1000 + away, income * Config.Economy.DoubleCashMultiplier, true, 10)
 	local offline = remotesTo(olga, "OfflineEarnings")
 	expect(
-		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and cash(olga) == vaultPaid and vaultPaid > Config.Products.CashLarge.Minimum,
+		vault.Results[2] == Enum.ProductPurchaseDecision.PurchaseGranted and cash(olga) == vaultPaid and vaultOwed > vaultPaid * 1.9,
 		string.format("(her Vault is paid without her passes: %d)", cash(olga))
 	)
 	expect(#offline == 1 and offline[1].Args[1] == offlinePaid, "(and so are her offline earnings)")
@@ -3278,7 +3285,7 @@ scenario("top_ups_kept", function()
 	expect(olga:GetAttribute("Pass_DoubleCash") == true and olga:GetAttribute("Pass_NightShift") == true, "(her passes are on)")
 	expect(cash(olga) == vaultOwed, string.format("her Vault is topped up to what it is worth with 2x Cash (%d, expected %d)", cash(olga), vaultOwed))
 	expect(
-		bank >= offlineOwed and bank <= offlineOwed + 1500,
+		bank >= offlineOwed and bank <= offlineOwed * 1.01,
 		string.format("her offline earnings are topped up to the Night Shift and 2x Cash rate (%d, expected %d)", bank, offlineOwed)
 	)
 	expect(
@@ -3308,7 +3315,7 @@ scenario("top_ups_kept", function()
 		Runtime.PassOutageUntil = math.huge
 		Runtime.OwnedPasses[userId] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 		local noraSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600
-		store["Player_" .. userId] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = noraSeen } }
+		store["Player_" .. userId] = { Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = noraSeen } }
 		local nora = Runtime.AddPlayer({ Name = "Nora" .. i, UserId = userId })
 		Runtime.Advance(6)
 		Runtime.ReverseHandlers = order == "reversed"
@@ -3324,7 +3331,7 @@ scenario("top_ups_kept", function()
 		local noraOwed = saved.PendingTopUps or {}
 		expect(
 			saved.Bank >= offlinePaid
-				and saved.Bank <= offlinePaid + 100
+				and saved.Bank <= offlinePaid * 1.01
 				and #remotesTo(nora, "OfflineEarnings") == 0
 				and #noraOwed == 1
 				and noraOwed[1].ToBank == true
@@ -3348,7 +3355,7 @@ scenario("top_ups_kept", function()
 		Runtime.Advance(5)
 		saved = savedData(userId).Data
 		expect(
-			#saved.PendingTopUps == 0 and saved.Bank >= offlineOwed and saved.Bank <= offlineOwed + 1500,
+			#saved.PendingTopUps == 0 and saved.Bank >= offlineOwed and saved.Bank <= offlineOwed * 1.01,
 			string.format("[%s] so the time away is paid in full with their passes (bank %d, expected %d)", order, saved.Bank, offlineOwed)
 		)
 	end
@@ -3360,7 +3367,7 @@ scenario("top_ups_kept", function()
 	Runtime.OwnedPasses[3021] = { [TEST_IDS.DoubleCash] = true, [TEST_IDS.NightShift] = true }
 	for _, userId in { 3021, 3022 } do
 		store["Player_" .. userId] = {
-			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600 },
+			Data = { Cash = 0, Rebirths = 10, Owned = { A_Dropper1 = true, SlimePump = true }, LastSeen = Runtime.Epoch + math.floor(Runtime.Now()) - HOURS * 3600 },
 		}
 	end
 	local pat = Runtime.AddPlayer({ Name = "Pat", UserId = 3021 })
@@ -3380,14 +3387,14 @@ scenario("top_ups_kept", function()
 	Runtime.Advance(5)
 	local patBank, quinBank = savedData(3021).Data.Bank, savedData(3022).Data.Bank
 	expect(
-		#patOffline == 1 and patOffline[1].Args[1] == offlineOwed and patBank >= 2 * offlineOwed and patBank <= 2 * offlineOwed + 1500,
+		#patOffline == 1 and patOffline[1].Args[1] == offlineOwed and patBank >= 2 * offlineOwed and patBank <= 2 * offlineOwed * 1.01,
 		string.format("an owner is paid for both times away with their passes (bank %d, expected %d)", patBank, 2 * offlineOwed)
 	)
 	expect(
 		#quinOffline == 1
 			and quinOffline[1].Args[1] == offlinePaid
 			and quinBank >= 2 * offlinePaid
-			and quinBank <= 2 * offlinePaid + 200
+			and quinBank <= 2 * offlinePaid * 1.01
 			and notified(quin, "for your offline earnings") == 0
 			and #savedData(3022).Data.PendingTopUps == 0,
 		string.format("a player with no passes is paid for both too, and nothing more (bank %d, expected %d)", quinBank, 2 * offlinePaid)
@@ -5360,7 +5367,7 @@ scenario("ads", function()
 	-- Ivy's factory makes money and her 2x boost is running. The window still
 	-- says exactly what the video pays: ten minutes of income, without the boost.
 	Runtime.AdAvailabilityFor[4009] = "IsAvailable"
-	store["Player_4009"] = { Data = { Cash = 0, Rebirths = 20, Owned = { A_Dropper1 = true }, BoostSeconds = 1200 } }
+	store["Player_4009"] = { Data = { Cash = 0, Rebirths = 20, Owned = { A_Dropper1 = true, SlimePump = true }, BoostSeconds = 1200 } }
 	local ivy = Runtime.AddPlayer({ Name = "Ivy", UserId = 4009, Client = true })
 	Runtime.Advance(55)
 	Runtime.Click(menuButton(ivy, "Video"))
@@ -5374,9 +5381,15 @@ scenario("ads", function()
 	Runtime.Advance(Runtime.AdSeconds + 3)
 	local ivyGained = cash(ivy) - ivyCash
 	local bucket = Config.Products[Config.Ads.Reward]
-	local ivyExpected = math.max(bucket.Minimum, math.floor(ivyIncome / Config.Economy.BoostMultiplier * bucket.IncomeMinutes * 60))
+	local Logic = Runtime.Require(Runtime.Game().ReplicatedStorage.Shared.Logic)
+	local ivyPrice = Logic.RebirthPrice(20)
+	local ivyExpected = Logic.CashPackAmount(bucket, ivyIncome / Config.Economy.BoostMultiplier, 20)
+	-- (Her pack is between its two shares of the rebirth, where the boost
+	-- would show if it counted.)
 	expect(
-		(ivy:GetAttribute("BoostSeconds") or 0) > 0 and ivyExpected > bucket.Minimum,
+		(ivy:GetAttribute("BoostSeconds") or 0) > 0
+			and ivyExpected > bucket.FloorShare * ivyPrice * 1.5
+			and ivyExpected < bucket.CapShare * ivyPrice / 2,
 		"(Ivy's factory makes money and her 2x boost is running: $" .. ivyIncome .. "/s)"
 	)
 	expect(
@@ -5792,13 +5805,15 @@ scenario("shop_offers", function()
 	niaData.BoostSeconds = 0
 	Runtime.Advance(2)
 
-	-- Buying the Starter Pack: cash, 30 minutes of 2x cash and the Founder tag.
+	-- Buying the Starter Pack: cash, an hour of 2x cash and the Founder tag.
+	-- (Nia has built nothing: its cash is its minimum.)
+	local starterCash = Config.Products.StarterPack.Minimum
 	local before = cash(nia)
 	expect(receipt(5001, TEST_IDS.StarterPack, "starter-1") == Enum.ProductPurchaseDecision.PurchaseGranted, "the Starter Pack is granted")
 	Runtime.Advance(1)
 	local pack = Config.Products.StarterPack
-	expect(cash(nia) - before == pack.Minimum and pack.Minimum >= 10000, "it pays its cash (" .. cash(nia) - before .. ")")
-	expect(math.abs(niaData.BoostSeconds - 30 * 60) < 5, "and 30 minutes of 2x cash")
+	expect(cash(nia) - before == starterCash and starterCash >= 10_000, "it pays its cash (" .. cash(nia) - before .. ")")
+	expect(math.abs(niaData.BoostSeconds - 60 * 60) < 5, "and an hour of 2x cash")
 	expect(niaData.StarterPack == true and nia:GetAttribute("Founder") == true, "and marks the player a Founder")
 	local tag = nia.Character and nia.Character:FindFirstChild("NameTag", true)
 	local tagInfo = tag and tag:FindFirstChild("Info")
@@ -5816,7 +5831,7 @@ scenario("shop_offers", function()
 	expect(receipt(5001, TEST_IDS.StarterPack, "starter-2") == Enum.ProductPurchaseDecision.PurchaseGranted, "a second payment is granted too")
 	Runtime.Advance(1)
 	expect(
-		cash(nia) - before == pack.Minimum and niaData.BoostSeconds - boostBefore > 30 * 60 - 5,
+		cash(nia) - before == starterCash and niaData.BoostSeconds - boostBefore > pack.BoostSeconds - 5,
 		"and gives its cash and boost again"
 	)
 	expect(notified(nia, "the Founder name tag") == 1 and niaData.StarterPack == true, "the tag is given once")
@@ -5824,7 +5839,7 @@ scenario("shop_offers", function()
 	Runtime.Advance(5)
 	local niaFlows, niaIn, niaOut = cashFlowsOf(nia)
 	expect(
-		niaFlows["+IAP/StarterPack"] == 2 * pack.Minimum and niaIn - niaOut == savedData(5001).Data.Cash,
+		niaFlows["+IAP/StarterPack"] == 2 * starterCash and niaIn - niaOut == savedData(5001).Data.Cash,
 		"analytics: the Starter Pack's cash is reported (" .. tostring(niaFlows["+IAP/StarterPack"]) .. ")"
 	)
 
@@ -5913,6 +5928,55 @@ scenario("shop_offers", function()
 	local raeSent = remotesTo(rae, "OfflineEarnings")[1]
 	expect(raeSent and raeSent.Args[1] > 0 and raeSent.Args[3] == nil, "nor a player Roblox hasn't said owns it or not")
 	Runtime.PassOutageUntil = 0
+
+	-- Right after a rebirth the factory is empty, and the shop is as good as
+	-- ever: cash packs are sized from the factory of the rebirth before, to
+	-- the price of the next rebirth. Sol has just rebirthed for the 3rd time.
+	local Catalog = Runtime.Require(game.ReplicatedStorage.Shared.Catalog)
+	local lastFactory = {}
+	for _, item in Catalog.Items do
+		if item.MinRebirth <= 2 then
+			lastFactory[item.Id] = true
+		end
+	end
+	store["Player_5006"] = {
+		Data = { Cash = 0, Rebirths = 3, LastFactory = lastFactory, LastSeen = now, Stats = { PlayTime = 7200 } },
+	}
+	local sol = Runtime.AddPlayer({ Name = "Sol", UserId = 5006, Client = true })
+	Runtime.Advance(8)
+	local solData = DataService.Get(sol) :: any
+	local nextPrice = Logic.RebirthPrice(3)
+	expect(
+		sol:GetAttribute("Income") == 0 and sol:GetAttribute("RewardIncome") == Logic.ReturnIncome(solData, MarketService.RewardContext(sol)),
+		"(Sol's new factory makes nothing; the server publishes the income it sizes packs with)"
+	)
+	expect(sol:GetAttribute("RewardIncome") > 0 and sol:GetAttribute("RebirthPrice") == nextPrice, "(which is his last factory's)")
+	Runtime.Click(menuButton(sol, "Shop"))
+	Runtime.Advance(1)
+	local shown = {
+		CashSmall = { 0.2 * nextPrice, "Covers 20% of your next rebirth" },
+		CashMedium = { nextPrice, "Covers 100% of your next rebirth" },
+		CashLarge = { 5 * nextPrice, "More than your next rebirth" },
+		StarterPack = { nextPrice, "Covers 100% of your next rebirth" },
+	}
+	for key, want in shown do
+		expect(
+			labelOf(sol, key, "Reward") == "Get " .. Format.Money(want[1]) .. " now!" and labelOf(sol, key, "Cover") == want[2],
+			string.format("right after a rebirth the %s card says %s: %s, %s", key, Format.Money(want[1]), labelOf(sol, key, "Reward"), labelOf(sol, key, "Cover"))
+		)
+	end
+	for index, key in { "CashSmall", "CashMedium", "CashLarge", "StarterPack" } do
+		local had, boostHad = cash(sol), solData.BoostSeconds
+		expect(receipt(5006, TEST_IDS[key], "sol-" .. index) == Enum.ProductPurchaseDecision.PurchaseGranted, "(Sol buys " .. key .. ")")
+		Runtime.Advance(1)
+		local got = cash(sol) - had
+		expect(got == shown[key][1], string.format("and %s pays exactly what its card said (%s)", key, Format.Money(got)))
+		expect(
+			math.abs(solData.BoostSeconds - boostHad - (Config.Products[key].BoostSeconds or 0)) < 5,
+			key .. " adds its 2x cash time (" .. math.floor((solData.BoostSeconds - boostHad) / 60 + 0.5) .. " min)"
+		)
+	end
+	expect(solData.Cash >= nextPrice, "(a Barrel alone pays for his next rebirth)")
 
 	noUnexpectedWarnings("shop_offers", { "Could not check pass" })
 	report("shop_offers")
@@ -8238,7 +8302,10 @@ scenario("event_shop", function()
 	local a = Runtime.AddPlayer({ Name = "A", UserId = 8901, Client = true })
 	Runtime.Advance(4)
 	local data = DataService.Get(a)
-	data.Rebirths = 10 -- (enough income for a pack to be worth more than its minimum)
+	-- (A factory whose packs are worth minutes of income, between their two
+	-- shares of the next rebirth: there the income used shows in the amount.)
+	data.Rebirths = 10
+	data.Owned.SlimePump = true
 	touchButton(a, "A_Dropper1")
 	Runtime.Advance(50)
 	local function buy(key: string, purchaseId: string): number
@@ -8262,10 +8329,13 @@ scenario("event_shop", function()
 	end
 	Runtime.Click(menuButton(a, "Shop"))
 	Runtime.Advance(1)
-	local usual = Logic.CashPackAmount(Config.Products.CashSmall, a:GetAttribute("Income") / 2)
+	local usual = Logic.CashPackAmount(Config.Products.CashSmall, a:GetAttribute("Income") / 2, 10)
+	local doubled = Logic.CashPackAmount(Config.Products.CashSmall, a:GetAttribute("Income"), 10)
 	expect(
-		a:GetAttribute("Multiplier") == 2 * Logic.RebirthMultiplier(10) and usual > Config.Products.CashSmall.Minimum,
-		"(the event doubles the income, and a Bucket of Cash is worth more than its minimum)"
+		a:GetAttribute("Multiplier") == 2 * Logic.RebirthMultiplier(10)
+			and usual > Config.Products.CashSmall.FloorShare * Logic.RebirthPrice(10)
+			and doubled == 2 * usual,
+		"(the event doubles the income, and a Bucket of Cash is worth 10 minutes of income here)"
 	)
 	for _, key in { "CashSmall", "CashMedium", "CashLarge" } do
 		local said = cardText(key)
@@ -8306,7 +8376,48 @@ scenario("event_shop", function()
 		"and the shop card says what the pack pays: " .. saidBoosted .. ", paid " .. Format.Money(paidBoosted)
 	)
 
+	-- Right after a rebirth, with the event and the boost still running and
+	-- nothing built: the packs are sized from the factory she just left, and
+	-- the cards and the Free Cash window still say what the server pays.
+	Runtime.Click(panel(a, "Shop").Header.Close)
+	Runtime.Advance(0.5)
+	data.Cash = Logic.RebirthPrice(10)
+	Runtime.Advance(1.5)
+	Runtime.Click(menuButton(a, "Rebirth"))
+	Runtime.Advance(0.5)
+	Runtime.Click(findText(panel(a, "Rebirth"), "REBIRTH!", "TextButton"))
+	Runtime.Advance(2)
+	expect(a:GetAttribute("Rebirths") == 11 and a:GetAttribute("Income") == 0, "(she rebirths: her new factory makes nothing)")
+	local afterRebirth = Logic.CashPackAmount(Config.Products.CashSmall, 1501 * Logic.RebirthMultiplier(11), 11)
+	expect(
+		afterRebirth > Config.Products.CashSmall.FloorShare * Logic.RebirthPrice(11)
+			and afterRebirth < Config.Products.CashSmall.CapShare * Logic.RebirthPrice(11),
+		"(a Bucket is 10 minutes of her last factory's income, at her new multiplier)"
+	)
+	Runtime.Click(menuButton(a, "Shop"))
+	Runtime.Advance(1)
+	for _, key in { "CashSmall", "CashMedium", "CashLarge" } do
+		local said = cardText(key)
+		local paid = buy(key, "reborn-" .. key)
+		expect(
+			said == "Get " .. Format.Money(paid) .. " now!" and (key ~= "CashSmall" or paid == afterRebirth),
+			"right after a rebirth the shop's " .. key .. " card says what it pays: " .. said .. ", paid " .. Format.Money(paid)
+		)
+	end
+	Runtime.Click(panel(a, "Shop").Header.Close)
+	Runtime.Advance(0.5)
+	Runtime.Click(menuButton(a, "Video"))
+	Runtime.Advance(0.5)
+	expect(
+		rewardLabel.Text == "+" .. Format.Money(afterRebirth),
+		"and the Free Cash window shows the same Bucket (" .. rewardLabel.Text .. ")"
+	)
+	Runtime.Click(adPanel.Header.Close)
+	Runtime.Advance(0.5)
+
 	-- No invite text of the game's own is set up as shipped ("").
+	Runtime.Click(menuButton(a, "Shop"))
+	Runtime.Advance(0.5)
 	Runtime.Click(panel(a, "Shop").Header.Close)
 	Runtime.Advance(0.5)
 	Runtime.Click(menuButton(a, "Invite"))

@@ -164,8 +164,8 @@ players Roblox doesn't show ads to (for example under-13s).
       reward (select the same one in the Creator Dashboard), or change the
       wait between videos (30 minutes to start). Keep the wait long: Roblox's
       rules say an ad's reward must not inflate the game's currency or
-      unbalance its economy, and 10 minutes of income every 10 minutes would
-      be a free 2x Cash pass.
+      unbalance its economy, and a fifth of a rebirth's price every few
+      minutes would be a free 2x Cash pass.
 
 ## 4. Get the first players (week 1)
 

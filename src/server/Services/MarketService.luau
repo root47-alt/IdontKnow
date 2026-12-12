@@ -794,8 +794,10 @@ local function restoreTopUps(player: Player, data: Logic.PlayerData)
 	end
 end
 
--- Grants a product. Cash packs are worked out from `basis` (the factory as it
--- was when the purchase came in). `fromAd`: the reward for watching a video ad.
+-- Grants a product. Cash packs are worked out from `basis` (the
+-- Logic.ReturnBasis when the purchase came in: the better of the player's
+-- factory then and the one from before their last rebirth). `fromAd`: the
+-- reward for watching a video ad.
 -- Must not yield.
 local function grantProduct(
 	player: Player,
@@ -806,24 +808,23 @@ local function grantProduct(
 ): string
 	local product = (Config.Products :: any)[productKey] :: Config.ProductInfo
 	local parts = {}
-	if product.IncomeMinutes or product.Minimum then
-		local amount = Logic.CashPackAmount(product, Logic.RewardIncome(basis, MarketService.RewardContext(player)))
+	if product.IncomeMinutes then
+		local rebirths = basis.Rebirths
+		local amount = Logic.CashPackAmount(product, Logic.RewardIncome(basis, MarketService.RewardContext(player)), rebirths)
 		Logic.AddCash(data, amount)
 		table.insert(parts, Format.Money(amount))
 		local transaction: Analytics.Transaction = if fromAd then "AdReward" else "IAP"
 		Analytics.Earned(player, data, transaction, productKey, amount)
-		if product.IncomeMinutes then
-			MarketService.TopUpLater(player, {
-				Passes = MarketService.IncomePasses,
-				Basis = basis,
-				Paid = amount,
-				AmountFor = function(income: number): number
-					return Logic.CashPackAmount(product, income)
-				end,
-				Label = "your " .. product.Name,
-				Report = { Transaction = transaction, Sku = productKey },
-			})
-		end
+		MarketService.TopUpLater(player, {
+			Passes = MarketService.IncomePasses,
+			Basis = basis,
+			Paid = amount,
+			AmountFor = function(income: number): number
+				return Logic.CashPackAmount(product, income, rebirths)
+			end,
+			Label = "your " .. product.Name,
+			Report = { Transaction = transaction, Sku = productKey },
+		})
 	end
 	if product.BoostSeconds then
 		data.BoostSeconds += product.BoostSeconds
@@ -897,7 +898,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	-- passes: give Roblox a moment to say which ones they own (a pass it is
 	-- still quiet about tops the pack up later). The factory is noted first, so
 	-- the pack is worth what it was when it was bought.
-	local basis = Logic.IncomeBasis(data)
+	local basis = Logic.ReturnBasis(data)
 	if product and product.IncomeMinutes and not Logic.HasReceipt(data, purchaseId) then
 		local function tellBuyer()
 			local told = toldOnTheWay[player] or {}

@@ -188,10 +188,11 @@ function TycoonService.Refresh(player: Player)
 	player:SetAttribute("Multiplier", Logic.Multiplier(data, ctx, true))
 	player:SetAttribute("GeneratorMultiplier", Logic.GeneratorMultiplier(data, ctx, true))
 	-- The income the server sizes a cash pack or ad reward with, worked out
-	-- as it does when it pays one: no 2x boost and no scheduled event. The
+	-- as it does when it pays one: the better of this factory and the one
+	-- from before the last rebirth, no 2x boost and no scheduled event. The
 	-- shop shows amounts from this, so it shows what the player will get.
 	local rewardContext = TycoonService.RewardContext
-	player:SetAttribute("RewardIncome", Logic.RewardIncome(data, if rewardContext then rewardContext(player) else ctx))
+	player:SetAttribute("RewardIncome", Logic.ReturnIncome(data, if rewardContext then rewardContext(player) else ctx))
 	player:SetAttribute("Rebirths", data.Rebirths)
 	player:SetAttribute("RebirthPrice", Logic.RebirthPrice(data.Rebirths))
 	player:SetAttribute("NextRebirthMultiplier", Logic.RebirthMultiplier(data.Rebirths + 1))

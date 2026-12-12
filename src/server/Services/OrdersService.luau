@@ -47,19 +47,18 @@ end
 -- Reports an order's reward (already paid by Logic) to analytics, and
 -- arranges its top-up: cash worked out from the income is topped up if
 -- Roblox says later that the player owns a pass that raises it (as for the
--- other rewards).
-local function paid(player: Player, data: Logic.PlayerData, reward: Logic.Reward, label: string)
+-- other rewards). `basis`: the Logic.ReturnBasis it was worked out from.
+local function paid(player: Player, data: Logic.PlayerData, basis: Logic.PlayerData, reward: Logic.Reward, label: string)
 	Analytics.OrderClaimed(player, data, label, reward.Cash)
 	local size = reward.Size
-	local minutes = size and size.IncomeMinutes
-	if size and minutes and reward.Cash > 0 then
-		local minimum = size.Minimum
+	if size and size.IncomeMinutes and reward.Cash > 0 then
+		local rebirths = reward.Rebirths
 		MarketService.TopUpLater(player, {
 			Passes = MarketService.IncomePasses,
-			Basis = data,
+			Basis = basis,
 			Paid = reward.Cash,
 			AmountFor = function(rate: number): number
-				return Logic.IncomeReward(rate, minutes, minimum)
+				return Logic.ReturnReward(size, rate, rebirths)
 			end,
 			Label = "your order reward",
 			Report = { Transaction = "Gameplay", Sku = if string.sub(label, 1, 5) == "Daily" then "DailyOrder" else "Order" },
@@ -75,15 +74,17 @@ local function roll(player: Player, data: Logic.PlayerData): boolean
 		return false
 	end
 	local ctx = MarketService.RewardContext(player)
-	local late = Logic.RollOrders(data, os.time(), Logic.RewardIncome(data, ctx), function(): number
-		return Logic.ReturnIncome(data, ctx)
+	local basis = Logic.ReturnBasis(data)
+	local income = Logic.RewardIncome(basis, ctx)
+	local late = Logic.RollOrders(data, os.time(), income, function(): number
+		return income
 	end)
 	if #late == 0 then
 		return false
 	end
 	local total: Logic.Reward = { Cash = 0, BoostSeconds = 0, Rebirths = data.Rebirths }
 	for _, order in late do
-		paid(player, data, order.Reward, order.Label)
+		paid(player, data, basis, order.Reward, order.Label)
 		total.Cash += order.Reward.Cash
 		total.BoostSeconds += order.Reward.BoostSeconds
 	end
@@ -131,13 +132,17 @@ local function onClaimOrder(player: Player, slot: unknown): (boolean, string)
 	if roll(player, data) then
 		TycoonService.Refresh(player)
 	end
-	local income = Logic.RewardIncome(data, MarketService.RewardContext(player))
+	-- Sized from the better of this factory and the one from before the last
+	-- rebirth: an order finished before a rebirth and claimed after it pays
+	-- what it would have paid before.
+	local basis = Logic.ReturnBasis(data)
+	local income = Logic.RewardIncome(basis, MarketService.RewardContext(player))
 	-- (Logic.ClaimOrder checks the slot, which comes from the client.)
 	local reward, label = Logic.ClaimOrder(data, slot, os.time(), income)
 	if not reward then
 		return false, label
 	end
-	paid(player, data, reward, label)
+	paid(player, data, basis, reward, label)
 	TycoonService.Refresh(player) -- (which also publishes the next order)
 	return true, "Order done: " .. describe(reward) .. "!"
 end

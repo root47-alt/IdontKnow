@@ -33,7 +33,12 @@
 	  each rebirth's minutes (the rest is waiting for the rebirth's price);
 	* at rebirths 1 and 3, buying the newly opened machines gets a player to
 	  the next rebirth sooner than skipping them;
-	* every machine of the third conveyor pays for itself within 3 minutes.
+	* every machine of the third conveyor pays for itself within 3 minutes;
+	* the first rebirth still takes 15 to 25 minutes for a free player who
+	  claims the daily reward, every free gift and every order;
+	* in the shop, a bigger cash pack saves more minutes of play for each
+	  Robux than a smaller one, the Starter Pack is the best deal of all, and
+	  every pack but the Bucket is worth buying at any moment of a rebirth.
 ]]
 
 local process = require("@lune/process")
@@ -143,22 +148,50 @@ local function labLevels(data: any): string
 	return table.concat(parts, "/")
 end
 
--- Plays one rebirth. `skip`: item ids the bot never buys.
-local function playRebirth(data: any, ctx: any, spend: (any, any) -> (), state: any, skip: { [string]: boolean }?): Run
+-- Plays one rebirth. `skip`: item ids the bot never buys. `bought`: called
+-- with "start" before anything is built and with "built" once everything
+-- is, for a bot that buys something in the shop then (if what it buys at
+-- the start pays for the rebirth, the bot rebirths at once). A 2x boost in
+-- the save (data.BoostSeconds) doubles the income while it lasts.
+local function playRebirth(
+	data: any,
+	ctx: any,
+	spend: (any, any) -> (),
+	state: any,
+	skip: { [string]: boolean }?,
+	bought: ((any, string) -> ())?
+): Run
 	local t = 0
 	local price = Logic.RebirthPrice(data.Rebirths)
+	-- Lets `seconds` pass: the factory earns, twice as much while boosted.
+	local function pass(seconds: number)
+		local income = Logic.IncomePerSecond(data, ctx, false)
+		local boosted = math.min(data.BoostSeconds, seconds)
+		local earned = income * (seconds + boosted)
+		data.Cash += earned
+		data.TotalEarned += earned
+		data.BoostSeconds -= boosted
+		t += seconds
+	end
 	local function waitFor(cost: number)
 		if data.Cash < cost then
 			local income = Logic.IncomePerSecond(data, ctx, false)
 			assert(income > 0, "stuck with no income")
-			local seconds = (cost - data.Cash) / income
-			t += seconds
-			data.TotalEarned += cost - data.Cash
-			data.Cash = cost
+			local need = cost - data.Cash
+			local boost = data.BoostSeconds
+			if 2 * income * boost >= need then
+				pass(need / (2 * income))
+			else
+				pass(boost + (need - 2 * income * boost) / income)
+			end
+			data.Cash = math.max(data.Cash, cost) -- (rounding)
 		end
 	end
 	local built = 0
-	while true do
+	if bought then
+		bought(data, "start")
+	end
+	while not (bought and data.Cash >= price) do
 		local pick = nil
 		for _, item in Logic.UnlockedItems(data) do
 			if not (skip and skip[item.Id]) and (pick == nil or item.Price < pick.Price) then
@@ -171,11 +204,12 @@ local function playRebirth(data: any, ctx: any, spend: (any, any) -> (), state: 
 		local before = t
 		waitFor(Logic.ItemPrice(data.Rebirths, pick))
 		-- Walking to the button takes time too, and the factory earns meanwhile.
-		local walk = math.max(0, WALK_SECONDS - (t - before))
-		data.Cash += Logic.IncomePerSecond(data, ctx, false) * walk
-		t += walk
+		pass(math.max(0, WALK_SECONDS - (t - before)))
 		assert(Logic.TryPurchase(data, pick.Id))
 		built = t
+	end
+	if bought then
+		bought(data, "built")
 	end
 	waitFor(price)
 	local ok, _, result = Logic.Rebirth(data)
@@ -360,6 +394,159 @@ do
 		end
 	end
 	check(worst >= 1 / 3, string.format("Fast Drip is never under a third of Richer Slime's value for its Goo (worst: %.2f)", worst))
+end
+
+-- The first rebirth for a free player who takes everything the game hands
+-- out: the daily reward, every free gift as it opens, every Factory Order
+-- and daily order. It must still take 15 to 25 minutes.
+do
+	local Orders = Harness.Shared("Orders")
+	-- `extras`: claim the free rewards. Returns the minutes to the first
+	-- rebirth and the seconds of free 2x cash collected on the way.
+	local function firstRebirth(extras: boolean): (number, number)
+		local data = Logic.NewData(0)
+		local ctx = Logic.NewContext()
+		local now = 20_000 * 86_400 + 3_600
+		local t, nextBuy, freeBoost = 0, 0, 0
+		local gifts: { [number]: boolean } = {}
+		local function took(reward: any)
+			if reward then
+				freeBoost += reward.BoostSeconds
+			end
+		end
+		while data.Rebirths < 1 do
+			assert(t < 3600, "no first rebirth within an hour")
+			Logic.Tick(data, ctx, 1, true) -- (collecting as it goes)
+			t += 1
+			if extras then
+				local income = Logic.ReturnIncome(data, ctx)
+				if t >= 4 then
+					if data.Orders.Collects == 0 then
+						Orders.NoteCollect(data)
+					end
+					if data.LastDailyClaim == 0 then
+						took(Logic.ClaimDaily(data, now + t, income))
+					end
+				end
+				for index in Config.Gifts do
+					if not gifts[index] and Logic.GiftWait(index, t) <= 0 then
+						took(Logic.ClaimGift(data, gifts, index, t, income))
+						Orders.NoteGift(data)
+					end
+				end
+				Logic.RollOrders(data, now + t, income, function(): number
+					return income
+				end)
+				for slot = 0, Orders.BONUS_SLOT do
+					while true do
+						local reward = Logic.ClaimOrder(data, slot, now + t, income)
+						if not reward then
+							break
+						end
+						took(reward)
+					end
+				end
+			end
+			if t >= nextBuy then
+				local pick = nil
+				for _, item in Logic.UnlockedItems(data) do
+					if pick == nil or item.Price < pick.Price then
+						pick = item
+					end
+				end
+				if pick and data.Cash >= pick.Price then
+					assert(Logic.TryPurchase(data, pick.Id))
+					nextBuy = t + WALK_SECONDS
+				elseif not pick and Logic.CanRebirth(data) then
+					assert(Logic.Rebirth(data))
+				end
+			end
+		end
+		return t / 60, freeBoost
+	end
+	local plain = firstRebirth(false)
+	local withExtras, freeBoost = firstRebirth(true)
+	print("")
+	print(
+		string.format(
+			"The first rebirth: %.1f min with nothing extra, %.1f min claiming the daily reward, every gift and every order (%.1f min of free 2x).",
+			plain,
+			withExtras,
+			freeBoost / 60
+		)
+	)
+	check(
+		withExtras >= 15 and withExtras <= 25,
+		string.format("the first rebirth takes 15-25 minutes for a player who claims every free reward (%.1f)", withExtras)
+	)
+	check(withExtras <= plain, "and free rewards never slow it down")
+end
+
+-- The shop: how many minutes of play each product saves a free player who
+-- spends Goo well, for each Robux it costs. A bigger cash pack must be the
+-- better deal, and the one-time Starter Pack the best of all.
+do
+	local HORIZON = 45 -- rebirths played after the purchase (a Vault's 2x lasts long)
+	-- Minutes to reach rebirth `level + HORIZON`, buying `key` in the cycle
+	-- after rebirth `level` (nil: nothing), right after the rebirth or once
+	-- the factory is built.
+	local function minutesWith(level: number, key: string?, phase: string): number
+		local data = Logic.NewData(0)
+		local ctx = Logic.NewContext()
+		local total = 0
+		while data.Rebirths < level + HORIZON do
+			local buy = nil
+			if key and data.Rebirths == level then
+				local product = Config.Products[key]
+				buy = function(d: any, now: string)
+					if now == phase then
+						d.Cash += Logic.CashPackAmount(product, Logic.ReturnIncome(d, ctx), d.Rebirths)
+						d.BoostSeconds += product.BoostSeconds or 0
+					end
+				end
+			end
+			total += playRebirth(data, ctx, spendBest, {}, nil, buy).Minutes
+		end
+		return total
+	end
+	local ROWS = { "CashSmall", "CashMedium", "CashLarge", "StarterPack", "Boost30" }
+	print("")
+	print("Minutes of play saved by one purchase (and per Robux), bought right after a rebirth | with the factory built:")
+	print("")
+	print("| Bought at | " .. table.concat(ROWS, " | ") .. " |")
+	print("| --- | --- | --- | --- | --- | --- |")
+	for _, level in { 1, 3, 5, 10, 20 } do
+		local base = minutesWith(level, nil, "start")
+		local perRobux: { [string]: number } = {}
+		local cells = {}
+		for _, key in ROWS do
+			local price = Config.Products[key].SuggestedPrice
+			local atStart = base - minutesWith(level, key, "start")
+			local whenBuilt = base - minutesWith(level, key, "built")
+			perRobux[key] = atStart / price
+			table.insert(cells, string.format("%.0f (%.2f) / %.0f (%.2f)", atStart, atStart / price, whenBuilt, whenBuilt / price))
+			-- Never a wasted purchase, whenever it is made.
+			check(
+				whenBuilt / price >= (if key == "CashSmall" then 0 else 0.25) and atStart >= 5,
+				string.format("%s at Rebirth %d is worth buying at any moment (%.1f and %.1f min saved)", key, level, atStart, whenBuilt)
+			)
+		end
+		print(string.format("| Rebirth %d | %s |", level, table.concat(cells, " | ")))
+		check(
+			perRobux.CashSmall < perRobux.CashMedium and perRobux.CashMedium < perRobux.CashLarge,
+			string.format(
+				"at Rebirth %d a bigger cash pack saves more minutes for each Robux (%.2f, %.2f, %.2f)",
+				level,
+				perRobux.CashSmall,
+				perRobux.CashMedium,
+				perRobux.CashLarge
+			)
+		)
+		check(
+			perRobux.StarterPack > perRobux.CashLarge and perRobux.StarterPack > perRobux.Boost30,
+			string.format("at Rebirth %d the Starter Pack is the best deal in the shop (%.2f)", level, perRobux.StarterPack)
+		)
+	end
 end
 
 print("")

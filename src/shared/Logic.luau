@@ -717,6 +717,9 @@ end
 -- the one before. Logic.RewardIncome of the copy is the income to use.
 function Logic.ReturnBasis(data: PlayerData): PlayerData
 	local basis = table.clone(data)
+	-- (A copy, so Lab upgrades bought later don't change a reward that is
+	-- worked out again from this basis.)
+	basis.Upgrades = table.clone(data.Upgrades)
 	local conveyors, generators = Logic.BaseIncome(data.Owned)
 	local lastConveyors, lastGenerators = Logic.BaseIncome(data.LastFactory)
 	if lastConveyors + lastGenerators > conveyors + generators then
@@ -846,8 +849,15 @@ function Logic.Rebirth(data: PlayerData): (boolean, string?, RebirthResult?)
 	data.Rebirths += 1
 	data.Cash = 0
 	data.Bank = 0
-	-- (a new table each time: copies made by Logic.ReturnBasis may share it)
-	data.LastFactory = data.Owned
+	-- The factory to size rewards for coming back from: this one, unless the
+	-- one before it was better (a player who rebirths again before building
+	-- much, with offline cash or a big reward, keeps the good one).
+	-- (A new table each time: copies made by Logic.ReturnBasis may share it.)
+	local conveyors, generators = Logic.BaseIncome(data.Owned)
+	local lastConveyors, lastGenerators = Logic.BaseIncome(data.LastFactory)
+	if conveyors + generators >= lastConveyors + lastGenerators then
+		data.LastFactory = data.Owned
+	end
 	data.Owned = owned
 	data.Goo += result.Goo
 	Logic.AddCash(data, result.StartCash)
@@ -902,8 +912,14 @@ function Logic.GiftCash(index: number, income: number, rebirths: number): number
 	return if def then Logic.ReturnReward(sizeOf(def), income, rebirths) else 0
 end
 
-function Logic.CashPackAmount(product: Config.ProductInfo, income: number): number
-	return Logic.IncomeReward(income, product.IncomeMinutes, product.Minimum)
+-- The cash a cash pack (or the Starter Pack, or a video ad) is worth for a
+-- player with `rebirths` rebirths: sized like the rewards for coming back.
+-- `income`: Logic.ReturnIncome, so a pack isn't small just after a rebirth.
+function Logic.CashPackAmount(product: Config.ProductInfo, income: number, rebirths: number): number
+	if not product.IncomeMinutes then
+		return 0
+	end
+	return Logic.ReturnReward(sizeOf(product), income, rebirths)
 end
 
 -- Whether the shop offers this player the one-time Starter Pack: not at the
@@ -1060,13 +1076,15 @@ end
 -- Factory Orders (see Orders for the orders themselves)
 ---------------------------------------------------------------------------
 
--- Pays an order's reward, sized from `income`.
+-- Pays an order's reward, sized from `income` (pass Logic.ReturnIncome, so
+-- that an order claimed just after a rebirth isn't worth next to nothing)
+-- and kept under a small share of the next rebirth's price.
 local function payOrder(data: PlayerData, def: Orders.Reward, income: number): Reward
 	local size: RewardSize? = if def.IncomeMinutes or def.Minimum
-		then { IncomeMinutes = def.IncomeMinutes, Minimum = def.Minimum }
+		then { IncomeMinutes = def.IncomeMinutes, Minimum = def.Minimum, CapShare = Orders.CASH_CAP_SHARE }
 		else nil
 	local reward: Reward = {
-		Cash = if size then Logic.IncomeReward(income, def.IncomeMinutes, def.Minimum) else 0,
+		Cash = if size then Logic.ReturnReward(size, income, data.Rebirths) else 0,
 		BoostSeconds = def.BoostSeconds or 0,
 		Size = size,
 		Rebirths = data.Rebirths,

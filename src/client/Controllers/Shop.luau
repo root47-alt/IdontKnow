@@ -133,7 +133,8 @@ function Shop.Refresh()
 		if reward then
 			local info = card.Info :: Config.ProductInfo
 			if info.IncomeMinutes then
-				local amount = Logic.CashPackAmount(info, incomeNumber)
+				local rebirths = player:GetAttribute("Rebirths")
+				local amount = Logic.CashPackAmount(info, incomeNumber, if type(rebirths) == "number" then rebirths else 0)
 				Components.SetText(reward, "Get " .. Format.Money(amount) .. " now!")
 				-- Cash is for rebirths in the end, and a rebirth takes what is left
 				-- over: say how far this pack goes towards the next one.

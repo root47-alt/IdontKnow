@@ -19,6 +19,7 @@
 ]]
 
 local Catalog = require(script.Parent.Catalog)
+local Format = require(script.Parent.Format)
 
 export type Reward = {
 	BoostSeconds: number?, -- seconds of 2x cash
@@ -158,6 +159,14 @@ local ROTATION = {
 }
 -- What stands in for an order that can't be done today, first that fits.
 local SPARES = { "Play", "Gifts", "Earn", "Rebirth" }
+
+-- An order's cash is at most this share of the price of the player's next
+-- rebirth. Order cash is sized from the player's best factory (the one from
+-- before their last rebirth counts), so an order finished before a rebirth
+-- and claimed after it is not lost. Cash is worth most right after a
+-- rebirth, though, so the share is as small as the first free gift's: an
+-- order stays a goal with a thank-you.
+Orders.CASH_CAP_SHARE = 0.002
 
 -- For finishing all three daily orders.
 Orders.BonusReward = { IncomeMinutes = 0.5, Minimum = 5_000, BoostSeconds = 45 } :: Reward
@@ -522,11 +531,23 @@ function Orders.View(data: Data): { Entry }
 	return list
 end
 
+-- A counter as digits only, however big it is ("12500000000000").
+local function whole(n: number): string
+	if not isFiniteNumber(n) or n < 0 then
+		return "0"
+	end
+	return string.format("%.0f", math.floor(n))
+end
+
 -- The view as one short string (a player attribute), and back.
 function Orders.Encode(view: { Entry }): string
 	local parts = {}
 	for _, e in view do
-		table.insert(parts, string.format("%d:%s:%d:%d:%d", e.Slot, e.Key, e.Progress, e.Goal, if e.Claimed then 1 else 0))
+		-- ("%.0f": an "Earn" goal late in the game is too big for "%d".)
+		table.insert(
+			parts,
+			string.format("%d:%s:%s:%s:%d", e.Slot, e.Key, whole(e.Progress), whole(e.Goal), if e.Claimed then 1 else 0)
+		)
 	end
 	return table.concat(parts, ";")
 end
@@ -574,13 +595,9 @@ function Orders.Focus(view: { Entry }): Entry?
 	return best
 end
 
+-- Amounts are written as cash is everywhere else ("1.25K", "15.6M", "2.4T").
 local function short(n: number): string
-	if n >= 1e6 then
-		return string.format("%gM", math.floor(n / 1e5) / 10)
-	elseif n >= 1e3 then
-		return string.format("%gK", math.floor(n / 100) / 10)
-	end
-	return tostring(math.floor(n))
+	return Format.Number(n)
 end
 
 -- "Build the Slime Mixer", "Earn $12K today".

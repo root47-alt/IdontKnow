@@ -938,9 +938,7 @@ local function buildVideo(screen: ScreenGui)
 	local every = "One free video every " .. incomeText(Config.Ads.CooldownSeconds / 60) .. "."
 	Components.Label({
 		Parent = c,
-		Text = if reward.IncomeMinutes
-			then "That's " .. incomeText(reward.IncomeMinutes) .. " of your cash!\n" .. every
-			else every,
+		Text = if reward.IncomeMinutes then "Cash towards your next rebirth!\n" .. every else every,
 		Size = UDim2.new(1, 0, 0, 56),
 		Position = UDim2.fromOffset(0, 104),
 		TextSize = 20,
@@ -974,9 +972,9 @@ local function buildVideo(screen: ScreenGui)
 	local watch: TextButton
 	local function rewardText(): string
 		local parts = {}
-		if reward.IncomeMinutes or reward.Minimum then
+		if reward.IncomeMinutes then
 			-- (The income the server sizes the reward with: no boost, no event.)
-			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, num("RewardIncome"))))
+			table.insert(parts, "+" .. Format.Money(Logic.CashPackAmount(reward, num("RewardIncome"), num("Rebirths"))))
 		end
 		if reward.BoostSeconds then
 			table.insert(parts, incomeText(reward.BoostSeconds / 60) .. " of 2x cash")

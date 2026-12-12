@@ -391,7 +391,7 @@ test("Multipliers stack correctly", function()
 	d.Rebirths = 2
 	near(Logic.Multiplier(d, ctx(), true), 2)
 	near(Logic.Multiplier(d, ctx({ DoubleCash = true }), true), 4)
-	near(Logic.Multiplier(d, ctx({ VIP = true }), true), 2.4)
+	near(Logic.Multiplier(d, ctx({ VIP = true }), true), 2 * Config.Economy.VipMultiplier)
 	near(Logic.Multiplier(d, ctx({ FriendsInServer = 3 }), true), 2.6)
 	near(Logic.Multiplier(d, ctx({ FriendsInServer = 20 }), true), 3, nil, "friend bonus capped at +50%")
 	near(Logic.Multiplier(d, ctx({ InGroup = true, Premium = true }), true), 2.4)
@@ -926,8 +926,10 @@ test("Offline earnings stay between two shares of the next rebirth", function()
 	eq(Logic.OfflineEarnings(seen, seen + 3600, 0 / 0, false, 0), math.floor(cfg.FloorSharePerHour * Logic.RebirthPrice(0)))
 	-- The pass's own words match the numbers.
 	local text = Config.GamePasses.NightShift.Description
-	truthy(string.find(text, tostring(cfg.NightShiftRate * 100) .. "%", 1, true), text)
-	truthy(string.find(text, tostring(cfg.FreeRate * 100) .. "%", 1, true), text)
+	-- (Not "60% instead of 25%": at the cap the pay isn't a share of the
+	-- income. What always holds is the ratio of the two.)
+	truthy(string.find(text, "x" .. tostring(cfg.NightShiftRate / cfg.FreeRate), 1, true), text)
+	truthy(not string.find(text, "%", 1, true), text)
 	truthy(string.find(text, tostring(cfg.NightShiftMaxHours) .. " hours", 1, true), text)
 	truthy(string.find(text, tostring(cfg.FreeMaxHours) .. " hours", 1, true), text)
 end)
@@ -982,11 +984,15 @@ test("Rewards for coming back are worth having right after a rebirth", function(
 		truthy(Logic.Rebirth(d))
 		-- The new factory makes nothing yet...
 		eq(Logic.RewardIncome(d, c), 0)
-		eq(Logic.CashPackAmount(Config.Products.CashSmall, Logic.RewardIncome(d, c)), Config.Products.CashSmall.Minimum, "cash packs are not changed")
 		-- ...but rewards are sized from the factory of the rebirth before.
 		local income = Logic.ReturnIncome(d, c)
 		truthy(income > before, "the old factory, at the new rebirth multiplier")
 		local price = Logic.RebirthPrice(d.Rebirths)
+		-- Cash packs too: each is worth its full share of the next rebirth.
+		for _, key in { "CashSmall", "CashMedium", "CashLarge", "StarterPack" } do
+			local product = Config.Products[key]
+			eq(Logic.CashPackAmount(product, income, d.Rebirths), math.floor(product.CapShare * price), key .. " right after a rebirth")
+		end
 		local offline = Logic.OfflineEarnings(1000, 1000 + 16 * 3600, income, false, d.Rebirths)
 		truthy(offline >= 0.15 * price and offline <= 0.4 * price + 1, "a night away: 15-40% of the next rebirth")
 		d.DailyStreak = 1
@@ -1292,12 +1298,53 @@ test("Receipts are idempotent and bounded", function()
 	eq(Logic.HasReceipt(d, "x80"), false)
 end)
 
-test("Cash packs scale with income but respect minimums", function()
+test("Cash packs are minutes of income, between two shares of the next rebirth", function()
 	local small = Config.Products.CashSmall
-	eq(Logic.CashPackAmount(small, 0), 1000)
-	eq(Logic.CashPackAmount(small, 100), 60000)
-	local boost = Config.Products.Boost30
-	eq(Logic.CashPackAmount(boost, 100), 0)
+	-- A new player: the first rebirth costs $300K.
+	eq(Logic.CashPackAmount(small, 0, 0), 1_000, "no income yet: its minimum")
+	eq(Logic.CashPackAmount(small, 20, 0), 12_000, "10 minutes of income")
+	eq(Logic.CashPackAmount(small, 40, 0), 24_000, "2x Cash doubles it there")
+	eq(Logic.CashPackAmount(small, 100, 0), 60_000, "at most 20% of the next rebirth")
+	eq(Logic.CashPackAmount(small, 1e9, 0), 60_000)
+	eq(Logic.CashPackAmount(small, 0 / 0, 0), 1_000, "a broken income pays the minimum")
+	-- Later the floor is a share of the rebirth, so it is never next to
+	-- nothing even for a player whose factories never made much.
+	eq(Logic.CashPackAmount(small, 0, 6), math.floor(small.FloorShare * Logic.RebirthPrice(6)))
+	eq(Logic.CashPackAmount(Config.Products.Boost30, 100, 0), 0, "a boost has no cash in it")
+	-- The same shares of a later, dearer rebirth.
+	eq(Logic.CashPackAmount(small, 1e9, 6), math.floor(0.2 * Logic.RebirthPrice(6)))
+	eq(Logic.CashPackAmount(Config.Products.CashMedium, 1e9, 6), Logic.RebirthPrice(6), "a Barrel: the whole rebirth")
+	eq(Logic.CashPackAmount(Config.Products.CashLarge, 1e9, 6), 5 * Logic.RebirthPrice(6), "a Vault: five times it")
+	-- The ladder: a dearer pack holds more cash for each Robux and more 2x
+	-- time. Its floor is far under its cap, and under its minimum before
+	-- the first rebirth (so a new player's pack is minutes of income).
+	local ladder = { Config.Products.CashSmall, Config.Products.CashMedium, Config.Products.CashLarge }
+	for i, product in ladder do
+		truthy(product.FloorShare * 10 <= product.CapShare, product.Name .. ": floor and cap")
+		truthy(product.FloorShare * Logic.RebirthPrice(0) <= product.Minimum, product.Name .. ": the minimum before the first rebirth")
+		local smaller = ladder[i - 1]
+		if smaller then
+			truthy(product.SuggestedPrice > smaller.SuggestedPrice)
+			truthy(
+				product.CapShare / product.SuggestedPrice > smaller.CapShare / smaller.SuggestedPrice,
+				product.Name .. " holds more cash for each Robux than " .. smaller.Name
+			)
+			truthy((product.BoostSeconds or 0) > (smaller.BoostSeconds or 0), product.Name .. " holds more 2x time")
+		end
+	end
+	-- With a built factory every pack is at its cap from the first rebirth
+	-- on, so what the descriptions say is what players get.
+	for _, rebirths in { 1, 2, 3, 5, 10, 30 } do
+		local d = fullFactory(rebirths)
+		local income = Logic.RewardIncome(d, ctx())
+		for _, product in ladder do
+			eq(
+				Logic.CashPackAmount(product, income, rebirths),
+				math.floor(product.CapShare * Logic.RebirthPrice(rebirths)),
+				product.Name .. " at Rebirth " .. rebirths
+			)
+		end
+	end
 end)
 
 test("Cash packs say how far they go towards the next rebirth", function()
@@ -1316,8 +1363,15 @@ end)
 
 test("The Starter Pack is offered late, once, and survives a bad save", function()
 	local pack = Config.Products.StarterPack
-	truthy(pack.OneTime and pack.BoostSeconds == 30 * 60 and (pack.Minimum or 0) >= 10000, "what the Starter Pack holds")
-	eq(pack.IncomeMinutes, Config.Products.CashSmall.IncomeMinutes, "its cash is a Bucket's worth of income")
+	truthy(pack.OneTime and pack.BoostSeconds == 60 * 60 and pack.CapShare == 1, "what the Starter Pack holds")
+	-- It is the best first buy: for the Barrel's price, the Barrel's cash,
+	-- more 2x time than the Barrel, and as much as two 2x Boosts that cost
+	-- about as much by themselves.
+	local barrel, boost = Config.Products.CashMedium, Config.Products.Boost30
+	truthy(pack.SuggestedPrice <= barrel.SuggestedPrice, "it costs no more than a Barrel")
+	truthy(pack.CapShare >= barrel.CapShare and pack.FloorShare >= barrel.FloorShare, "holds as much cash")
+	truthy(pack.BoostSeconds > barrel.BoostSeconds, "and more 2x time")
+	truthy(pack.BoostSeconds >= 2 * boost.BoostSeconds and pack.SuggestedPrice <= 2 * boost.SuggestedPrice + 1, "as much 2x as two Boosts")
 	for key, info in Config.Products do
 		truthy(key == "StarterPack" or not info.OneTime, key .. " is not a one-time product")
 	end
@@ -1344,6 +1398,7 @@ test("Monetization settings keep to Roblox's rules", function()
 	local reward = Config.Products[Config.Ads.Reward]
 	truthy(reward and reward.IncomeMinutes and not reward.OneTime, "the ad reward is a cash pack")
 	truthy(Config.Ads.CooldownSeconds >= 3 * reward.IncomeMinutes * 60, "an ad's cash is at most a third of the income in its wait")
+	truthy(reward.CapShare <= 0.25 and not reward.BoostSeconds, "and at most a quarter of a rebirth, with no 2x time")
 	-- A free gift opens when a visit reaches 10 minutes, the play time Roblox's
 	-- Daily Engagement Reward counts. (The biggest ones still come later, so
 	-- staying beats rejoining for the early gifts again.)
@@ -1352,8 +1407,32 @@ test("Monetization settings keep to Roblox's rules", function()
 		atTen = atTen or gift.Minutes == 10
 	end
 	truthy(atTen, "a gift opens at 10 minutes")
-	-- VIP gives the least cash of the cash passes, so it isn't the dearest.
-	truthy(Config.GamePasses.VIP.SuggestedPrice < Config.GamePasses.DoubleCash.SuggestedPrice, "VIP costs less than 2x Cash")
+	-- VIP gives the least cash of the cash passes, so it is the cheapest of
+	-- them, and its cash for each Robux is not far behind Turbo Droppers'
+	-- (it has the tags too).
+	local passes, econ = Config.GamePasses, Config.Economy
+	truthy(passes.VIP.SuggestedPrice < passes.TurboDroppers.SuggestedPrice, "VIP costs less than Turbo Droppers")
+	truthy(passes.TurboDroppers.SuggestedPrice < passes.DoubleCash.SuggestedPrice, "which costs less than 2x Cash")
+	local function gainPerRobux(multiplier: number, pass: any): number
+		return (multiplier - 1) / pass.SuggestedPrice
+	end
+	local vip = gainPerRobux(econ.VipMultiplier, passes.VIP)
+	local turbo = gainPerRobux(econ.TurboDropperMultiplier, passes.TurboDroppers)
+	truthy(vip >= 0.75 * turbo and vip <= turbo, "VIP's cash for each Robux is within a quarter of Turbo's")
+	-- What a pass says must be what it does.
+	local offline = Config.Offline
+	near(offline.NightShiftRate / offline.FreeRate, 2.4)
+	truthy(string.find(passes.NightShift.Description, "x2.4", 1, true), "Night Shift names its real effect")
+	truthy(
+		string.find(passes.NightShift.Description, offline.NightShiftMaxHours .. " hours", 1, true)
+			and string.find(passes.NightShift.Description, "instead of " .. offline.FreeMaxHours, 1, true),
+		"and its hours"
+	)
+	local free = Logic.OfflineEarnings(1, 1 + 2 * 3600, 1e9, false, 5)
+	local night = Logic.OfflineEarnings(1, 1 + 2 * 3600, 1e9, true, 5)
+	near(night / free, 2.4, 1e-6, "2.4 times the offline cash for the same time away, at the cap too")
+	truthy(string.find(passes.VIP.Description, "+" .. math.floor((econ.VipMultiplier - 1) * 100 + 0.5) .. "%", 1, true), "VIP names its bonus")
+	truthy(not string.find(passes.DoubleCash.Description, "ALL", 1, true), "2x Cash doesn't promise to double capped rewards")
 	truthy(Config.Offers.MinMinutesPlayed >= 5, "no offers in the first 5 minutes")
 end)
 
@@ -1717,11 +1796,13 @@ test("Orders: daily orders, the bonus, double claims and the day rollover", func
 	reward, label = Logic.ClaimOrder(d, 4, now, 200)
 	truthy(reward, "the bonus can be claimed before each order is")
 	eq(label, "Daily Bonus")
-	eq(reward.Cash, 6_000, "half a minute of income")
+	local bonusCap = math.floor(Orders.CASH_CAP_SHARE * Logic.RebirthPrice(d.Rebirths))
+	local bonusCash = math.max(Orders.BonusReward.Minimum, math.min(6_000, bonusCap))
+	eq(reward.Cash, bonusCash, "half a minute of income, under the orders' share of the next rebirth")
 	eq(reward.BoostSeconds, 45)
-	eq(d.Cash, cashBefore + 6_000)
+	eq(d.Cash, cashBefore + bonusCash)
 	eq(Logic.ClaimOrder(d, 4, now, 200), nil, "the bonus is paid once")
-	eq(d.Cash, cashBefore + 6_000)
+	eq(d.Cash, cashBefore + bonusCash)
 	truthy(Logic.ClaimOrder(d, 2, now, 50))
 	truthy(Logic.ClaimOrder(d, 3, now, 50))
 	eq(Orders.Focus(Orders.View(d)).Slot, 0, "with today's orders claimed the strip goes back to the chain")
@@ -1940,7 +2021,22 @@ test("Orders: the strip shows a finished order first, then the one closest to do
 	eq(Orders.ProgressText(entry(0, "5", 120, 500)), "$120/$500")
 	eq(Orders.ProgressText(entry(0, "7", 3, 4)), "3/4")
 	eq(Orders.ProgressText(entry(3, "Play", 250, 600)), "4/10 min")
-	eq(Orders.ProgressText(entry(1, "Earn", 1250, 30000)), "$1.2K/$30K")
+	eq(Orders.ProgressText(entry(1, "Earn", 1250, 30000)), "$1.25K/$30K")
+	-- Late in the game the amounts are huge: they read as cash does
+	-- everywhere else, and survive the trip to the client.
+	eq(Orders.Title(entry(1, "Earn", 0, 1_019_700_000)), "Earn $1.01B today")
+	eq(Orders.Title(entry(1, "Earn", 0, 1.26818e12)), "Earn $1.26T today")
+	eq(Orders.ProgressText(entry(1, "Earn", 634_091e6, 1.26818e12)), "$634B/$1.26T")
+	for _, goal in { 30_000, 2 ^ 53, 9.3e18, 1.5e25, 3e40 } do
+		local text = Orders.Encode({ entry(1, "Earn", goal / 2, goal) })
+		truthy(not string.find(text, "[e%-%.]"), "digits only: " .. text)
+		local back = Orders.Decode(text)
+		eq(#back, 1, "an Earn order of " .. goal .. " reaches the client")
+		near(back[1].Goal, goal, 1e-9)
+		near(back[1].Progress, goal / 2, 1e-9)
+		truthy(not string.find(Orders.Title(back[1]), "e+", 1, true), Orders.Title(back[1]))
+	end
+	eq(Orders.Encode({ entry(1, "Earn", 0 / 0, math.huge) }), "1:Earn:0:0:0", "broken numbers are sent as 0")
 	eq(Orders.Title(entry(0, "4", 0, 1)), "Build the Slime Mixer")
 end)
 
@@ -2218,6 +2314,75 @@ test("Orders are goals, not a second income: claiming them all barely shortens a
 			boost += Orders.Daily[id].Reward.BoostSeconds or 0
 		end
 		truthy(boost <= shopBoost / 6, "day " .. day .. ": " .. boost .. " s of 2x from daily orders")
+	end
+end)
+
+test("A quick second rebirth keeps the better factory for sizing rewards", function()
+	local c = ctx()
+	local d = fullFactory(5)
+	local income = Logic.ReturnIncome(d, c)
+	d.Cash = Logic.RebirthPrice(5)
+	truthy(Logic.Rebirth(d))
+	local kept = Logic.ReturnIncome(d, c)
+	truthy(kept > income, "(the full factory, at the new multiplier)")
+	-- Back after a night away with enough to rebirth at once, with only
+	-- the first dropper built.
+	d.Owned.A_Dropper1 = true
+	d.Cash = Logic.RebirthPrice(6)
+	truthy(Logic.Rebirth(d))
+	truthy(Logic.ReturnIncome(d, c) > kept, "the full factory still sizes the rewards")
+	eq(d.LastFactory.SlimePump, true)
+	local price = Logic.RebirthPrice(7)
+	eq(Logic.DailyCash(7, Logic.ReturnIncome(d, c), 7), price, "day 7 is still a whole rebirth")
+	eq(Logic.CashPackAmount(Config.Products.CashMedium, Logic.ReturnIncome(d, c), 7), price, "and so is a Barrel")
+	-- A better factory replaces it, as before.
+	local better = fullFactory(7)
+	better.LastFactory = { A_Dropper1 = true }
+	better.Cash = price
+	truthy(Logic.Rebirth(better))
+	eq(better.LastFactory.SlimeRocket, true)
+end)
+
+test("The basis a reward is topped up from doesn't follow later Lab upgrades", function()
+	local c = ctx()
+	local d = fullFactory(3)
+	d.Upgrades.CashBoost = 2
+	local basis = Logic.ReturnBasis(d)
+	local income = Logic.RewardIncome(basis, c)
+	d.Upgrades.CashBoost = 30
+	d.Upgrades.DropperSpeed = 5
+	eq(Logic.RewardIncome(basis, c), income, "the copy keeps the levels it was made with")
+	eq(basis.Upgrades.CashBoost, 2)
+	truthy(Logic.ReturnIncome(d, c) > income, "(the save itself has the new ones)")
+end)
+
+test("An order finished before a rebirth and claimed after it is not lost", function()
+	local c = ctx()
+	-- "Earn $250K in total" is done just as the first rebirth can be paid.
+	local d = fullFactory(0)
+	d.Orders.Index = 15
+	eq(Orders.Chain[15].Title, "Earn $250K in total")
+	d.TotalEarned = 300_000
+	d.Cash = Logic.RebirthPrice(0)
+	local before = table.clone(d)
+	before.Orders = table.clone(d.Orders)
+	local claimedFirst = Logic.ClaimOrder(before, 0, 1000, Logic.ReturnIncome(before, c))
+	truthy(Logic.Rebirth(d))
+	eq(Logic.RewardIncome(d, c), 0, "(the new factory makes nothing yet)")
+	local claimedAfter = Logic.ClaimOrder(d, 0, 1000, Logic.ReturnIncome(d, c))
+	truthy(claimedFirst and claimedAfter)
+	truthy(claimedAfter.Cash >= claimedFirst.Cash, "it pays no less after the rebirth: " .. claimedAfter.Cash .. " and " .. claimedFirst.Cash)
+	truthy(claimedAfter.Cash > Orders.Chain[15].Reward.Minimum - 1)
+	-- And never much: cash is worth most right after a rebirth.
+	for _, rebirths in { 1, 3, 8 } do
+		local late = fullFactory(rebirths)
+		late.Cash = Logic.RebirthPrice(rebirths)
+		truthy(Logic.Rebirth(late))
+		late.Orders.Index = 17
+		late.Owned.C_Line = true
+		local reward = Logic.ClaimOrder(late, 0, 1000, Logic.ReturnIncome(late, c))
+		local price = Logic.RebirthPrice(late.Rebirths)
+		truthy(reward and reward.Cash == math.floor(Orders.CASH_CAP_SHARE * price), "0.2% of the next rebirth at Rebirth " .. late.Rebirths)
 	end
 end)
 

@@ -25,9 +25,12 @@ export type ProductInfo = {
 	Icon: string,
 	SuggestedPrice: number,
 	Order: number,
-	-- Cash packs: the reward is this many minutes of the player's current income,
-	-- but never less than Minimum (so it is still worth it for brand-new players).
+	-- Cash packs: this many minutes of income, kept between two shares of the
+	-- price of the player's next rebirth and never under Minimum (see the
+	-- note above Config.Products).
 	IncomeMinutes: number?,
+	FloorShare: number?,
+	CapShare: number?,
 	Minimum: number?,
 	-- Boosts: seconds of 2x cash added to the player's boost timer.
 	BoostSeconds: number?,
@@ -152,7 +155,7 @@ Config.GamePasses = {
 	DoubleCash = {
 		Id = 0,
 		Name = "2x Cash",
-		Description = "Double ALL the cash your factory makes. Forever!",
+		Description = "Your factory makes double the cash while you play. Forever!",
 		Icon = "💰",
 		SuggestedPrice = 199,
 		Order = 1,
@@ -176,65 +179,91 @@ Config.GamePasses = {
 	VIP = {
 		Id = 0,
 		Name = "VIP",
-		Description = "+20% cash, a gold VIP chat tag and a VIP name tag!",
+		Description = "+30% cash, a gold VIP chat tag and a VIP name tag!",
 		Icon = "👑",
-		SuggestedPrice = 149,
+		SuggestedPrice = 99,
 		Order = 4,
 	} :: GamePassInfo,
 	NightShift = {
 		Id = 0,
 		Name = "Night Shift",
-		Description = "Earn 60% offline for 12 hours, not 25% for 2 hours!",
+		Description = "Offline cash x2.4, for 12 hours instead of 2 hours!",
 		Icon = "🌙",
 		SuggestedPrice = 99,
 		Order = 5,
 	} :: GamePassInfo,
 }
 
+-- Cash packs are sized like the free rewards for coming back: minutes of
+-- the income of the player's best factory (the one from before their last
+-- rebirth counts, so a pack is never small just after a rebirth), kept
+-- between FloorShare and CapShare of the price of their next rebirth.
+--
+-- A built factory earns a rebirth's price in a minute or two, so from the
+-- first rebirth on every pack is worth its CapShare: the Bucket 20% of the
+-- next rebirth, the Barrel all of it, the Vault 5 times it. Only in a new
+-- player's first minutes is a pack worth less: its minutes of income, and
+-- at least FloorShare of the rebirth and Minimum (the shop card always
+-- says the amount). The floor is low so that a video ad's Bucket doesn't
+-- carry a brand-new player through the first rebirth. Cash is spent by the next rebirth, and cash past its
+-- price only adds Goo, so cash alone can't be worth much more than one
+-- rebirth: the bigger packs also give 2x cash time, which is never wasted.
+-- tests/pacing.luau checks that a bigger pack saves more minutes of play for
+-- each Robux than a smaller one, and that the Starter Pack beats them all.
 Config.Products = {
 	-- One per player. The shop shows it after the first rebirth or
 	-- Config.Offers.StarterPackMinutes of play, and hides it once bought.
 	StarterPack = {
 		Id = 0,
 		Name = "Starter Pack",
-		Description = "30 min of 2x cash, a pile of cash and a Founder name tag to keep!",
+		Description = "Cash for a whole rebirth, 1 hour of 2x cash and a Founder name tag to keep!",
 		Icon = "🎁",
 		SuggestedPrice = 99,
 		Order = 0,
-		IncomeMinutes = 10,
+		IncomeMinutes = 60,
+		FloorShare = 0.03,
+		CapShare = 1,
 		Minimum = 10_000,
-		BoostSeconds = 30 * 60,
+		BoostSeconds = 60 * 60,
 		OneTime = true,
 	} :: ProductInfo,
 	CashSmall = {
 		Id = 0,
 		Name = "Bucket of Cash",
-		Description = "10 minutes of income, instantly!",
+		Description = "A quick start: cash worth 20% of your next rebirth!",
 		Icon = "🪣",
 		SuggestedPrice = 25,
 		Order = 1,
 		IncomeMinutes = 10,
+		FloorShare = 0.003,
+		CapShare = 0.2,
 		Minimum = 1_000,
 	} :: ProductInfo,
 	CashMedium = {
 		Id = 0,
 		Name = "Barrel of Cash",
-		Description = "1 hour of income, instantly!",
+		Description = "Cash for a whole rebirth, plus 45 min of 2x cash!",
 		Icon = "🛢️",
 		SuggestedPrice = 99,
 		Order = 2,
 		IncomeMinutes = 60,
+		FloorShare = 0.03,
+		CapShare = 1,
 		Minimum = 10_000,
+		BoostSeconds = 45 * 60,
 	} :: ProductInfo,
 	CashLarge = {
 		Id = 0,
 		Name = "Vault of Cash",
-		Description = "6 hours of income, instantly!",
+		Description = "5x the cash for your next rebirth, plus 4 hours of 2x cash!",
 		Icon = "🏦",
 		SuggestedPrice = 399,
 		Order = 3,
 		IncomeMinutes = 360,
+		FloorShare = 0.3,
+		CapShare = 5,
 		Minimum = 100_000,
+		BoostSeconds = 4 * 60 * 60,
 	} :: ProductInfo,
 	Boost30 = {
 		Id = 0,
@@ -261,8 +290,9 @@ Config.Ads = {
 	Reward = "CashSmall",
 	-- How long a player waits between ad rewards. Roblox's rules say an ad's
 	-- reward must not inflate the game's currency or unbalance its economy:
-	-- ten minutes of income every 30 minutes is a third more cash at most. A
-	-- shorter wait gets close to a free 2x Cash pass.
+	-- a Bucket is a fifth of a rebirth's price, and in 30 minutes a player
+	-- earns two rebirths or more. A shorter wait gets close to a free 2x
+	-- Cash pass.
 	CooldownSeconds = 30 * 60,
 	-- Optional: a Placement ID from Monetization → Ads → Placements, to see
 	-- this button's results on their own in the Creator Dashboard.
@@ -320,7 +350,7 @@ Config.Economy = {
 
 	DoubleCashMultiplier = 2,
 	TurboDropperMultiplier = 1.5,
-	VipMultiplier = 1.2,
+	VipMultiplier = 1.3,
 	BoostMultiplier = 2,
 
 	FriendBonusPerFriend = 0.1, -- +10% per friend in the server...

@@ -68,27 +68,35 @@ until you create it on Roblox and paste its ID into the game's settings file.
 
 | Game pass | What it does | Suggested price |
 | --- | --- | --- |
-| 2x Cash | Doubles all income forever | 199 R$ |
+| 2x Cash | Doubles what the factory makes while the player plays, forever | 199 R$ |
 | Auto Collect | Cash goes straight to the wallet | 149 R$ |
 | Turbo Droppers | +50% cash from every machine (droppers drop faster too) | 129 R$ |
-| VIP | +20% cash, gold [VIP] chat tag, VIP name tag | 149 R$ |
-| Night Shift | Earn 60% offline for up to 12 h (instead of 25% for 2 h) | 99 R$ |
+| VIP | +30% cash, gold [VIP] chat tag, VIP name tag | 99 R$ |
+| Night Shift | 2.4 times the offline cash, for up to 12 h away (instead of 2 h) | 99 R$ |
 
 | Developer product | What it gives | Suggested price |
 | --- | --- | --- |
-| Starter Pack (once per player) | 30 minutes of 2x cash, 10 minutes of income (at least $10,000) and a "Founder" name tag to keep | 99 R$ |
-| Bucket of Cash | 10 minutes of income | 25 R$ |
-| Barrel of Cash | 1 hour of income | 99 R$ |
-| Vault of Cash | 6 hours of income | 399 R$ |
+| Starter Pack (once per player) | Cash for a whole rebirth, 1 hour of 2x cash and a "Founder" name tag to keep | 99 R$ |
+| Bucket of Cash | Cash worth 20% of the next rebirth | 25 R$ |
+| Barrel of Cash | Cash for a whole rebirth, plus 45 minutes of 2x cash | 99 R$ |
+| Vault of Cash | 5 times the cash for the next rebirth, plus 4 hours of 2x cash | 399 R$ |
 | 2x Boost (30 min) | Double cash for 30 minutes | 49 R$ |
 
 The cash packs and the boost can be bought again and again. The Starter Pack
 shows in the shop after a player's first rebirth or 15 minutes of play, and
 goes away once they buy it. It has no countdown and no made-up discount.
 
-Cash packs scale with the player's income, so they stay worth buying all game
-long. A rebirth takes the cash a player has left, so each pack's card says
-how far it goes ("Covers 40% of your next rebirth").
+Cash packs are sized to the price of the player's next rebirth, so they stay
+worth buying all game long, also right after a rebirth when the factory is
+empty. (A new player's first few minutes are the exception: there a pack is
+minutes of income, with a minimum.) A rebirth
+takes the cash a player has left, so each pack's card says how far it goes
+("Covers 20% of your next rebirth"), and the bigger packs add 2x cash time,
+which a rebirth doesn't take. The bigger the pack, the more play it saves
+for each Robux, and the Starter Pack is the best deal in the shop:
+`tests/pacing.luau` checks both. The income passes (2x Cash, Turbo Droppers,
+VIP) multiply each other; they don't make cash packs or capped rewards
+bigger once those are at their share of the rebirth price.
 The shop only shows the price Roblox gives it ("R$ ..." until it answers).
 Roblox can set a different price in each country, so the prices above are
 only what to type in when you create the items.
@@ -183,7 +191,8 @@ Everything you're likely to tweak is in **Config** (ReplicatedStorage → Shared
   From the first rebirth on there are also three **daily orders** that
   change every day (UTC), with a bonus for finishing all three; orders
   finished but not claimed by midnight are paid when the new ones arrive.
-  The rewards are small on purpose (a few seconds of income, or a short
+  The rewards are small on purpose (a few seconds of the income of the
+  player's best factory and at most 0.2% of the next rebirth, or a short
   2x boost: under 9 minutes of 2x in the whole chain, at most
   2.5 minutes a day from daily orders), so claiming everything shortens a
   rebirth only a little and the 2x boost in the shop keeps its worth.
