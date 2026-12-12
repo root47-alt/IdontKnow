@@ -9,6 +9,7 @@
 	- Two faces in the same plane that overlap flicker (z-fighting) when they
 	  don't look the same.
 	- Floating text (a generator's "+$") in or behind a part is hidden by it.
+	- A sign is only seen where nothing stands between it and the camera.
 
 	Each function takes a list of { Part = BasePart, CFrame = CFrame } (the
 	CFrame may differ from the part's own, so item templates can be checked
@@ -530,6 +531,101 @@ function Visuals.PopupBlockers(
 		end
 	end
 	return problems
+end
+
+---------------------------------------------------------------------------
+-- Lines of sight
+---------------------------------------------------------------------------
+
+-- Where the segment from `a` to `b` is inside the part, as fractions along it
+-- (nil if it misses): balls and cylinders by their real shape, everything
+-- else (wedges too) as its box.
+local function segmentInside(entry: Entry, a: any, b: any): (number?, number?)
+	local part = entry.Part
+	local p = entry.CFrame:PointToObjectSpace(a)
+	local d = entry.CFrame:PointToObjectSpace(b) - p
+	local s = part.Size / 2
+	local t0, t1 = 0, 1
+	-- Keep the stretch where |o + t * dv| < h.
+	local function slab(o: number, dv: number, h: number): boolean
+		if math.abs(dv) < LEVEL then
+			return math.abs(o) < h
+		end
+		local ta, tb = (-h - o) / dv, (h - o) / dv
+		t0, t1 = math.max(t0, math.min(ta, tb)), math.min(t1, math.max(ta, tb))
+		return t0 < t1
+	end
+	-- Keep the stretch inside a circle or ball of radius r, given q.q, q.e
+	-- and e.e for the start q and the step e.
+	local function round(qq: number, qe: number, ee: number, r: number): boolean
+		if ee < LEVEL then
+			return qq < r * r
+		end
+		local disc = qe * qe - ee * (qq - r * r)
+		if disc <= 0 then
+			return false
+		end
+		local root = math.sqrt(disc)
+		t0, t1 = math.max(t0, (-qe - root) / ee), math.min(t1, (-qe + root) / ee)
+		return t0 < t1
+	end
+	local inside
+	if isBall(part) then
+		inside = round(dot(p, p), dot(p, d), dot(d, d), math.min(s.X, s.Y, s.Z))
+	elseif isCylinder(part) then
+		inside = slab(p.X, d.X, s.X)
+			and round(p.Y * p.Y + p.Z * p.Z, p.Y * d.Y + p.Z * d.Z, d.Y * d.Y + d.Z * d.Z, math.min(s.Y, s.Z))
+	else
+		inside = slab(p.X, d.X, s.X) and slab(p.Y, d.Y, s.Y) and slab(p.Z, d.Z, s.Z)
+	end
+	if inside then
+		return t0, t1
+	end
+	return nil, nil
+end
+
+-- Gets `entries` ready for many lines of sight. Returns a function that gives
+-- the parts hiding the point `to` from an eye at `from`: anything that would
+-- hide floating text, lying across the line between them. A part the eye is
+-- in doesn't count: Roblox's camera never stays inside one.
+function Visuals.Sight(entries: { Entry }): (any, any) -> { string }
+	local boxes = {}
+	for _, entry in entries do
+		if hidesText(entry.Part) then
+			local c, h = entry.CFrame.Position, worldHalf(entry)
+			table.insert(boxes, {
+				entry = entry,
+				x0 = c.X - h.X,
+				x1 = c.X + h.X,
+				y0 = c.Y - h.Y,
+				y1 = c.Y + h.Y,
+				z0 = c.Z - h.Z,
+				z1 = c.Z + h.Z,
+			})
+		end
+	end
+	return function(from: any, to: any): { string }
+		local blockers = {}
+		local length = (to - from).Magnitude
+		local x0, x1 = math.min(from.X, to.X) - 0.01, math.max(from.X, to.X) + 0.01
+		local y0, y1 = math.min(from.Y, to.Y) - 0.01, math.max(from.Y, to.Y) + 0.01
+		local z0, z1 = math.min(from.Z, to.Z) - 0.01, math.max(from.Z, to.Z) + 0.01
+		for _, box in boxes do
+			if box.x1 >= x0 and box.x0 <= x1 and box.y1 >= y0 and box.y0 <= y1 and box.z1 >= z0 and box.z0 <= z1 then
+				local entry = box.entry
+				local enter, leave = segmentInside(entry, from, to)
+				if enter and leave and (leave - enter) * length > GRAZE and not contains(entry, from) then
+					table.insert(blockers, label(entry))
+				end
+			end
+		end
+		return blockers
+	end
+end
+
+-- The parts that hide the point `to` from an eye at `from` (see Sight).
+function Visuals.SightBlockers(entries: { Entry }, from: any, to: any): { string }
+	return Visuals.Sight(entries)(from, to)
 end
 
 return Visuals

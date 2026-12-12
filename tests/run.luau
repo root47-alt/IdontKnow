@@ -3035,6 +3035,125 @@ test("Look checks: floating text meets leaning, thin and odd-shaped parts by the
 	eq(#blockers(from, -3), 0)
 end)
 
+test("Look checks: a sign is hidden only by what really stands in the line of sight", function()
+	local B = require("../tools/lib/Build")
+	local Visuals = require("../tools/lib/Visuals")
+	local V3, CF, Enum = B.Vector3, B.CFrame, B.Enum
+	local model = B.model(nil, "Probe")
+	local eye, sign = V3.new(0, 8, 60), V3.new(0, 8, -60)
+	local function blockers(): { string }
+		local list = {}
+		for _, d in model:GetDescendants() do
+			if d:IsA("BasePart") then
+				table.insert(list, { Part = d, CFrame = d.CFrame, Owner = "Probe" })
+			end
+		end
+		return Visuals.SightBlockers(list, eye, sign)
+	end
+	local function clear()
+		for _, child in model:GetChildren() do
+			child.Parent = nil
+		end
+	end
+
+	-- A block across the line hides the sign; one just beside it doesn't,
+	-- and nor does one whose top only touches the line.
+	local block = B.box(model, CF.new(0, 8, 0), V3.new(2, 2, 2), B.Palette.Dark, { Name = "Block" })
+	local hidden = blockers()
+	eq(#hidden, 1, "(a block across the line)")
+	eq(hidden[1], "Probe.Block")
+	block.CFrame = CF.new(1.05, 8, 0)
+	eq(#blockers(), 0, "(a block 0.05 beside the line)")
+	block.CFrame = CF.new(0, 7, 0)
+	eq(#blockers(), 0, "(a block whose top touches the line)")
+	clear()
+
+	-- A plank 0.5 thick, tilted 45 degrees, whose middle is 0.3 studs from the
+	-- line across its thickness: its box holds the line, the plank doesn't.
+	-- At 0.2, 2 studs along its length, the line runs through it.
+	local lean = CF.Angles(0, 0, math.rad(-45))
+	local plank =
+		B.box(model, CF.new(V3.new(0, 8, 0) - lean.UpVector * 0.3) * lean, V3.new(6, 0.5, 2), B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a tilted plank whose box holds the line)")
+	plank.CFrame = CF.new(V3.new(0, 8, 0) - lean.UpVector * 0.2 - lean.RightVector * 2) * lean
+	eq(#blockers(), 1, "(a tilted plank the line runs through)")
+	clear()
+
+	-- A ball by its real shape: the line crosses its box 2.26 studs from its
+	-- middle (radius 2), then 1.7 studs from it.
+	local ball = B.ball(model, CF.new(1.6, 9.6, 0), 4, B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a ball whose box the line crosses)")
+	ball.CFrame = CF.new(1.2, 9.2, 0)
+	eq(#blockers(), 1, "(a ball across the line)")
+	clear()
+
+	-- A pipe lying along the line, 1.06 studs off (radius 1), then 0.85.
+	local pipe = B.cylinderX(model, CF.new(0.75, 8.75, 0) * CF.Angles(0, math.rad(90), 0), 20, 2, B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a pipe beside the line, inside its box)")
+	pipe.CFrame = CF.new(0.6, 8.6, 0) * CF.Angles(0, math.rad(90), 0)
+	eq(#blockers(), 1, "(a pipe the line runs through)")
+	clear()
+
+	-- A post standing up, turned 45 degrees: its box reaches the line 1.2
+	-- studs from its axis (radius 1), but the post itself only at 0.9.
+	local turn = CF.Angles(0, math.rad(45), 0)
+	local post = B.cylinder(model, CF.new(1.2, 8, 0) * turn, 4, 2, B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a post whose box the line crosses)")
+	post.CFrame = CF.new(0.9, 8, 0) * turn * CF.Angles(0, 0, math.rad(90))
+	eq(#blockers(), 1, "(a post the line runs into)")
+	clear()
+
+	-- A pipe across the line whose end stops 0.005 studs short of it.
+	local stub = B.cylinderX(model, CF.new(1.005, 8, 0), 2, 2, B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a pipe ending just short of the line)")
+	stub.CFrame = CF.new(0.995, 8, 0)
+	eq(#blockers(), 1, "(a pipe reaching just past the line)")
+	clear()
+
+	-- A flat disc seen edge-on: the line crosses it 1.5 studs from its
+	-- middle (radius 2).
+	B.cylinder(model, CF.new(1.5, 8, 0), 0.5, 4, B.Palette.Dark, {})
+	eq(#blockers(), 1, "(a disc the line crosses edge-on)")
+	clear()
+
+	-- A disc 0.5 thick, tilted 45 degrees, whose middle is 0.3 studs from the
+	-- line along its axis: its box holds the line, the disc doesn't. At 0.2,
+	-- the line runs through it.
+	local tilt = CF.Angles(0, 0, math.rad(-45))
+	local axis = tilt.UpVector
+	local tilted = B.cylinder(model, CF.new(V3.new(0, 8, 0) - axis * 0.3) * tilt, 0.5, 4, B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a tilted disc whose box holds the line)")
+	tilted.CFrame = CF.new(V3.new(0, 8, 0) - axis * 0.2) * tilt * CF.Angles(0, 0, math.rad(90))
+	eq(#blockers(), 1, "(a tilted disc the line runs through)")
+	clear()
+
+	-- Glass hides what is behind it; see-through plastic doesn't.
+	local pane = B.box(model, CF.new(0, 8, 0), V3.new(4, 4, 0.2), B.Palette.Glass, {
+		Material = Enum.Material.Glass,
+		Transparency = 0.5,
+	})
+	eq(#blockers(), 1, "(a glass pane)")
+	pane.Material = Enum.Material.SmoothPlastic
+	pane.Transparency = 0.6
+	eq(#blockers(), 0, "(a see-through plastic pane)")
+	clear()
+
+	-- A line that clips a corner by 0.0004 studs doesn't count; by 0.03 it
+	-- does.
+	local turned = CF.Angles(0, math.rad(45), 0)
+	local corner = B.box(model, CF.new(1.41401, 8, 0) * turned, V3.new(2, 2, 2), B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a corner the line only grazes)")
+	corner.CFrame = CF.new(1.4, 8, 0) * turned
+	eq(#blockers(), 1, "(a corner the line cuts)")
+	clear()
+
+	-- The camera never stays inside a part, and the sign's own board, right
+	-- behind the lettering, doesn't hide it.
+	B.box(model, CF.new(0, 8, 60), V3.new(4, 4, 4), B.Palette.Dark, {})
+	B.box(model, CF.new(0, 8, -60.3), V3.new(4, 4, 0.6), B.Palette.Dark, {})
+	eq(#blockers(), 0, "(a part around the eye, and the board behind the lettering)")
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

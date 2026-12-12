@@ -444,6 +444,66 @@ local function checkLooks(state: string, entries: { any })
 	end
 end
 
+-- Nothing on a finished plot, or the map around it, may hide the Neon Sign's
+-- lettering from where players stand most: the spawn and the cash pad.
+-- Roblox's camera starts there 12.5 studs from the head (4.5 studs up),
+-- looking 15 degrees down; here it is turned to face the sign. (On the back
+-- wall, below where it is now, the droppers hid most of it.)
+local signSights = 0
+local seenSights: { [string]: boolean } = {}
+local function checkSignSight(state: string, origin: any, built: { any })
+	local template = templates and templates:FindFirstChild("NeonSign")
+	if not template then
+		return
+	end
+	local others = {}
+	for _, entry in built do
+		if entry.Owner ~= "NeonSign" then
+			table.insert(others, entry)
+		end
+	end
+	local sight = Visuals.Sight(others)
+	local up = roblox.Vector3.new(0, 1, 0)
+	local pitch = math.rad(15)
+	for _, gui in template:GetDescendants() do
+		if gui:IsA("SurfaceGui") then
+			local board = gui.Parent
+			local entry = { Part = board, CFrame = origin * board.CFrame }
+			local normal = Visuals.FaceNormal(entry, gui)
+			local sideways = gui.Face.Name == "Left" or gui.Face.Name == "Right"
+			local width = if sideways then board.Size.Z else board.Size.X
+			local depth = if sideways then board.Size.X else board.Size.Z
+			local face = entry.CFrame.Position + normal * (depth / 2)
+			local across = up:Cross(normal)
+			for _, stand in { { "the spawn", Catalog.Layout.Spawn }, { "the cash pad", Catalog.Layout.CollectPad } } do
+				local head = origin:PointToWorldSpace(roblox.Vector3.new(stand[2][1], 4.5, stand[2][2]))
+				local toSign = face - head
+				local flat = roblox.Vector3.new(toSign.X, 0, toSign.Z).Unit
+				local eye = head - flat * (12.5 * math.cos(pitch)) + up * (12.5 * math.sin(pitch))
+				-- Lines about a stud apart over the lettering. The letters fill
+				-- the board's height, where "SLIME CO." is about 29 of its 40
+				-- studs wide: take the middle 0.71 of its width and 0.44 of
+				-- its height (the capitals' middle).
+				for column = 0, 28 do
+					local u = -0.355 + 0.71 * column / 28
+					for row = 0, 4 do
+						local v = -0.22 + 0.44 * row / 4
+						signSights += 1
+						local point = face + across * (u * width) + up * (v * board.Size.Y)
+						for _, blocker in sight(eye, point) do
+							local problem = blocker .. " hides the Neon Sign's lettering from " .. stand[1]
+							if not seenSights[problem] then
+								seenSights[problem] = true
+								check(false, problem .. " [" .. state .. "]")
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 local mapEntries = if map then entriesOf(map, "Map") else {}
 checkLooks("the map alone", mapEntries)
 local plotReach = math.max(Catalog.PlotSize.X, Catalog.PlotSize.Z)
@@ -489,6 +549,7 @@ for i = 1, 8 do
 		end
 		local built = withItems(owned)
 		checkLooks(name .. ", fully built", built)
+		checkSignSight(name .. ", fully built", origin.CFrame, built)
 		-- Nothing on the finished plot may hide any of a generator's "+$" as
 		-- it floats up (Visuals.PopupBlockers).
 		for _, item in Catalog.Items do
@@ -510,6 +571,7 @@ for i = 1, 8 do
 	end
 end
 check(popupChecks >= 8 * 3, "the generator pop-up check ran too few times (" .. popupChecks .. ")")
+check(signSights >= 8 * 2 * 29 * 5, "the Neon Sign sight check ran too few times (" .. signSights .. ")")
 check(lookStates >= 8 * 3 + 20, "the look checks ran on too few states (" .. lookStates .. ")")
 check(lookParts >= 500, "the look checks found too few parts (" .. lookParts .. ")")
 local plot1 = plots and plots:FindFirstChild("Plot1")

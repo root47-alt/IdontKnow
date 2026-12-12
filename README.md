@@ -316,7 +316,7 @@ doesn't run on the machine I work on. Every build:
 - checks formatting, lint and strict types on all game code (the formatting
   check needs a StyLua that reads Luau, like the official releases; with one
   that can't, the build says it skipped it);
-- runs 71 unit tests (economy and prices, saving and repairing damaged
+- runs 72 unit tests (economy and prices, saving and repairing damaged
   saves, purchases and receipts, codes (also a broken one), daily streaks,
   offline earnings, the Slime Lab, Factory Orders, cash packs, events,
   referrals, plus a simulated player who plays to rebirth 6);
@@ -339,7 +339,9 @@ doesn't run on the machine I work on. Every build:
   exists, every machine model is complete and its attachment points are where
   the scripts expect them, no slime is hidden inside glass, no sign's text is
   covered, no two flat faces of different colours meet flush and flicker,
-  nothing hides a generator's floating "+$" as it rises, and particles meant
+  nothing hides a generator's floating "+$" as it rises, nothing hides the
+  Neon Sign's lettering from the spawn or the cash pad (looked at along lines
+  about a stud apart), and particles meant
   to rise start upwards.
   The look checks run on the map and on every plot as players see it: not
   owned, new, fully built, and plot 1 after each purchase. Buy buttons, which

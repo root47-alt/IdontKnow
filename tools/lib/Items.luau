@@ -591,20 +591,45 @@ end
 
 local function buildNeonSign(item: any): any
 	local m = newTemplate(item)
-	-- The text is on the board's Back face, which looks into the factory. The
-	-- pink glow is a rim behind the board: in front, it covered the text.
-	local board = B.box(m, at(0, 11.5, -57.5), Vector3.new(32, 5, 0.6), P.Darker, { Name = "SignBoard" })
-	B.box(m, at(0, 11.5, -57.85), Vector3.new(32.6, 5.6, 0.1), P.Pink, {
-		Name = "SignGlow",
-		Material = Enum.Material.Neon,
-		CanCollide = false,
-	})
+	-- A billboard on top of the back wall, over its right half. On the wall
+	-- itself it hung behind the droppers, which stand nearly 19 studs tall:
+	-- from most of the floor they hid most of it. They all stand on the left
+	-- half, so up here it shows in full from the spawn and the cash pad.
+	local wallTop = 14.8 -- (the Back Wall's top)
+	local cx, w, h, bottom, z = 22, 40, 9, 20, -59
+	local y = bottom + h / 2
+	-- The text is on the board's Back face, which looks into the factory.
+	local board = B.box(m, at(cx, y, z), Vector3.new(w, h, 0.6), P.Darker, { Name = "SignBoard" })
+	-- A pink frame around the board, a little proud of its face. (A glow
+	-- panel in front covered the text; one behind the board was hidden by the
+	-- board's own edge on the side away from the player.)
+	local rim, depth = 0.4, 0.65
+	local rimZ = z + 0.3 + 0.05 - depth / 2
+	local function glow(x: number, gy: number, size: any)
+		local props = { Name = "SignGlow", Material = Enum.Material.Neon, CanCollide = false }
+		B.box(m, at(x, gy, rimZ), size, P.Pink, props)
+	end
+	for _, side in { -1, 1 } do
+		glow(cx, y + side * (h + rim) / 2, Vector3.new(w + 2 * rim, rim, depth))
+		glow(cx + side * (w + rim) / 2, y, Vector3.new(rim, h, depth))
+	end
+	-- Two legs under the frame, standing on the wall, and a brace.
+	local legTop, legX = bottom - rim, 13
+	local legSize = Vector3.new(1.2, legTop - wallTop, 0.6)
+	for _, side in { -1, 1 } do
+		B.box(m, at(cx + side * legX, (wallTop + legTop) / 2, z), legSize, P.Dark, { Name = "SignLeg" })
+	end
+	B.box(m, at(cx, wallTop + 2.4, z), Vector3.new(legX * 2 - 1.2, 0.5, 0.5), P.Dark, { Name = "SignBrace" })
+	-- Text is never drawn bigger than 100 pixels: at 13 pixels a stud, the
+	-- text's room (0.8 of the board's 9 studs, 94 pixels) is under that, so
+	-- the letters can fill the board's height.
 	B.surfaceText(board, Enum.NormalId.Back, "SLIME CO.", P.Slime, {
-		PixelsPerStud = 30,
+		PixelsPerStud = 13,
 		Padding = 0.1,
 		Brightness = 2.5,
 	})
-	B.light(board, P.Pink, 20, 1.2)
+	-- The pink glow spills onto the wall below, from in front of the legs.
+	B.light(B.attachment(board, "GlowPoint", Vector3.new(cx, bottom - 2, z + 3)), P.Pink, 20, 1.2)
 	return m
 end
 
