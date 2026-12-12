@@ -35,7 +35,14 @@ def font(size):
     if size not in _font_cache:
         f = ImageFont.truetype(args.font, size)
         try:
-            f.set_variation_by_axes([100, 600])  # width, weight: close to Fredoka One
+            # Weight 600 at normal width, close to Fredoka One. The values go
+            # in the font's own axis order: Fredoka lists Weight first.
+            wanted = {"Weight": 600, "Width": 100}
+            values = []
+            for axis in f.get_variation_axes():
+                name = axis["name"].decode() if isinstance(axis["name"], bytes) else axis["name"]
+                values.append(wanted.get(name, axis["default"]))
+            f.set_variation_by_axes(values)
         except Exception:
             pass
         _font_cache[size] = f
